@@ -9,14 +9,14 @@ priv fn pane_title(s: State, path: str) -> str {
 priv fn pane_header(s: State, mut v: ui.View<Msg>, width: f32, active: bool) {
     let path = if active { s.path.clone() } else { s.other.path.clone() }
     let query = if active { s.query.clone() } else { s.other.query.clone() }
-    let loading = if active { s.loading } else { s.other.loading }
+    let loading = !active && s.other.slow
     let font = ui.Font.sized(BODY, ui.FACE_MEDIUM)
     let text = pane_title(s, path)
     if !query.is_empty() { text.push("  ·  ${display_name(query)}") }
     let style = v.style(ui.Style { bg: .Some(rgb(if active { CANVAS } else { SIDE })), hover_bg: if active { .None } else { .Some(rgb(RAISED)) } })
     v.row("pane-title", ui.Box { h: .Fixed(HEAD - 2.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(14.0, 0.0), style }) { mut v =>
         symbol(mut v, "folder", if query.is_empty() { "folder.fill" } else { "magnifyingglass" }, 13.0, if active { RED_TEXT } else { SOFT })
-        let suffix = if loading { "Loading…" } else if !active && s.other.failed { "Retry" } else if active { "" } else { "⇥" }
+        let suffix = if loading { "Loading…" } else if !active && s.other.failed { "Retry" } else if active { "" } else { "Tab" }
         v.text_box("title", fit(mut v, text, width - 64.0 - v.measure_text(suffix, font), font), .Fill, .Fixed(18.0), ink(mut v, if active { INK } else { SOFT }, BODY, ui.FACE_MEDIUM))
         if !suffix.is_empty() { v.text("switch", suffix, ink(mut v, SOFT, CAPTION, ui.FACE_MEDIUM)) }
     }
@@ -38,16 +38,25 @@ priv fn inactive(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
         v.row("headings", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 8.0, pad: ui.Insets { left: 44.0, right: 16.0 } }) { mut v =>
             for key in ["Name", "Size"] {
                 if key == "Size" && width < 420.0 { continue }
-                let arrow = if s.other.sort == key { if s.other.down { " ↓" } else { " ↑" } } else { "" }
-                let style = if key == "Name" { ink(mut v, FAINT, CAPTION, ui.FACE_MEDIUM) } else { ink_right(mut v, FAINT, CAPTION) }
-                v.text_box(key, "$key$arrow", if key == "Name" { .Fill } else { .Fixed(SIZE_W) }, .Fixed(18.0), style)
+                let size = key == "Size"
+                v.row(key, ui.Box { w: if size { .Fixed(SIZE_W) } else { .Fill }, h: .Fixed(22.0), align: .Center, gap: 4.0, justify: if size { .End } else { .Start } }) { mut v =>
+                    v.text("title", key, ink(mut v, FAINT, CAPTION, ui.FACE_MEDIUM))
+                    if s.other.sort == key { v.system_symbol("way", if s.other.down { "chevron.down" } else { "chevron.up" }, 10.0, 8.0, 2, .Color { color: rgb(SOFT) }) }
+                }
                 v.on_click(.OtherSort(key.clone()))
             }
         }
         v.stack("contents", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, border: if target { .Some(rgb(RED)) } else { .None }, border_w: if target { 1.0 } else { 0.0 } }) }) { mut v =>
             if s.other.failed || n == 0 {
-                let title = if s.other.loading { "Loading…" } else if s.other.failed { "Click to retry" } else if !s.other.query.is_empty() { "No matches" } else { "Empty folder" }
-                v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.text("title", title, ink(mut v, SOFT, BODY, ui.FACE_MEDIUM)) }
+                v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+                    if s.other.failed {
+                        let name = fit(mut v, pane_title(s, s.other.path), width - 132.0, ui.Font.sized(BODY, ui.FACE_MEDIUM))
+                        v.text("issue", "Vein can’t read “$name”", ink(mut v, INK, BODY, ui.FACE_MEDIUM))
+                        button(mut v, "retry", "Try Again", false, !s.other.loading, .SwitchPane)
+                    } else if !s.other.loading {
+                        v.text("title", if !s.other.query.is_empty() { "No matches" } else { "Empty folder" }, ink(mut v, SOFT, BODY, ui.FACE_MEDIUM))
+                    }
+                }
                 return
             }
             let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * ROW - top, sticky: .None, count: n }
@@ -74,6 +83,7 @@ priv fn inactive(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
             match e.kind {
                 .Wheel { dy, .. } => .Send(.OtherWheel { dy, height: page })
                 .Down { button, .. } => {
+                    if s.other.failed { return .Pass }
                     let row = ((e.y + top) / ROW).to_u64()
                     .Send(.OtherPress { row, toggle: e.mods.cmd, range: e.mods.shift, menu: button is .Right || e.mods.ctrl, x: e.x + e.rect.x, y: e.y + e.rect.y })
                 }

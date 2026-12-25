@@ -186,3 +186,56 @@ test "split preserves the preferred view and virtualizes both large panes" {
     change(mut s, .Split)
     assert s.view == "Grid" && s.other.items.is_empty()
 }
+
+test "split search refresh never transfers a replacement and short filters finish" {
+    let s = split_sample()
+    change(mut s, .Query("file"))
+    let name = "Archive/file.txt"
+    hear(mut s, .Found { gen: s.seek, items: [found(name)] })
+    choose_names(mut s, [name.clone()])
+    change(mut s, .SwitchPane)
+    change(mut s, .SwitchPane)
+    let replacement = found(name)
+    replacement.identity = "different"
+    hear(mut s, .Found { gen: s.seek, items: [replacement] })
+    hear(mut s, .Sought { gen: s.seek })
+    assert s.picks == 0 && !can_send_across(s)
+    change(mut s, .Query("f"))
+    reload(mut s)
+    let fresh = sample(80)
+    arrive(mut s, "/demo/Work", fresh.items.clone(), 3)
+    assert !s.stale && can_send_across(s)
+}
+
+test "closing split after switching back rebuilds Veins and discards late loading notices" {
+    let s = split_sample()
+    s.previous_view = "Veins"
+    let old = s.other_gen
+    change(mut s, .SwitchPane)
+    change(mut s, .SwitchPane)
+    change(mut s, .Split)
+    change(mut s, .OtherLoading(old))
+    assert !s.other.slow && s.view == "Veins" && s.growing > 0
+}
+
+test "split Tab during refresh immediately redirects subsequent commands" {
+    let s = split_sample()
+    pick(mut s, 1, false, false)
+    hear(mut s, .Acted { out: Outcome { did: true } })
+    assert s.loading && s.other.loading
+    let active = s.gen
+    let other = s.other_gen
+    change(mut s, .SwitchPane)
+    assert s.right && s.picks == 0 && s.loading && s.other.loading
+    change(mut s, .Trash)
+    assert s.acting == 0
+    for job in s.outbox { assert !(job is .Act { .. }) }
+    hear(mut s, .Listed { gen: active, path: "/old", items: [], ok: true, stamp: 1, locked: false, took: 1 })
+    hear(mut s, .Listed { gen: other, other: true, path: "/old", items: [], ok: true, stamp: 1, locked: false, took: 1 })
+    assert s.path == "/demo/Work/Archive" && s.other.path == "/demo/Work"
+    change(mut s, .SwitchPane)
+    assert !s.right && s.picks == 1
+    s.peek = true
+    change(mut s, .View("Grid"))
+    assert split(s) && s.view == "List"
+}

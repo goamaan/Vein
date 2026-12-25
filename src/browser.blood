@@ -246,7 +246,7 @@ priv struct State {
 }
 
 priv enum Msg {
-    Split, SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
+    Split, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
     Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
@@ -539,7 +539,7 @@ priv fn look_deeper(mut s: State) {
 priv fn add_found(mut s: State, move items: Vec<Entry>) {
     if s.stale { drop_stale(mut s) }
     for e in items {
-        let again = s.wish.contains(e.name)
+        let again = s.wish.len() > 0 && !e.identity.is_empty() && s.wish.contains("${e.identity}/${e.name}")
         s.rows.push(s.items.len())
         s.picked.push(again)
         if again { s.picks += 1; if s.picks == 1 { s.cursor = s.rows.len() - 1; s.anchor = s.cursor } }
@@ -554,7 +554,7 @@ priv fn add_found(mut s: State, move items: Vec<Entry>) {
 priv fn drop_stale(mut s: State) {
     let top = s.top
     let kept: Set<str> = Set.new()
-    for i in 0..s.items.len() { if s.picked[i] && s.items[i].found { let _ = kept.insert(s.items[i].name.clone()) } }
+    for i in 0..s.items.len() { if s.picked[i] && s.items[i].found { let _ = kept.insert("${s.items[i].identity}/${s.items[i].name}") } }
     drop_found(mut s)
     s.wish = move kept
     s.want_top = top
@@ -679,8 +679,17 @@ priv fn arrive(mut s: State, path: str, move items: Vec<Entry>, stamp: i64) {
     }
     // Whatever was clicked while the list was being read wins over what was selected before.
     if same && s.again && s.touched { s.want = picked_names(s); s.naming = "" }
+    if split(s) && same && s.again && s.picks > 0 {
+        let selected_before: Map<str, str> = Map.new()
+        for i in s.rows { if s.picked[i] { selected_before.insert(s.items[i].name.clone(), s.items[i].identity.clone()) } }
+        let replaced: Set<str> = Set.new()
+        for e in items {
+            if selected_before.lookup(e.name) is .Some(id) && (id.is_empty() || e.identity != id) { let _ = replaced.insert(e.name.clone()) }
+        }
+        if replaced.len() > 0 { s.want.retain(|name| !replaced.contains(name)) }
+    }
     s.again = false
-    let searching = same && !s.query.is_empty()
+    let searching = same && std.text.lower(s.query.trim()).len() > 1
     if searching { for e in s.items { if e.found { items.push(e.clone()) } } }
     s.path = path.clone()
     s.going.path = path.clone()
@@ -965,7 +974,7 @@ priv fn open_picked(mut s: State) {
 }
 
 priv fn change(mut s: State, move msg: Msg) {
-    let keep_menu = msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. }
+    let keep_menu = msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. }
     if !keep_menu { s.menu = false }
     match move msg {
         .Go(path) => { s.finder = false; go(mut s, path) }
@@ -986,6 +995,7 @@ priv fn change(mut s: State, move msg: Msg) {
             s.want = [move child]
         }
         .Split => toggle_split(mut s)
+        .OtherLoading(gen) => { if s.other_gen == gen && s.other.loading { s.other.slow = true } }
         .SwitchPane => { let _ = switch_pane(mut s) }
         .OtherSort(key) => { if switch_pane(mut s) { change(mut s, .Sort(move key)) } }
         .Across(copy) => send_across(mut s, copy)
@@ -1007,7 +1017,7 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .Rail => { s.arranging = false; s.rail = !s.rail; s.refocus = true; s.save = true }
         .Hidden => { s.hidden = !s.hidden; s.save = true; reload(mut s); refresh_other(mut s) }
-        .View(v) => { commit_edit(mut s); if split(s) && v != "List" { toggle_split(mut s) }; s.view = move v; s.save = true; s.refocus = true; let top = s.top; scroll(mut s, top); if !s.rows.is_empty() { show_row(mut s, s.cursor) }
+        .View(v) => { commit_edit(mut s); if split(s) && v != "List" { toggle_split(mut s); if split(s) { return } }; s.view = move v; s.save = true; s.refocus = true; let top = s.top; scroll(mut s, top); if !s.rows.is_empty() { show_row(mut s, s.cursor) }
             s.twig = ""
             s.dive = Spotlight { x: 0.42, y: 0.42, w: 0.16, h: 0.16 }
             s.blooming = mapped(s.view)

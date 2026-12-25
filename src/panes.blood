@@ -23,6 +23,7 @@ priv struct Pane {
     locked: bool = false
     loading: bool = false
     failed: bool = false
+    slow: bool = false
 }
 
 priv fn split(s: State) -> bool { !s.other.path.is_empty() }
@@ -52,6 +53,7 @@ priv fn refresh_other(mut s: State) {
     if !split(s) { return }
     s.other_gen += 1
     s.other.loading = true
+    s.other.slow = false
     s.outbox.push(.List { path: s.other.path.clone(), gen: s.other_gen, hidden: s.hidden, sort: s.other.sort.clone(), down: s.other.down, other: true })
 }
 
@@ -65,6 +67,7 @@ priv fn toggle_split(mut s: State) {
         s.right = false
         s.page += HEAD
         s.view = s.previous_view.clone()
+        if s.view == "Veins" && !s.loading && s.growing == 0 { count_folders(mut s) }
         if s.picks > 0 { show_row(mut s, s.cursor) }
         return
     }
@@ -80,6 +83,7 @@ priv fn toggle_split(mut s: State) {
 
 priv fn other_arrived(mut s: State, path: str, directory: str, move items: Vec<Entry>, stamp: i64, locked: bool, ok: bool) {
     s.other.loading = false
+    s.other.slow = false
     s.other.failed = !ok || directory.is_empty() || path != s.other.path
     if s.other.failed {
         s.other.directory = ""
@@ -111,7 +115,18 @@ priv fn switch_pane(mut s: State) -> bool {
     if !split(s) || s.peek || s.lifting || s.dropping || s.band { return false }
     commit_edit(mut s)
     if s.other.failed && !s.other.loading { refresh_other(mut s); return false }
-    if s.loading || s.other.loading { say(mut s, "Waiting for the folder to open…", false, false); return false }
+    // Tab must take effect immediately during background refresh. Otherwise
+    // the following keystroke could act on the side the user just left.
+    if (s.loading && !s.again) || (s.other.loading && s.other.directory.is_empty()) {
+        say(mut s, "Waiting for the folder to open…", false, false)
+        return false
+    }
+    let refresh_left = s.loading
+    let refresh_right = s.other.loading
+    s.loading = false
+    s.again = false
+    s.other.loading = false
+    s.other.slow = false
     let other = std.mem.replace(mut s.other, Pane {})
     exchange(mut s, mut other)
     s.other = move other
@@ -142,9 +157,13 @@ priv fn switch_pane(mut s: State) -> bool {
     s.naming = ""
     s.dive = Spotlight {}
     s.blooming = false
-    s.outbox.push(.Size { gen: s.gen, dir: "", names: [] })
-    look_deeper(mut s)
-    count_folders(mut s)
+    if refresh_left { refresh_other(mut s) }
+    if refresh_right { reload(mut s); s.refocus = true }
+    else {
+        s.outbox.push(.Size { gen: s.gen, dir: "", names: [] })
+        look_deeper(mut s)
+        count_folders(mut s)
+    }
     true
 }
 

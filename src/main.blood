@@ -521,7 +521,10 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     if s.splashing { cmds.after(std.time.millis(1), .Splashed(s.splash_n)) }
     for job in std.mem.replace(mut s.outbox, []) {
         let _ = match job {
-            .List { .. } => on.read.try_send(job.clone())
+            .List { gen, other, .. } => {
+                if other { cmds.after(std.time.millis(250), .OtherLoading(gen)) }
+                on.read.try_send(job.clone())
+            }
             .Size { .. } => on.count.try_send(job.clone())
             .Seek { .. } => on.find.try_send(job.clone())
             .Thumb { key, .. } => if key.starts_with("P") { on.enlarge.try_send(job.clone()) } else { on.paint.try_send(job.clone()) }

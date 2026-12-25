@@ -747,3 +747,35 @@ test "Empty Trash is only offered when the whole Trash is in view" {
     change(mut s, .EmptyTrash)
     assert s.doomed.len() == 1
 }
+
+test "Peek holds only the displayed picture, skips stale requests and settles on failure" {
+    let s = sample(5)
+    for e in mut s.items { if !e.folder { e.kind = "Image" } }
+    let first = peek_key(s.path, s.items[1])
+    let second = peek_key(s.path, s.items[2])
+    let last = peek_key(s.path, s.items[4])
+    let pic = Pic { image: 5, w: 800.0, h: 600.0 }
+    s.pics.insert(first.clone(), pic)
+    pick(mut s, 1, false, false)
+    change(mut s, .Peek)
+    want_pictures(mut s)
+    assert s.displayed == first && !s.holding
+    for _ in 0..3 { change(mut s, .Move { by: 1, extend: false }); want_pictures(mut s) }
+    assert s.holding && s.displayed == first && s.outbox.len() == 1
+    assert !during_handoff(.Trash) && !during_handoff(.Open) && during_handoff(.Escape)
+    s.pics.insert(second.clone(), pic)
+    s.enlarging = false
+    want_pictures(mut s)
+    assert s.holding && s.displayed == first && s.outbox[1] is .Thumb { key, .. } && key == last
+    s.pics.insert(last.clone(), Pic { image: 0, w: 0.0, h: 0.0 })
+    s.enlarging = false
+    want_pictures(mut s)
+    assert !s.holding && s.displayed.is_empty()
+    let small = picture_key(s.path, s.items[4], false)
+    s.pics.insert(small.clone(), pic)
+    want_pictures(mut s)
+    assert s.displayed == small
+    pick(mut s, 0, false, false)
+    want_pictures(mut s)
+    assert !s.holding && s.displayed.is_empty()
+}

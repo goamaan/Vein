@@ -239,7 +239,7 @@ priv fn hear(mut s: State, move reply: Reply) {
             let plan: Vec<Ruling> = if op is .Transfer { plan, .. } { plan.clone() } else { [] }
             s.tangles.push(Tangle { op: move op, list: move list, plan: move plan })
         }
-        .Page { key, lines } => { if key == s.page_key { s.page_lines = move lines } }
+        .Page { key, lines } => { if key == s.page_key { s.reading = false; s.page_lines = move lines } }
         .Grown { gen, twig } => {
             if gen != s.gen { return }
             if s.growing > 0 { s.growing -= 1 }
@@ -307,6 +307,7 @@ priv struct Lines {
     watch: std.sync.Channel<Job>
     find: std.sync.Channel<Job>
     paint: std.sync.Channel<Job>
+    enlarge: std.sync.Channel<Job>
     grow: std.sync.Channel<Job>
     looks: std.sync.Channel<str>
     replies: std.sync.Channel<Reply>
@@ -325,18 +326,43 @@ priv fn read_clipboard(mut s: State) needs { Mac } {
 
 priv const PICTURES: u64 = 160
 
+/// At most one large request in flight. When it finishes, skip straight to the
+/// latest selection, even if a whole grid of small thumbnails is still queued.
+priv fn want_peek(mut s: State) {
+    s.holding = false
+    if !s.peek || s.picks != 1 { s.displayed = ""; return }
+    let e = s.items[s.rows[chosen(s)]].clone()
+    let key = peek_key(s.path, e)
+    let path = std.path.join(s.path, e.name)
+    if e.kind == "Text" || e.kind == "Code" {
+        s.displayed = ""
+        if s.page_key != key {
+            s.page_key = key.clone()
+            s.reading = true
+            s.page_lines = []
+            s.outbox.push(.Read { key, path })
+        }
+        return
+    }
+    let ready = s.pics.contains(key)
+    if !ready && !s.enlarging && pictured(e, true) {
+        s.enlarging = true
+        s.outbox.push(.Thumb { key: key.clone(), path, side: 1600 })
+    }
+    let best = peek_picture(s, e)
+    if e.kind != "Image" { s.displayed = ""; return }
+    if !best.is_empty() || ready { s.displayed = move best; return }
+    s.holding = !s.displayed.is_empty() && s.pics.contains(s.displayed)
+}
+
 /// Asks for previews of what is on screen. A few at a time, so scrolling past files costs nothing.
 priv fn want_pictures(mut s: State) {
+    want_peek(mut s)
     if s.asked.len() >= 6 { return }
     let need: Vec<(str, str, u64)> = []
     if s.picks == 1 {
         let e = s.items[s.rows[chosen(s)]].clone()
         let path = std.path.join(s.path, e.name)
-        if s.peek {
-            let key = peek_key(s.path, e)
-            if e.kind == "Text" || e.kind == "Code" { if s.page_key != key { s.page_key = key.clone(); s.page_lines = []; s.outbox.push(.Read { key, path: path.clone() }) } }
-            else if pictured(e, true) { need.push((move key, path.clone(), 1600)) }
-        }
         if s.details && pictured(e, true) { need.push((picture_key(s.path, e, true), move path, 480)) }
     }
     if s.tangles.len() > 0 {
@@ -365,15 +391,16 @@ priv fn keep_picture(mut s: State, key: str, pic: Painted) needs { ui.WindowHost
     s.pics.insert(key.clone(), Pic { image, w: pic.w.to_f32(), h: pic.h.to_f32() })
     // Peek's pictures fill the window, so only a few are kept.
     if key.starts_with("P") {
+        s.enlarging = false
         s.big_order.push(key.clone())
-        if s.big_order.len() > 4 { let old = try s.big_order.remove(0); if old is .Ok(k) { if s.pics.remove(k) is .Some(p) { if p.image != 0 { let _ = ui.WindowHost.release_image(s.host, p.image.to_u64()) } } } }
+        if s.big_order.len() > 4 { let old = try s.big_order.remove(if s.big_order[0] == s.displayed { 1 } else { 0 }); if old is .Ok(k) { if s.pics.remove(k) is .Some(p) { if p.image != 0 { let _ = ui.WindowHost.release_image(s.host, p.image.to_u64()) } } } }
         return
     }
     s.pic_order.push(key.clone())
     // Always room for more than fits on screen, or a big window would redraw previews forever.
     let room = if s.view == "Grid" { lanes(s.view, s.wide) * ((s.page / CELL_H).to_u64() + 2) * 2 } else { 0 }
     while s.pic_order.len() > std.num.max(PICTURES, room) {
-        let .Ok(old) = try s.pic_order.remove(0) else { break }
+        let .Ok(old) = try s.pic_order.remove(if s.pic_order[0] == s.displayed { 1 } else { 0 }) else { break }
         if s.pics.remove(old) is .Some(p) { if p.image != 0 { let _ = ui.WindowHost.release_image(s.host, p.image.to_u64()) } }
     }
 }
@@ -396,6 +423,8 @@ priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
 }
 
 priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) needs { std.sys.Clock, Mac, Darwin, ui.WindowHost } {
+    // Until the new picture arrives, only allow stepping, closing and housekeeping.
+    if s.holding && !during_handoff(msg) { return }
     let old_toast = s.toast_n
     let old_stir = s.stir
     let was_lifting = s.lifting
@@ -460,7 +489,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             .List { .. } => on.read.try_send(job.clone())
             .Size { .. } => on.count.try_send(job.clone())
             .Seek { .. } => on.find.try_send(job.clone())
-            .Thumb { .. } => on.paint.try_send(job.clone())
+            .Thumb { key, .. } => if key.starts_with("P") { on.enlarge.try_send(job.clone()) } else { on.paint.try_send(job.clone()) }
             .Act { .. } => on.work.try_send(job.clone())
             .Grow { .. } => on.grow.try_send(job.clone())
             .Read { .. } => on.read.try_send(job.clone())
@@ -474,9 +503,9 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     else if s.refocus && !s.renaming && !s.many && !s.finder { cmds.focus(list_id()) }
     s.refocus = false
     if s.toast_n != old_toast { cmds.after(std.time.millis(if s.toast_bad { 7000 } else { 4500 }), .Dismiss(s.toast_n)) }
-    if !s.polling && (s.loading || s.acting > 0 || s.sizing || s.seeking || s.asked.len() > 0) {
+    if !s.polling && (s.loading || s.acting > 0 || s.sizing || s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0) {
         s.polling = true
-        cmds.after(std.time.millis(if s.loading { 4 } else if flowing(s) || s.growing > 0 { 16 } else if s.seeking || s.asked.len() > 0 { 16 } else { 40 }), .Poll)
+        cmds.after(std.time.millis(if s.loading { 4 } else if flowing(s) || s.growing > 0 { 16 } else if s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0 { 16 } else { 40 }), .Poll)
     }
 }
 
@@ -581,7 +610,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
     provide { ui.WindowHost, std.tasks.PoolTasks } {
         let on = Lines {
             read: std.sync.Channel.new<Job>(0), work: std.sync.Channel.new<Job>(0), find: std.sync.Channel.new<Job>(0)
-            paint: std.sync.Channel.new<Job>(0), grow: std.sync.Channel.new<Job>(0), help: std.sync.Channel.new<Job>(0), count: std.sync.Channel.new<Job>(0), watch: std.sync.Channel.new<Job>(0), looks: std.sync.Channel.new<str>(1), replies: std.sync.Channel.new<Reply>(0)
+            paint: std.sync.Channel.new<Job>(0), enlarge: std.sync.Channel.new<Job>(0), grow: std.sync.Channel.new<Job>(0), help: std.sync.Channel.new<Job>(0), count: std.sync.Channel.new<Job>(0), watch: std.sync.Channel.new<Job>(0), looks: std.sync.Channel.new<str>(1), replies: std.sync.Channel.new<Reply>(0)
         }
         let code: u8 = scope {
             let viewer = fork { provide { std.sys.SystemProcess } { previews(on.looks) } }
@@ -594,6 +623,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             let five = fork { provide { std.sys.SystemProcess, std.sys.SystemFs } { helper(on.help, on.replies, store) } }
             let six = fork { provide { std.sys.SystemFs, Darwin } { watcher(on.watch, on.replies, home) } }
             let four = fork { provide { Mac } { painter(on.paint, on.replies) } }
+            let large = fork { provide { Mac } { painter(on.enlarge, on.replies) } }
             let limb_a = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
             let limb_b = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
             let limb_c = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
@@ -628,6 +658,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             on.work.close()
             on.find.close()
             on.paint.close()
+            on.enlarge.close()
             on.grow.close()
             on.help.close()
             on.watch.close()
@@ -638,6 +669,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             std.tasks.Task.cancel(move two)
             std.tasks.Task.cancel(move three)
             std.tasks.Task.cancel(move four)
+            std.tasks.Task.cancel(move large)
             std.tasks.Task.cancel(move five)
             std.tasks.Task.cancel(move six)
             std.tasks.Task.cancel(move limb_a)
@@ -646,7 +678,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             std.tasks.Task.cancel(move limb_d)
             if opened { 0u8 } else { 2u8 }
         }
-        let Lines { read, count, work, help, watch, find, paint, grow, looks, replies } = on
+        let Lines { read, count, work, help, watch, find, paint, enlarge, grow, looks, replies } = on
         std.sync.Channel.release(move looks)
         std.sync.Channel.release(move read)
         std.sync.Channel.release(move count)
@@ -655,6 +687,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
         std.sync.Channel.release(move watch)
         std.sync.Channel.release(move find)
         std.sync.Channel.release(move paint)
+        std.sync.Channel.release(move enlarge)
         std.sync.Channel.release(move grow)
         std.sync.Channel.release(move replies)
         code

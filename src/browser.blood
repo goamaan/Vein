@@ -198,6 +198,11 @@ priv struct State {
     /// How long the open folder took to read.
     took: u64 = 0
     peek: bool = false
+    // Cache key only. The cache owns the image and keeps it alive through a handoff.
+    displayed: str = ""
+    holding: bool = false
+    enlarging: bool = false
+    reading: bool = false
     page_key: str = ""
     page_lines: Vec<str> = []
     big_order: Vec<str> = []

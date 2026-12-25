@@ -4,7 +4,7 @@ priv const INFO: f32 = 264.0
 
 /// Files whose preview says more than an icon.
 priv fn pictured(e: Entry, large: bool) -> bool { !e.folder && e.kind != "Link" && (large || e.kind == "Image" || e.kind == "PDF" || e.kind == "Video") }
-priv fn picture_key(dir: str, e: Entry, large: bool) -> str { "${if large { "L" } else { "S" }}${e.modified}:${std.path.join(dir, e.name)}" }
+priv fn picture_key(dir: str, e: Entry, large: bool) -> str { "${if large { "L" } else { "S" }}${e.identity}:${e.modified}:${std.path.join(dir, e.name)}" }
 
 /// A preview scaled to fit, or the item's symbol until one is ready.
 priv fn picture(s: State, mut v: ui.View<Msg>, e: Entry, w: f32, h: f32, large: bool, mark: f32, on: bool) {

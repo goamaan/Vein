@@ -26,7 +26,7 @@ This builds `dist/Vein.app` and opens it. Drag the app to Applications to keep i
 
 **See where your space went.** The size map draws a folder by how much room each item takes, and opening one zooms into it. Veins draws the folder as branches: the thicker the branch, the more it holds.
 
-**Look without opening.** Space shows a picture, the start of a text file, or the facts about anything else. The arrow keys move to the next item.
+**Look without opening.** Space shows a picture, the start of a text file, or the facts about anything else. Use the arrow keys to step through pictures. The last picture stays on screen until the next is ready.
 
 **Find things.** ⌘F filters the open folder as you type, then looks through every folder below it, first at names and then inside text and code files up to 2 MB. ⌘K runs any command, jumps to a folder, or opens a path you type.
 

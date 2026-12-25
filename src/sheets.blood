@@ -208,7 +208,21 @@ priv fn splash_view(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
 /// Kinds whose picture is only ever their icon. Those get a small card.
 priv fn faceless(e: Entry) -> bool { has_ext(["File", "Folder", "App", "Archive", "Audio"], e.kind) }
 
-priv fn peek_key(dir: str, e: Entry) -> str { "P${e.modified}:${std.path.join(dir, e.name)}" }
+priv fn peek_key(dir: str, e: Entry) -> str { "P${e.identity}:${e.modified}:${std.path.join(dir, e.name)}" }
+
+priv fn during_handoff(msg: Msg) -> bool {
+    match msg {
+        .Move { .. } | .Edge { .. } | .Peek | .Escape | .Tick | .Poll | .Area { .. } | .Dismiss(_) | .Rested(_) | .Faded | .Splashed(_) | .Bloomed | .DragEnd | .DragOut => true
+        _ => false
+    }
+}
+
+priv fn peek_picture(s: State, e: Entry) -> str {
+    for k in [peek_key(s.path, e), picture_key(s.path, e, true), picture_key(s.path, e, false)] {
+        if s.pics.lookup(k) is .Some(p) && p.image != 0 { return k.clone() }
+    }
+    ""
+}
 
 /// Where the selected item is on screen, inside the file area, so Peek can grow out of it.
 priv fn seat(s: State, left: f32, top: f32) -> Tile {
@@ -229,7 +243,7 @@ priv fn peek(s: State, mut v: ui.View<Msg>, left: f32, top: f32) {
     let key = peek_key(s.path, e)
     let big = std.num.min(vp.w - 96.0, 920.0)
     let room = vp.h - 132.0
-    let best = if s.pics.contains(key) { key.clone() } else if s.pics.contains(picture_key(s.path, e, true)) { picture_key(s.path, e, true) } else { picture_key(s.path, e, false) }
+    let best = if s.holding { s.displayed.clone() } else { peek_picture(s, e) }
     let pic: Option<Pic> = s.pics.lookup(best)
     let reads = e.kind == "Text" || e.kind == "Code"
     let w = if reads { std.num.min(big, 760.0) } else { 340.0 }
@@ -237,7 +251,7 @@ priv fn peek(s: State, mut v: ui.View<Msg>, left: f32, top: f32) {
     if pic is .Some(p) {
         if p.image != 0 && p.w > 0.0 && p.h > 0.0 && !faceless(e) {
             // Small pictures aren't blown up past twice their size, except while the full one is on its way.
-            let most: f32 = if s.pics.contains(key) { 1.0 } else { 20.0 }
+            let most: f32 = if best.starts_with("P") { 1.0 } else { 20.0 }
             let k = std.num.min(std.num.min(big / p.w, room / p.h), most)
             w = std.num.max(p.w * k, 240.0)
             h = std.num.max(p.h * k, 160.0)
@@ -283,7 +297,11 @@ priv fn peek(s: State, mut v: ui.View<Msg>, left: f32, top: f32) {
         if ease > 0.7 {
             v.col("about", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: to_y + h + 12.0 } }) { mut v =>
                 let bar = v.style(ui.Style { overlay: true, corners: .Capsule, bg: .Some(rgb(0x231e1f).with_alpha(0.92)), border: .Some(rgb(0x433a3b)), border_w: 1.0, opacity: (ease - 0.7) / 0.3 })
-                v.row("bar", ui.Box { w: .Hug, h: .Fixed(38.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 16.0, right: 5.0 }, style: bar }) { mut v =>
+                v.row("bar", ui.Box { w: .Hug, h: .Fixed(38.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 16.0, right: if s.holding { 16.0 } else { 5.0 } }, style: bar }) { mut v =>
+                    if s.holding {
+                        v.text("loading", "Loading preview…", ink(mut v, SOFT, BODY, ui.FACE_MEDIUM))
+                        return
+                    }
                     v.text("name", fit(mut v, display_name(leaf(e.name)), 280.0, ui.Font.sized(BODY, ui.FACE_MEDIUM)), ink(mut v, INK, BODY, ui.FACE_MEDIUM))
                     v.text("size", if e.bytes == UNKNOWN { e.kind.clone() } else { size_text(e.bytes) }, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
                     if !e.folder { button(mut v, "look", if e.kind == "Video" || e.kind == "Audio" { "Play" } else { "Quick Look" }, false, true, .Preview) }

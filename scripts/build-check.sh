@@ -3,6 +3,8 @@
 # Keep the driver, instrumentation and fixtures out of the shipped executable.
 set -euo pipefail
 name=$1
+shift
+if [[ $# -eq 0 ]]; then set -- --dev; fi
 [[ "$name" == replay || "$name" == budgets ]] || exit 1
 mkdir -p "dist/$name/.blood"
 dir=$(cd "dist/$name" && pwd -P)
@@ -19,4 +21,4 @@ done
 cd "$dir"
 # Blood requires the process entry point to be named main to provide native services.
 sed -i '' '/^pub fn main()/,$d' src/main.blood
-blood build "${2:---dev}" -o run
+blood build "$@" -o run

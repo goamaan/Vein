@@ -18,6 +18,7 @@ priv enum Job {
     List { path: str, gen: u64, hidden: bool, sort: str, down: bool }
     Size { gen: u64, dir: str, names: Vec<str> }
     Act { op: Op }
+    Inspect { serial: u64, path: str, id: str }
     Handlers { serial: u64, paths: Vec<str> }
     Launch { paths: Vec<str>, app: str, ids: Vec<str> = [] }
     Eject { path: str }
@@ -51,6 +52,7 @@ priv enum Reply {
     Sized { gen: u64, name: str, bytes: u64 }
     Counted { gen: u64 }
     Acted { out: Outcome }
+    Inspected { serial: u64, mode: u64 }
     Handlers { serial: u64, apps: Applications }
     Note { text: str }
     Found { gen: u64, items: Vec<Entry> }
@@ -79,6 +81,7 @@ priv struct State {
     /// "List", "Grid" or "Sizes".
     view: str = "List"
     details: bool = false
+    inspection: Inspection = Inspection {}
     favorites: Vec<str> = []
     arranging: bool = false
     hover: u64 = UNKNOWN
@@ -1247,7 +1250,7 @@ priv fn commands(s: State) -> Vec<Choice> {
     if s.picks <= 1 { list.push(Choice { title: "Open in Terminal", note: "", icon: "terminal", msg: .Terminal }) }
     list.push(Choice { title: if s.hidden { "Hide Hidden Files" } else { "Show Hidden Files" }, note: "⇧⌘.", icon: "eye.slash", msg: .Hidden })
     list.push(Choice { title: if s.rail { "Hide Sidebar" } else { "Show Sidebar" }, note: "⌘B", icon: "sidebar.left", msg: .Rail })
-    list.push(Choice { title: if s.details { "Hide Details" } else { "Show Details" }, note: "⌘I", icon: "sidebar.right", msg: .Details })
+    list.push(Choice { title: if s.details { "Hide Details" } else { "Get Info" }, note: "⌘I", icon: "sidebar.right", msg: .Details })
     list.push(Choice { title: "View as List", note: "⌥⌘1", icon: "list.bullet", msg: .View("List") })
     list.push(Choice { title: "View as Grid", note: "⌥⌘2", icon: "square.grid.2x2", msg: .View("Grid") })
     list.push(Choice { title: "View by Size", note: "⌥⌘3", icon: "square.split.2x2", msg: .View("Sizes") })

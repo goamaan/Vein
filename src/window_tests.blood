@@ -872,3 +872,26 @@ test "favorites reorder around built-ins, survive settings and never move files"
     change(mut fresh, .Unpin(path.clone()))
     assert fresh.favorites == ["/demo", "/offline/Trash"] && s.outbox.is_empty() && fresh.outbox.is_empty()
 }
+
+test "Get Info follows the selection, ignores late permissions and refreshes on demand" {
+    let s = sample(3)
+    inspect(mut s)
+    assert s.outbox.is_empty()
+    change(mut s, .Details)
+    inspect(mut s)
+    let first = s.inspection.serial
+    assert s.inspection.path == s.path
+    pick(mut s, 1, false, false)
+    inspect(mut s)
+    inspect(mut s)
+    assert s.outbox.len() == 2 && s.inspection.path == "/demo/Work/file 0.txt"
+    hear(mut s, .Inspected { serial: first, mode: 511 })
+    assert s.inspection.waiting && s.inspection.mode == 0
+    hear(mut s, .Inspected { serial: s.inspection.serial, mode: 0x81a4 })
+    assert mode_number(s.inspection.mode) == "644" && mode_number(0x8ded) == "6755"
+    assert rights(7, true) == "Read, Write, Search" && rights(5, false) == "Read, Execute"
+    assert rights(0, false) == "None"
+    pick(mut s, 2, true, false)
+    inspect(mut s)
+    assert s.inspection.path.is_empty() && !s.inspection.waiting
+}

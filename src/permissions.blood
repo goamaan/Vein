@@ -1,0 +1,65 @@
+namespace vein
+
+/// One read for the open folder or the single selection, never for the whole listing.
+priv struct Inspection {
+    serial: u64 = 0
+    gen: u64 = 0
+    path: str = ""
+    id: str = ""
+    waiting: bool = false
+    mode: u64 = 0
+}
+
+priv fn inspect(mut s: State) {
+    if !s.details || s.picks > 1 || s.path.is_empty() || s.loading {
+        if !s.inspection.path.is_empty() { s.inspection = Inspection { serial: s.inspection.serial } }
+        return
+    }
+    let one = s.picks == 1
+    let path = if one { full(s, s.rows[chosen(s)]) } else { s.path.clone() }
+    let id = if one { s.items[s.rows[chosen(s)]].identity.clone() } else { "" }
+    if s.inspection.path == path && s.inspection.id == id && s.inspection.gen == s.gen { return }
+    let serial = s.inspection.serial + 1
+    s.inspection = Inspection { serial, gen: s.gen, path: path.clone(), id: id.clone(), waiting: true }
+    s.outbox.push(.Inspect { serial, path, id })
+}
+
+priv fn read_mode(path: str, id: str) -> u64 needs { std.sys.Fs } {
+    let .Ok(st) = try std.sys.Fs.lstat(path) else { return 0 }
+    if !id.is_empty() && id != identity("${st.dev}", st.inode) { return 0 }
+    st.mode.to_u64()
+}
+
+priv fn mode_number(mode: u64) -> str {
+    let special = (mode >> 9) & 7
+    let prefix = if special == 0 { "" } else { "$special" }
+    "$prefix${(mode >> 6) & 7}${(mode >> 3) & 7}${mode & 7}"
+}
+
+priv fn rights(bits: u64, folder: bool) -> str {
+    let words: Vec<str> = []
+    if (bits & 4) != 0 { words.push("Read") }
+    if (bits & 2) != 0 { words.push("Write") }
+    if (bits & 1) != 0 { words.push(if folder { "Search" } else { "Execute" }) }
+    if words.is_empty() { "None" } else { std.text.join(words, ", ") }
+}
+
+priv fn permission_rows(s: State, mut v: ui.View<Msg>) {
+    let info = s.inspection
+    let mode = info.mode
+    v.spacer("before-mode", .Fixed(1.0), .Fixed(6.0))
+    rule(mut v, "rule-mode")
+    v.row("mode", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
+        v.text("title", "POSIX permissions", ink(mut v, INK, BODY, ui.FACE_MEDIUM))
+        v.space()
+        let value = if info.waiting || info.path.is_empty() { "…" } else if mode == 0 { "Unavailable" } else { mode_number(mode) }
+        v.text("bits", value, ink(mut v, SOFT, DETAIL, ui.FACE_MONO))
+    }
+    if mode == 0 { return }
+    let folder = (mode & 0xf000) == 0x4000
+    fact(mut v, "Owner", rights(mode >> 6, folder))
+    fact(mut v, "Group", rights(mode >> 3, folder))
+    fact(mut v, "Others", rights(mode, folder))
+    let note = if (mode & 0xf000) == 0xa000 { "These permissions describe the link." } else { "Access lists and macOS can change access." }
+    v.text("note", note, ink(mut v, SOFT, CAPTION, ui.FACE_REGULAR))
+}

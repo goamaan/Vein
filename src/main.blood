@@ -32,6 +32,7 @@ priv fn reader(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, ho
                 // No names only means the last count should stop.
                 if !names.is_empty() { let _ = replies.send(.Counted { gen }) }
             }
+            .Inspect { serial, path, id } => { let _ = replies.send(.Inspected { serial, mode: read_mode(path, id) }) }
             .Read { key, path } => { let _ = replies.send(.Page { key: key.clone(), lines: first_lines(path) }) }
             _ => {}
         }
@@ -233,6 +234,12 @@ priv fn find_places(home: str, disks: bool) -> Vec<Place> needs { std.sys.Fs, Da
 
 priv fn hear(mut s: State, move reply: Reply) {
     match move reply {
+        .Inspected { serial, mode } => {
+            if s.inspection.waiting && s.inspection.serial == serial {
+                s.inspection.waiting = false
+                s.inspection.mode = mode
+            }
+        }
         .Handlers { serial, apps } => {
             if s.finder && s.picker.waiting && s.picker.serial == serial {
                 s.picker.waiting = false
@@ -497,6 +504,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     if s.lifting && !was_lifting && s.host != 0 { if !drag_files(s.host, s.lift) { s.lifting = false; s.lift = []; s.lift_ids = [] } }
     if s.save { s.save = false; s.outbox.push(.Save { text: std.json.encode(settings_of(s)) }) }
     if s.peek && s.picks != 1 { s.peek = false }
+    inspect(mut s)
     want_pictures(mut s)
     gauge_set(s.meter, GAUGE_GROW, s.gen)
     if s.blooming { cmds.after(std.time.millis(1), .Bloomed) }
@@ -511,7 +519,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             .Thumb { key, .. } => if key.starts_with("P") { on.enlarge.try_send(job.clone()) } else { on.paint.try_send(job.clone()) }
             .Act { .. } => on.work.try_send(job.clone())
             .Grow { .. } => on.grow.try_send(job.clone())
-            .Read { .. } => on.read.try_send(job.clone())
+            .Inspect { .. } | .Read { .. } => on.read.try_send(job.clone())
             _ => on.help.try_send(job.clone())
         }
     }
@@ -522,7 +530,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     else if s.refocus && !s.renaming && !s.many && !s.finder { cmds.focus(list_id()) }
     s.refocus = false
     if s.toast_n != old_toast { cmds.after(std.time.millis(if s.toast_bad { 7000 } else { 4500 }), .Dismiss(s.toast_n)) }
-    if !s.polling && ((s.finder && s.picker.waiting) || s.loading || s.acting > 0 || s.sizing || s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0) {
+    if !s.polling && (s.inspection.waiting || (s.finder && s.picker.waiting) || s.loading || s.acting > 0 || s.sizing || s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0) {
         s.polling = true
         cmds.after(std.time.millis(if s.loading { 4 } else if flowing(s) || s.growing > 0 { 16 } else if s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0 { 16 } else { 40 }), .Poll)
     }

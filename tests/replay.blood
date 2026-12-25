@@ -100,7 +100,9 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
     let stall = ""
     let refuse = ""
     let begun = false
+    let number: u64 = 0
     for raw in script.lines() {
+        number += 1
         let line = raw.trim()
         if line.is_empty() || line.starts_with("#") { continue }
         let p = line.split(" ")
@@ -123,7 +125,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             })
             begun = true
         }
-        std.sys.Stdio.eprintln(line)
+        std.sys.Stdio.eprintln("$number  $line")
         if op == "stall" || op == "refuse" || op == "release" {
             let target = std.path.normalize("$start/${p[1]}")
             if op == "stall" { stall = target.clone() }

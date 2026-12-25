@@ -23,12 +23,33 @@ key i c
 key 2 co
 settle
 expect view Grid
+move 300 130
+settle
+move 847 329
+settle
+move 500 200
+settle
 key 3 co
 settle
 expect shows Largest first. Double-click a folder to look inside.
+move 300 130
+settle
+move 847 329
+settle
+move 500 200
+settle
 key 4 co
 settle
 expect shows The thicker the vein, the more space it takes. Double-click a folder to follow it.
+move 300 130
+settle
+move 847 329
+settle
+move 500 200
+settle
+# A pointer over one vein quiets the others
+move 640 380
+settle
 key 1 co
 settle
 expect view List

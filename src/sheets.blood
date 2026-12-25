@@ -131,7 +131,7 @@ priv fn progress(s: State, mut v: ui.View<Msg>) {
                     let first = if f.total > 0 { "${s.doing} ${size_text(f.done)} of ${size_text(f.total)}" } else if f.items > 0 { "${s.doing} ${grouped(f.items)} items" } else { "${s.doing}…" }
                     v.text_box("first", first, .Fill, .Fixed(17.0), ink(mut v, 0xffffff, BODY, ui.FACE_MEDIUM))
                     let rest = pace(f)
-                    if !rest.is_empty() { v.text_box("second", rest, .Fill, .Fixed(14.0), v.style(ui.Style { font: ui.Font.sized(CAPTION, ui.FACE_REGULAR), color: .Some(rgb(0xffffff).with_alpha(0.72)) })) }
+                    if !rest.is_empty() { v.text_box("second", rest, .Fill, .Fixed(14.0), v.style(ui.Style { font: ui.Font.sized(CAPTION, ui.FACE_REGULAR), color: .Some(rgb(0xffffff).with_alpha(0.92)) })) }
                 }
                 if s.doing == "Copying" || s.doing == "Moving" {
                     v.row("stop", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: v.style(ui.Style { corners: .Circle, bg: .Some(rgb(0x000000).with_alpha(0.32)), hover_bg: .Some(rgb(0x000000).with_alpha(0.6)) }) }) { mut v => symbol(mut v, "x", "xmark", 11.0, 0xffffff) }

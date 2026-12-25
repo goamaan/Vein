@@ -40,10 +40,18 @@ priv fn words_at(scene: ui.Scene<Msg>, i: u64) -> str {
 priv fn shows(scene: ui.Scene<Msg>, words: str) -> Vec<str> {
     let seen: Vec<str> = []
     for i in 0..scene.node_count() {
-        if !(scene.slab.shown.alpha[i] > 0.5) { continue }
+        if !(scene.slab.shown.alpha[i] > 0.5) || hidden_at(scene, i) { continue }
         let here = words_at(scene, i)
         if here == words { return [] }
         if !here.is_empty() { seen.push(move here) }
     }
     ["Looking for \"$words\" among: ${std.text.join(seen, " | ")}"]
 }
+
+/// Scrolled or cut off entirely, however solid it would be.
+priv fn hidden_at(scene: ui.Scene<Msg>, i: u64) -> bool {
+    let r = scene.slab.shown.presented[i]
+    let c = ui.engine.safe_clip(scene.slab.shown.clip[i])
+    !meets(r, ui.Rect.new(0.0, 0.0, scene.slab.v.vw, scene.slab.v.vh)) || (!ui.engine.is_no_clip(c) && !meets(r, c))
+}
+priv fn meets(a: ui.Rect, b: ui.Rect) -> bool { a.x + a.w > b.x && a.x < b.x + b.w && a.y + a.h > b.y && a.y < b.y + b.h }

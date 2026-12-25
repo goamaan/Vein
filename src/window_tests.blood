@@ -940,3 +940,21 @@ test "Get Info reads real modes and rejects stale file identities" {
         assert read_mode(path, id) != 0 && read_mode(path, "different:1") == 0
     }
 }
+
+test "Finder location shortcuts and Add to Sidebar reach the browser" {
+    let s = sample(2)
+    let scene = ui.Scene.new<Msg>(1120.0, 720.0)
+    let shell = ui.FakeShell {}
+    pick(mut s, 0, false, false)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char('t'), mods: ui.Mods { cmd: true, ctrl: true } }, draw, |mut s, move msg, move cmds| { change(mut s, move msg); move cmds })
+    assert s.favorites == ["/demo/Work/Archive"] && s.outbox.is_empty()
+    let keys: Vec<u32> = ['h', 'd', 'o', 'l']
+    let paths = ["/demo", "/demo/Desktop", "/demo/Documents", "/demo/Downloads"]
+    for i in 0..keys.len() {
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let mods = ui.Mods { cmd: true, shift: i != 3, opt: i == 3 }
+        scene.input_with(mut s, .Key { key: .Char(keys[i]), mods }, draw, |mut s, move msg, move cmds| { change(mut s, move msg); move cmds })
+        assert s.going.path == paths[i]
+    }
+}

@@ -986,7 +986,7 @@ priv fn change(mut s: State, move msg: Msg) {
             s.refocus = true
             resort(mut s)
         }
-        .Rail => { s.rail = !s.rail; s.refocus = true; s.save = true }
+        .Rail => { s.arranging = false; s.rail = !s.rail; s.refocus = true; s.save = true }
         .Hidden => { s.hidden = !s.hidden; s.save = true; reload(mut s) }
         .View(v) => { commit_edit(mut s); s.view = move v; s.save = true; s.refocus = true; let top = s.top; scroll(mut s, top); if !s.rows.is_empty() { show_row(mut s, s.cursor) }
             s.twig = ""

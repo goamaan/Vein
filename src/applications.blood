@@ -51,6 +51,12 @@ priv fn choose_app(mut s: State) {
 
 priv fn app_choices(picker: AppPicker, q: str) -> Vec<Choice> {
     let out: Vec<Choice> = []
+    let names: Set<str> = Set.new()
+    let repeated: Set<str> = Set.new()
+    for p in picker.apps.paths {
+        let name = leaf(p)
+        if !names.insert(name.clone()) { let _ = repeated.insert(move name) }
+    }
     for p in picker.apps.paths {
         // A registered script handler can execute a document. Terminal is
         // available separately for opening directories only.
@@ -58,8 +64,7 @@ priv fn app_choices(picker: AppPicker, q: str) -> Vec<Choice> {
         let name = leaf(p)
         let title = if name.ends_with(".app") { name[0..name.len() - 4].clone() } else { name.clone() }
         if !q.is_empty() && score(title, q) == 0 { continue }
-        let duplicate = for other in picker.apps.paths { if other != p && leaf(other) == name { break true } } else { false }
-        if duplicate { title.push("  ·  ${folder_of(p)}") }
+        if repeated.contains(name) { title.push("  ·  ${folder_of(p)}") }
         out.push(Choice { title, note: if p == picker.apps.preferred { "Default" } else { "" }, icon: "app", msg: .UseApp(p.clone()) })
     }
     move out
@@ -94,6 +99,7 @@ priv fn is_directory(path: str) -> bool needs { std.sys.Fs } {
     st.kind is .Dir
 }
 
+@derive(Copy)
 priv enum PathStyle { Absolute, Relative, Name, Shell }
 
 priv fn copy_paths(mut s: State, style: PathStyle) {

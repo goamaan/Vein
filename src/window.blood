@@ -473,7 +473,7 @@ priv fn unreadable(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
         v.spacer("gap-2", .Fixed(1.0), .Fixed(8.0))
         v.row("ways", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
             button(mut v, "again", "Try Again", !private, !s.loading, .Refresh)
-            if private { button(mut v, "allow", if room < 280.0 { "Settings…" } else { "Open Privacy & Security" }, true, true, .Privacy) }
+            if private { button(mut v, "allow", if room < 280.0 { "Allow…" } else { "Open Privacy & Security" }, true, true, .Privacy) }
         }
     }
 }

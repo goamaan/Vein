@@ -361,6 +361,14 @@ test "a tab whose folder has gone says so instead of showing another folder" {
     assert s.path == "/demo/Gone" && s.unread is .Gone && words(drawn(s, 1120.0, 720.0)).contains("Vein can’t find “Gone”")
 }
 
+test "a new tab that finds nothing never borrows another tab's folder" {
+    let s = sample(3)
+    change(mut s, .GoTab("/demo/Slow"))
+    change(mut s, .Go("/demo/Gone"))
+    answer_with(mut s, "/demo/Gone", [], .Gone)
+    assert s.tab == 1 && s.shown == 1 && s.path == "/demo/Gone" && s.unread is .Gone && s.rows.is_empty()
+}
+
 test "at launch a slow first folder says what it is waiting for" {
     let s = State { home: "/demo" }
     request(mut s, Spot { path: "/demo" })

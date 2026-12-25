@@ -982,3 +982,32 @@ test "Open With icon work is bounded, follows the filter and leaves closed picke
     want_pictures(mut s)
     assert s.outbox.is_empty()
 }
+
+test "batch rename adds both ends and numbers without truncating names or extensions" {
+    let s = sample(3)
+    s.items[0].name = "Folder.1"
+    s.items[1].name = ".hidden"
+    s.items[2].name = "Été.tar.gz"
+    change(mut s, .SelectAll)
+    change(mut s, .Rename)
+    change(mut s, .ManyAdd)
+    change(mut s, .ManyFind("New "))
+    change(mut s, .ManyTo("-A"))
+    let names = many_names(s)
+    assert names[0] == "New Folder.1-A" && names[1] == "New .hidden-A" && names[2] == "New Été.tar-A.gz"
+    change(mut s, .ManyNumber(true))
+    change(mut s, .ManyTo("Trip"))
+    change(mut s, .ManyStart("98"))
+    change(mut s, .ManyWidth("2"))
+    let numbered = many_names(s)
+    assert numbered[0] == "Trip 98" && numbered[2] == "Trip 100.gz"
+    change(mut s, .ManyWidth("4"))
+    assert many_names(s)[0] == "Trip 0098"
+    change(mut s, .ManyStart("18446744073709551616"))
+    change(mut s, .ManyGo)
+    assert s.many && s.outbox.is_empty()
+    change(mut s, .ManyStart("0"))
+    change(mut s, .ManyWidth("0"))
+    change(mut s, .ManyGo)
+    assert s.many && s.outbox.is_empty()
+}

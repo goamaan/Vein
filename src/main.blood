@@ -516,7 +516,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     let was_many = s.many
     let old_scope = s.finder
     let find = msg is .Find
-    let number = msg is .ManyNumber(_)
+    let number = msg is .ManyNumber(_) || msg is .ManyAdd
     match move msg {
         .Start => {
             clock(mut s)

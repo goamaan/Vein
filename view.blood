@@ -1,0 +1,343 @@
+namespace vein
+
+priv const INK: u32 = 0xf0f1f4
+priv const MUTED: u32 = 0xadb1bc
+priv const BLUE: u32 = 0x70baff
+priv const LILAC: u32 = 0xc4b7ff
+
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+priv fn type_style(mut v: ui.View<Msg>, color: u32, size: f32, face: u8) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(color)) })
+}
+
+priv fn symbol(mut v: ui.View<Msg>, name: str, color: u32) {
+    v.system_symbol("icon", name, 18.0, 14.0, 1, .Color { color: rgb(color) })
+}
+
+priv fn rule(mut v: ui.View<Msg>, key: str) {
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(rgb(0x34353b)) }) })
+}
+
+priv fn control(mut v: ui.View<Msg>, key: str, icon: str, label: str, enabled: bool, move msg: Msg) {
+    let accent = key == "ask" || key == "send"
+    let style = v.style(ui.Style {
+        radius: 6.0, opacity: if enabled { 1.0 } else { 0.43 }
+        bg: .Some(if accent { rgb(0x514490) } else { ui.Color.clear() })
+        hover_bg: if enabled { .Some(rgb(if accent { 0x6353ab } else { 0x3a3c44 })) } else { .None }
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(if label.is_empty() { 5.0 } else { 10.0 }, 0.0), style }) { mut v =>
+        if !icon.is_empty() { symbol(mut v, icon, INK) }
+        if !label.is_empty() { v.text("label", label, type_style(mut v, INK, 12.5, ui.FACE_MEDIUM)) }
+    }
+    if enabled {
+        v.on_click(move msg)
+        v.describe(0, if label.is_empty() { key } else { label })
+    }
+}
+
+priv fn place(s: State, mut v: ui.View<Msg>, title: str, icon: str, suffix: str) {
+    let active = if suffix.is_empty() { s.path == s.home } else { s.path == std.path.join(s.home, suffix) }
+    let style = v.style(ui.Style {
+        radius: 7.0
+        bg: if active { .Some(rgb(0x394359)) } else { .None }
+        hover_bg: if !s.review { .Some(rgb(0x363944)) } else { .None }
+    })
+    v.row(title, ui.Box { h: .Fixed(31.0), gap: 9.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
+        symbol(mut v, icon, BLUE)
+        v.text("title", title, type_style(mut v, INK, 13.0, if active { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }))
+    }
+    if !s.review { v.on_click(.Home(suffix.clone())) }
+}
+
+priv fn sidebar(s: State, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(rgb(0x24252b)), opacity: if s.review { 0.55 } else { 1.0 } })
+    v.scroll("sidebar", ui.Box { w: .Fixed(180.0), h: .Fill, pad: ui.Insets.xy(10.0, 0.0), gap: 2.0, style }) { mut v =>
+        v.row("brand", ui.Box { h: .Fixed(58.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center, gap: 8.0 }) { mut v =>
+            v.system_symbol("mark", "square.stack.3d.up.fill", 22.0, 18.0, 2, .Color { color: rgb(LILAC) })
+            v.text("name", "Vein", type_style(mut v, INK, 17.0, ui.FACE_SEMIBOLD))
+        }
+        v.row("section", ui.Box { h: .Fixed(26.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
+            v.text("title", "Favorites", type_style(mut v, MUTED, 11.5, ui.FACE_SEMIBOLD))
+        }
+        place(s, mut v, "Home", "house", "")
+        place(s, mut v, "Desktop", "desktopcomputer", "Desktop")
+        place(s, mut v, "Documents", "doc", "Documents")
+        place(s, mut v, "Downloads", "arrow.down.circle", "Downloads")
+        place(s, mut v, "Pictures", "photo", "Pictures")
+        place(s, mut v, "Music", "music.note", "Music")
+        place(s, mut v, "Movies", "film", "Movies")
+    }
+}
+
+priv fn field_spec(mut v: ui.View<Msg>, width: ui.Sizing, empty: bool) -> ui.FieldSpec {
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(0x2b2c32)), border: .Some(rgb(0x42444e)), border_w: 1.0, radius: 7.0
+        pad: ui.Insets.xy(9.0, 4.0), color: .Some(rgb(if empty { MUTED } else { INK }))
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR), caret_ink: .Some(rgb(BLUE))
+    })
+    ui.FieldSpec { w: width, h: .Fixed(29.0), style }
+}
+
+// Keep line and direction controls visible without changing the underlying name.
+priv fn display_name(name: str) -> str {
+    for c in name.chars() {
+        if c < 32 || (c >= 127 && c <= 159) || c == 0x061c ||
+            c == 0x200e || c == 0x200f || (c >= 0x2028 && c <= 0x202e) ||
+            (c >= 0x2066 && c <= 0x2069) || c == 0xfeff {
+            let bytes = std.bytes.Bytes.new()
+            std.json.push_str_with(mut bytes, name, std.json.PutStrOptions { escape_del: true, escape_non_ascii: true })
+            return bytes.to_str() ?? ""
+        }
+    }
+    if name.starts_with("\"") || name.trim() != name { return std.json.encode(name) }
+    name.clone()
+}
+
+priv fn toolbar(s: State, mut v: ui.View<Msg>, width: f32) {
+    v.row("tools", ui.Box { h: .Fixed(56.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+        control(mut v, "Back", "chevron.left", "", !s.back.is_empty(), .Back)
+        control(mut v, "Parent folder", "arrow.up", "", s.path != "/", .Up)
+        control(mut v, "Refresh", "arrow.clockwise", "", true, .Refresh)
+        if width > 550.0 {
+            let title = if s.path == s.home { "Home" } else { std.path.file_name(s.path) ?? "/" }
+            v.col("location", ui.Box { h: .Fixed(37.0), gap: 1.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                v.text_box("folder", display_name(title), .Fill, .Fixed(19.0), type_style(mut v, INK, 15.0, ui.FACE_SEMIBOLD))
+                v.text_box("path", display_name(s.path), .Fill, .Fixed(15.0), type_style(mut v, MUTED, 11.5, ui.FACE_REGULAR))
+            }
+        }
+        let search = field_spec(mut v, if width > 550.0 { .Fixed(184.0) } else { .Fill }, s.query.is_empty())
+        v.field("filter", "Filter items", s.query, search, |move q| .Query(move q))
+        if !s.query.is_empty() { control(mut v, "Reset filter", "xmark.circle.fill", "", true, .Query("")) }
+        control(mut v, "ask", "sparkles", if s.busy { "Working…" } else if s.column.is_empty() { "Add AI column" } else { "Edit AI column" }, !s.busy && !s.visible.is_empty(), .Ask)
+    }
+    if !s.column.is_empty() {
+        v.row("column", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 4.0) }) { mut v =>
+            symbol(mut v, "sparkles", LILAC)
+            v.col("question", ui.Box { max_h: 36.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                v.text_box("prompt", s.column, .Fill, .Hug, type_style(mut v, LILAC, 13.0, ui.FACE_MEDIUM))
+            }
+            control(mut v, "clear", "xmark", "Clear column", !s.busy, .Clear)
+        }
+    }
+}
+
+priv fn review_panel(s: State, mut v: ui.View<Msg>, count: u64) {
+    let ready = !s.busy && s.prompt.len() <= 4096 && !s.prompt.trim().is_empty() && count > 0
+    v.key(.Escape, ui.Mods {}, .Cancel)
+    if ready { v.key(.Enter, ui.Mods { cmd: true }, .Submit) }
+    v.col("review", ui.Box { pad: ui.Insets.all(16.0), gap: 9.0, style: v.style(ui.Style { bg: .Some(rgb(0x262334)) }) }) { mut v =>
+        v.row("heading", ui.Box { gap: 7.0, align: .Center }) { mut v =>
+            symbol(mut v, "sparkles", LILAC)
+            v.text("title", "Review AI column", type_style(mut v, INK, 15.0, ui.FACE_SEMIBOLD))
+        }
+        let names = if count == 1 { "1 name" } else { "$count names" }
+        v.text("scope", "Codex will receive your prompt and the $names below. File contents and folder paths stay local.", type_style(mut v, INK, 13.0, ui.FACE_REGULAR))
+        if s.prompt.len() > 4096 {
+            v.text("limit", "Shorten your prompt to 4,096 bytes or fewer.", type_style(mut v, 0xf2ca8b, 12.5, ui.FACE_MEDIUM))
+        }
+        v.row("compose", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
+            let spec = field_spec(mut v, .Fill, s.prompt.is_empty())
+            v.field("prompt", "What should the column show?", s.prompt, spec, |move q| .Prompt(move q))
+            control(mut v, "cancel", "", "Cancel", true, .Cancel)
+            control(mut v, "send", "arrow.up.circle", "Send to Codex", ready, .Submit)
+        }
+    }
+}
+
+priv fn size_text(entry: Entry) -> str {
+    if entry.folder || entry.kind == "Link" { return "—" }
+    let n = entry.bytes
+    if n < 1000 { return "$n B" }
+    let unit: u64 = 1000
+    for suffix in ["KB", "MB", "GB", "TB", "PB", "EB"] {
+        if n / unit < 1000 {
+            let whole = n / unit
+            let tenths = n % unit / (unit / 10)
+            if tenths == 0 || whole >= 100 { return "$whole $suffix" }
+            return "$whole.$tenths $suffix"
+        }
+        unit *= 1000
+    }
+    "—"
+}
+
+priv fn file_symbol(mut v: ui.View<Msg>, kind: str) {
+    match kind {
+        "Folder" => symbol(mut v, "folder.fill", BLUE)
+        "Image" => symbol(mut v, "photo", 0x83d5b3)
+        "PDF" => symbol(mut v, "doc.richtext", 0xff8a86)
+        "Archive" => symbol(mut v, "archivebox.fill", 0xe5bf84)
+        "Code" => symbol(mut v, "chevron.left.forwardslash.chevron.right", 0x77ccdb)
+        "Audio" => symbol(mut v, "music.note", 0xf690ba)
+        "Video" => symbol(mut v, "film", LILAC)
+        "Text" => symbol(mut v, "doc.plaintext", MUTED)
+        "Document" => symbol(mut v, "doc.text", 0x97bbff)
+        "Link" => symbol(mut v, "link", BLUE)
+        _ => symbol(mut v, "doc", MUTED)
+    }
+}
+
+priv fn heading(s: State, mut v: ui.View<Msg>, key: str, width: ui.Sizing) {
+    let active = key == s.sort
+    let style = v.style(ui.Style { hover_bg: .Some(rgb(0x313239)), radius: 5.0 })
+    v.row(key, ui.Box { w: width, h: .Fixed(25.0), align: .Center, gap: 5.0, style }) { mut v =>
+        v.text("key", if key == "AI" { "AI column" } else { key }, type_style(mut v, if active { INK } else { MUTED }, 12.0, ui.FACE_SEMIBOLD))
+        if active {
+            v.system_symbol("direction", if s.descending { "chevron.down" } else { "chevron.up" }, 12.0, 9.0, 2, .Color { color: rgb(BLUE) })
+        }
+    }
+    v.on_click(.Sort(key.clone()))
+}
+
+priv fn table(s: State, mut v: ui.View<Msg>, first: u64, end: u64, width: f32) {
+    let ai = !s.review && !s.column.is_empty()
+    let metadata = !s.review && width > 460.0
+    let ai_width = ui.Sizing.fixed(width * 0.28)
+    if !s.review {
+        v.row("headings", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.xy(20.0, 4.0) }) { mut v =>
+            heading(s, mut v, "Name", .Fill)
+            if metadata {
+                heading(s, mut v, "Kind", .Fixed(100.0))
+                heading(s, mut v, "Size", .Fixed(80.0))
+            }
+            if ai { heading(s, mut v, "AI", ai_width) }
+        }
+        rule(mut v, "below-headings")
+    }
+    if s.visible.is_empty() {
+        v.col("empty", ui.Box { h: .Fill, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+            let filtered = !s.query.is_empty()
+            v.system_symbol("empty-icon", if filtered { "magnifyingglass" } else { "folder" }, 42.0, 34.0, 1, .Color { color: rgb(MUTED) })
+            v.text("message", if filtered { "No matching items" } else { "No visible items" }, type_style(mut v, MUTED, 15.0, ui.FACE_MEDIUM))
+            if filtered { control(mut v, "clear-filter", "", "Clear filter", true, .Query("")) }
+        }
+        return
+    }
+    let primary = type_style(mut v, INK, 13.0, ui.FACE_REGULAR)
+    let secondary = type_style(mut v, MUTED, 12.5, ui.FACE_REGULAR)
+    let generated = type_style(mut v, LILAC, 12.5, ui.FACE_MEDIUM)
+    let stripe = ui.Style { radius: 5.0, hover_bg: if s.review { .None } else { .Some(rgb(0x30323a)) } }
+    let even = v.style(stripe)
+    let odd = v.style(ui.Style { bg: .Some(rgb(0x24252b)), ..stripe })
+    let selection = v.style(ui.Style { radius: 5.0, bg: .Some(rgb(0x254e87)) })
+    v.scroll("rows-$first-${s.review}", ui.Box { h: .Fill, pad: ui.Insets.xy(10.0, 5.0) }) { mut v =>
+        for pos in first..end {
+            let entry = s.items[s.visible[pos]]
+            let active = !s.review && s.selected == pos
+            let style = if active { selection } else if pos % 2 == 0 { even } else { odd }
+            v.row_ix(pos, ui.Box { min_h: 29.0, align: .Center, gap: 12.0, pad: ui.Insets.xy(10.0, 5.0), style }) { mut v =>
+                file_symbol(mut v, entry.kind)
+                v.text_box("name", display_name(entry.name), .Fill, .Hug, primary)
+                if metadata {
+                    let detail = if active { primary } else { secondary }
+                    v.text_box("kind", entry.kind, .Fixed(100.0), .Hug, detail)
+                    v.text_box("size", size_text(entry), .Fixed(80.0), .Hug, detail)
+                }
+                if ai {
+                    v.text_box("label", if entry.label.is_empty() { "—" } else { entry.label }, ai_width, .Hug, if active { primary } else { generated })
+                }
+            }
+            if !s.review { v.on_click(.Select(pos)) }
+        }
+    }
+}
+
+priv fn status_bar(s: State, mut v: ui.View<Msg>, first: u64, end: u64, width: f32) {
+    if !s.notice.is_empty() {
+        v.row("notice", ui.Box { pad: ui.Insets.xy(16.0, 7.0) }) { mut v =>
+            v.text("message", s.notice, type_style(mut v, 0xf2ca8b, 12.5, ui.FACE_MEDIUM))
+        }
+    }
+    if s.review { return }
+    let total = s.visible.len()
+    let selection = s.selected < total
+    let detail = type_style(mut v, MUTED, 12.0, ui.FACE_REGULAR)
+    v.row("status", ui.Box { gap: 5.0, align: .Center, pad: ui.Insets.xy(12.0, 7.0) }) { mut v =>
+        if width > 610.0 {
+            control(mut v, "reveal", "magnifyingglass", "Show in Finder", selection, .Reveal)
+            control(mut v, "open", "arrow.up.forward", "Open", selection, .Open)
+        }
+        v.spacer("space", .Fill, .Fixed(1.0))
+        let count = if total == 1 { "1 item" } else if total > PAGE { "${first + 1}–$end of $total" } else { "$total items" }
+        v.text("count", count, detail)
+        if total > PAGE {
+            control(mut v, "Previous page", "chevron.left", "", first > 0, .Previous)
+            control(mut v, "Next page", "chevron.right", "", end < total, .Next)
+        }
+    }
+}
+
+priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Up, ui.Mods {}, .Step(-1))
+    v.key(.Down, ui.Mods {}, .Step(1))
+    v.key(.PageUp, ui.Mods {}, .Previous)
+    v.key(.PageDown, ui.Mods {}, .Next)
+    v.key(.Escape, ui.Mods {}, .Cancel)
+    v.key(.Enter, ui.Mods {}, .Open)
+    v.key(.Up, cmd, .Up)
+    v.key(.Down, cmd, .Open)
+    v.key(.Char('['), cmd, .Back)
+    v.key(.Char('r'), cmd, .Refresh)
+    v.key(.Char('o'), cmd, .Open)
+    v.key(.Char('r'), ui.Mods { cmd: true, shift: true }, .Reveal)
+    if !s.busy && !s.visible.is_empty() { v.key(.Char('k'), cmd, .Ask) }
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let viewport = v.width()
+    let wide = viewport >= 800.0
+    let width = if wide { viewport - 180.0 } else { viewport }
+    let first = s.page * PAGE
+    let end = std.num.min(first + PAGE, s.visible.len())
+    let background = v.style(ui.Style { bg: .Some(rgb(0x1c1d22)) })
+    v.row("vein", ui.Box { h: .Fill, style: background }) { mut v =>
+        if wide { sidebar(s, mut v) }
+        v.col("browser", ui.Box { h: .Fill }) { mut v =>
+            if s.review {
+                review_panel(s, mut v, end - first)
+            } else {
+                shortcuts(s, mut v)
+                toolbar(s, mut v, width)
+            }
+            rule(mut v, "below-tools")
+            table(s, mut v, first, end, width)
+            rule(mut v, "above-status")
+            status_bar(s, mut v, first, end, width)
+        }
+    }
+}
+
+test "untrusted names stay legible on one logical line" {
+    assert display_name("旅行.png") == "旅行.png"
+    assert display_name("two\nlines").contains("\\n")
+    assert display_name("a\u{202e}txt.exe").contains("\\u202")
+}
+
+test "review removes navigation and limits selection to the displayed page" {
+    let s = State { home: "/sample", path: "/sample", page: 1, selected: PAGE }
+    for i in 0..PAGE + 1 {
+        s.items.push(Entry { name: "file-$i.txt", kind: "Text", bytes: i })
+        s.visible.push(i)
+    }
+    let v = ui.View.new<Msg>(128, 1090.0, 700.0)
+    draw(s, mut v)
+    let rows: u64 = 0
+    for msg in v.msgs {
+        if msg is .Select(pos) { assert pos == PAGE; rows += 1 }
+    }
+    assert rows == 1
+    s.review = true
+    v.begin()
+    draw(s, mut v)
+    let submit = false
+    for msg in v.msgs {
+        match msg {
+            .Submit => submit = true
+            .Cancel => {}
+            _ => assert false
+        }
+    }
+    assert submit
+}

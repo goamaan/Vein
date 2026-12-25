@@ -15,6 +15,7 @@ priv struct State {
     visible: Vec<u64> = []
     page: u64 = 0
     selected: u64 = 0
+    last_click: u64 = 0
     query: str = ""
     sort: str = "Name"
     descending: bool = false
@@ -23,6 +24,7 @@ priv struct State {
     prompt: str = "Which project or topic does this belong to?"
     column: str = ""
     busy: bool = false
+    pending: Vec<u64> = []
     back: Vec<str> = []
 }
 priv enum Msg {
@@ -30,4 +32,98 @@ priv enum Msg {
     Sort(str), Next, Previous, Step(i64), Ask, Prompt(str), Submit, Cancel, Clear, Poll
 }
 
-pub fn main() -> u8 { 0 }
+
+priv struct Job { question: str, names: Vec<str> }
+
+priv fn worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Vec<str>>) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { break }
+        let _ = replies.send(ask_codex(job.question, job.names))
+    }
+}
+
+// Bind the request to stable item indices, independent of sort order or search.
+// Navigating or refreshing invalidates the pending indices before a reply can land.
+priv fn prepare(mut s: State) -> Job {
+    let names: Vec<str> = []
+    s.pending = []
+    let start = s.page * PAGE
+    let end = std.num.min(start + PAGE, s.visible.len())
+    for pos in start..end {
+        let index = s.visible[pos]
+        names.push(s.items[index].name.clone())
+        s.pending.push(index)
+    }
+    s.review = false
+    s.busy = true
+    Job { question: s.prompt.clone(), names: move names }
+}
+
+priv fn accept(mut s: State, labels: Vec<str>) {
+    s.busy = false
+    if s.pending.is_empty() { return }
+    if s.pending.len() != labels.len() {
+        s.notice = "No usable response. Check Codex sign-in and try again."
+        s.pending = []
+        return
+    }
+    if s.column != s.prompt {
+        for row in mut s.items { row.label = "" }
+    }
+    s.column = s.prompt.clone()
+    for i in 0..labels.len() {
+        let id = s.pending[i]
+        s.items[id].label = labels[i].clone()
+    }
+    s.pending = []
+    s.notice = "Inferred from names. Verify before relying on these labels."
+    if s.sort == "AI" || !s.query.is_empty() { filter_rows(mut s) }
+}
+
+priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Vec<str>>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if !(msg is .Select(_)) { s.last_click = 0 }
+    match move msg {
+        .Submit => {
+            if !s.review || s.busy || s.prompt.trim().is_empty() || s.visible.is_empty() { return }
+            let job = prepare(mut s)
+            if jobs.try_send(move job) is .Ok(_) {
+                cmds.after(std.time.millis(160), .Poll)
+            } else { accept(mut s, []) }
+        }
+        .Poll => {
+            if replies.try_recv() is .Ok(labels) { accept(mut s, labels) }
+            else if s.busy { cmds.after(std.time.millis(160), .Poll) }
+        }
+        other => change(mut s, move other)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("HOME") ?? "/"
+    let args = std.os.args()
+    let start = if args.len() > 0 && args[0].starts_with("/") { args[0].clone() } else { home.clone() }
+    let state = State { home: home.clone(), path: home.clone() }
+    let _ = browse(mut state, start, false)
+    provide { ui.WindowHost, std.tasks.PoolTasks } {
+        let jobs = std.sync.Channel.new<Job>(1)
+        let replies = std.sync.Channel.new<Vec<str>>(1)
+        let code = scope {
+            let task = fork {
+                let env = std.sys.EnvMap.from([("HOME", home.clone())]) ?? std.sys.EnvMap.empty()
+                provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Env.Fixed(move env) } { worker(jobs, replies) }
+            }
+            let result = ui.run("Vein", 1090.0, 700.0, move state, draw, |mut s, move msg, move cmds| {
+                provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+                    update(mut s, move msg, mut cmds, jobs, replies)
+                }
+                move cmds
+            })
+            jobs.close()
+            std.tasks.Task.join_ok(move task)
+            result
+        }
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move replies)
+        code
+    }
+}

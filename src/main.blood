@@ -32,7 +32,6 @@ priv fn reader(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, ho
                 // No names only means the last count should stop.
                 if !names.is_empty() { let _ = replies.send(.Counted { gen }) }
             }
-            .Inspect { serial, path, id } => { let _ = replies.send(.Inspected { serial, mode: read_mode(path, id) }) }
             .Read { key, path } => { let _ = replies.send(.Page { key: key.clone(), lines: first_lines(path) }) }
             _ => {}
         }
@@ -330,6 +329,7 @@ priv struct Lines {
     find: std.sync.Channel<Job>
     paint: std.sync.Channel<Job>
     enlarge: std.sync.Channel<Job>
+    info: std.sync.Channel<Job>
     grow: std.sync.Channel<Job>
     looks: std.sync.Channel<str>
     replies: std.sync.Channel<Reply>
@@ -519,7 +519,8 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             .Thumb { key, .. } => if key.starts_with("P") { on.enlarge.try_send(job.clone()) } else { on.paint.try_send(job.clone()) }
             .Act { .. } => on.work.try_send(job.clone())
             .Grow { .. } => on.grow.try_send(job.clone())
-            .Inspect { .. } | .Read { .. } => on.read.try_send(job.clone())
+            .Inspect { .. } => on.info.try_send(job.clone())
+            .Read { .. } => on.read.try_send(job.clone())
             _ => on.help.try_send(job.clone())
         }
     }
@@ -637,7 +638,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
     provide { ui.WindowHost, std.tasks.PoolTasks } {
         let on = Lines {
             read: std.sync.Channel.new<Job>(0), work: std.sync.Channel.new<Job>(0), find: std.sync.Channel.new<Job>(0)
-            paint: std.sync.Channel.new<Job>(0), enlarge: std.sync.Channel.new<Job>(0), grow: std.sync.Channel.new<Job>(0), help: std.sync.Channel.new<Job>(0), count: std.sync.Channel.new<Job>(0), watch: std.sync.Channel.new<Job>(0), looks: std.sync.Channel.new<str>(1), replies: std.sync.Channel.new<Reply>(0)
+            paint: std.sync.Channel.new<Job>(0), enlarge: std.sync.Channel.new<Job>(0), info: std.sync.Channel.new<Job>(0), grow: std.sync.Channel.new<Job>(0), help: std.sync.Channel.new<Job>(0), count: std.sync.Channel.new<Job>(0), watch: std.sync.Channel.new<Job>(0), looks: std.sync.Channel.new<str>(1), replies: std.sync.Channel.new<Reply>(0)
         }
         let code: u8 = scope {
             let viewer = fork { provide { std.sys.SystemProcess } { previews(on.looks) } }
@@ -651,6 +652,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             let six = fork { provide { std.sys.SystemFs, Darwin } { watcher(on.watch, on.replies, home) } }
             let four = fork { provide { Mac } { painter(on.paint, on.replies) } }
             let large = fork { provide { Mac } { painter(on.enlarge, on.replies) } }
+            let metadata = fork { provide { std.sys.SystemFs } { inspector(on.info, on.replies) } }
             let limb_a = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
             let limb_b = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
             let limb_c = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
@@ -686,6 +688,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             on.find.close()
             on.paint.close()
             on.enlarge.close()
+            on.info.close()
             on.grow.close()
             on.help.close()
             on.watch.close()
@@ -697,6 +700,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             std.tasks.Task.cancel(move three)
             std.tasks.Task.cancel(move four)
             std.tasks.Task.cancel(move large)
+            std.tasks.Task.cancel(move metadata)
             std.tasks.Task.cancel(move five)
             std.tasks.Task.cancel(move six)
             std.tasks.Task.cancel(move limb_a)
@@ -705,7 +709,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             std.tasks.Task.cancel(move limb_d)
             if opened { 0u8 } else { 2u8 }
         }
-        let Lines { read, count, work, help, watch, find, paint, enlarge, grow, looks, replies } = on
+        let Lines { read, count, work, help, watch, find, paint, enlarge, info, grow, looks, replies } = on
         std.sync.Channel.release(move looks)
         std.sync.Channel.release(move read)
         std.sync.Channel.release(move count)
@@ -715,6 +719,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
         std.sync.Channel.release(move find)
         std.sync.Channel.release(move paint)
         std.sync.Channel.release(move enlarge)
+        std.sync.Channel.release(move info)
         std.sync.Channel.release(move grow)
         std.sync.Channel.release(move replies)
         code

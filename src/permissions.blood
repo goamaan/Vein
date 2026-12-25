@@ -24,9 +24,23 @@ priv fn inspect(mut s: State) {
     s.outbox.push(.Inspect { serial, path, id })
 }
 
+/// A stalled volume can delay Get Info without tying up the folder readers.
+/// Skip any selections passed over while that read was in progress.
+priv fn inspector(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) needs { std.sys.Fs } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { break }
+        if jobs.len() > 0 { continue }
+        if job is .Inspect { serial, path, id } {
+            if replies.send(.Inspected { serial, mode: read_mode(path, id) }).is_err() { break }
+        }
+    }
+}
+
 priv fn read_mode(path: str, id: str) -> u64 needs { std.sys.Fs } {
     let .Ok(st) = try std.sys.Fs.lstat(path) else { return 0 }
-    if !id.is_empty() && id != identity("${st.dev}", st.inode) { return 0 }
+    // For a mount point the directory entry can describe the underlying
+    // disk. Show the mode of the directory macOS actually opens there.
+    if !id.is_empty() && id != identity("${st.dev}", st.inode) && !(st.kind is .Dir && !id.starts_with("${st.dev}:")) { return 0 }
     st.mode.to_u64()
 }
 
@@ -55,7 +69,10 @@ priv fn permission_rows(s: State, mut v: ui.View<Msg>) {
         let value = if info.waiting || info.path.is_empty() { "…" } else if mode == 0 { "Unavailable" } else { mode_number(mode) }
         v.text("bits", value, ink(mut v, SOFT, DETAIL, ui.FACE_MONO))
     }
-    if mode == 0 { return }
+    if mode == 0 {
+        for role in ["Owner", "Group", "Others"] { fact(mut v, role, "—") }
+        return
+    }
     let folder = (mode & 0xf000) == 0x4000
     fact(mut v, "Owner", rights(mode >> 6, folder))
     fact(mut v, "Group", rights(mode >> 3, folder))

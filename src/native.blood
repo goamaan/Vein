@@ -298,7 +298,7 @@ priv fn thumbnail(path: str, side: u64) -> Painted needs { Mac } {
 priv fn app_path(url: Obj) -> str needs { Mac } {
     let .Some(value) = Mac.path(url) else { return "" }
     let path = Mac.utf8(value) ?? ""
-    if path.starts_with("/") && std.text.lower(path).ends_with(".app") { path.clone() } else { "" }
+    if path != TERMINAL && path.starts_with("/") && std.text.lower(path).ends_with(".app") { path.clone() } else { "" }
 }
 
 priv fn registered_apps(path: str) -> Applications needs { Mac } {

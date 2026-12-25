@@ -23,8 +23,8 @@ priv fn place_row(s: State, mut v: ui.View<Msg>, i: u64, p: Place, last: bool) {
     })
     v.row("place-${p.path}", ui.Box { h: .Fixed(28.0), gap: if editing { 2.0 } else { 8.0 }, align: .Center, pad: ui.Insets { left: 8.0, right: 4.0 }, style }) { mut v =>
         if !editing { v.on_click(.Go(p.path.clone())) }
-        symbol(mut v, "icon", p.icon, 14.0, if active { RED } else { SOFT })
-        v.text_box("title", fit(mut v, display_name(p.title), if editing { 70.0 } else if p.pin || p.eject { 108.0 } else { 134.0 }, ui.Font.sized(BODY, ui.FACE_MEDIUM)), .Fill, .Fixed(17.0),
+        if !editing { symbol(mut v, "icon", p.icon, 14.0, if active { RED } else { SOFT }) }
+        v.text_box("title", fit(mut v, display_name(p.title), if editing { 90.0 } else if p.pin || p.eject { 108.0 } else { 134.0 }, ui.Font.sized(BODY, ui.FACE_MEDIUM)), .Fill, .Fixed(17.0),
             ink(mut v, if active { INK } else { 0xd8d2d2 }, BODY, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
         if editing {
             tool(mut v, "Move Up", "chevron.up", i > 0, .Reorder { path: p.path.clone(), up: true })
@@ -358,6 +358,7 @@ priv fn table(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
         v.row("headings", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 16.0, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
             if s.view == "Sizes" { v.text("about", "Largest first. Double-click a folder to look inside.", ink(mut v, FAINT, CAPTION, ui.FACE_MEDIUM)) }
             else if s.view == "Veins" { v.text("about", "The thicker the vein, the more space it takes. Double-click a folder to follow it.", ink(mut v, FAINT, CAPTION, ui.FACE_MEDIUM)) }
+            else if width < 300.0 { heading(s, mut v, s.sort, .Hug, false) }
             else { for key in ["Name", "Date Modified", "Size", "Kind"] { heading(s, mut v, key, .Hug, false) } }
         }
     } else { v.row("headings", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 8.0, pad: ui.Insets { left: 44.0, right: 16.0 } }) { mut v =>
@@ -637,7 +638,7 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
 
 priv fn draw(s: State, mut v: ui.View<Msg>) {
     let wide = v.width()
-    let rail = s.rail && wide >= (if s.details { RAIL + 560.0 } else { 640.0 })
+    let rail = s.rail && wide >= 640.0
     let side = s.details
     let whole = if rail { wide - RAIL - 1.0 } else { wide }
     let width = if side { whole - INFO - 1.0 } else { whole }

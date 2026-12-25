@@ -914,3 +914,29 @@ test "largest items match a stable sort even across ties and pending folders" {
         }
     }
 }
+
+test "Terminal is a folder action even when registered to run scripts" {
+    let s = sample(1)
+    pick(mut s, 1, false, false)
+    choose_app(mut s)
+    hear(mut s, .Handlers { serial: s.picker.serial, apps: Applications { paths: [TERMINAL, "/Demo/Editor.app"], preferred: TERMINAL } })
+    let choices = suggestions(s)
+    assert choices.len() == 1 && choices[0].title == "Editor" && choices[0].note.is_empty()
+    use_app(mut s, TERMINAL)
+    assert s.finder && s.outbox.len() == 1
+}
+
+test "Get Info reads real modes and rejects stale file identities" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-info")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let path = std.path.join(root, "test.command")
+        std.sys.write_text(path, "sample")?
+        assert is_directory(root) && !is_directory(path)
+        assert (read_mode(root, "different:1") & 0xf000) == 0x4000
+        let id = identity_of(path)
+        assert still_there([path.clone()], [id.clone()])
+        assert read_mode(path, id) != 0 && read_mode(path, "different:1") == 0
+    }
+}

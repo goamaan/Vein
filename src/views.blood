@@ -150,7 +150,8 @@ priv fn details(s: State, mut v: ui.View<Msg>) {
         if s.picks == 1 {
             let one = s.rows[chosen(s)]
             let e = s.items[one]
-            v.col("preview", ui.Box { h: .Fixed(168.0) }) { mut v => picture(s, mut v, e, INFO - 32.0, 168.0, true, 56.0, false) }
+            let height = std.num.clamp(v.vp().h - 410.0, 64.0, 168.0)
+            v.col("preview", ui.Box { h: .Fixed(height) }) { mut v => picture(s, mut v, e, INFO - 32.0, height, true, std.num.min(height - 14.0, 56.0), false) }
             v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
             v.text_box("title", fit(mut v, display_name(leaf(e.name)), INFO - 32.0, title), .Fill, .Fixed(20.0), ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
             v.spacer("gap2", .Fixed(1.0), .Fixed(4.0))

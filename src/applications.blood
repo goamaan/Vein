@@ -52,6 +52,9 @@ priv fn choose_app(mut s: State) {
 priv fn app_choices(picker: AppPicker, q: str) -> Vec<Choice> {
     let out: Vec<Choice> = []
     for p in picker.apps.paths {
+        // A registered script handler can execute a document. Terminal is
+        // available separately for opening directories only.
+        if p == TERMINAL { continue }
         let name = leaf(p)
         let title = if name.ends_with(".app") { name[0..name.len() - 4].clone() } else { name.clone() }
         if !q.is_empty() && score(title, q) == 0 { continue }
@@ -63,7 +66,7 @@ priv fn app_choices(picker: AppPicker, q: str) -> Vec<Choice> {
 }
 
 priv fn use_app(mut s: State, app: str) {
-    if !s.finder || s.picker.waiting || !s.picker.apps.paths.contains(app) { return }
+    if app == TERMINAL || !s.finder || s.picker.waiting || !s.picker.apps.paths.contains(app) { return }
     s.finder = false
     s.refocus = true
     s.outbox.push(.Launch { paths: s.picker.files.clone(), ids: s.picker.ids.clone(), app: app.clone() })

@@ -273,7 +273,8 @@ priv fn text_match(path: str, q: str) -> str needs { std.sys.Fs } {
 
 /// Searches everything below `root`: names first, then the text inside files. Links are not followed.
 /// Results arrive in small groups. `give` answers false to stop.
-priv fn seek(root: str, q: str, hidden: bool, home: str, going: || -> bool, give: |move Vec<Entry>| -> bool) needs { Darwin, std.sys.Fs } {
+priv fn seek_filtered(root: str, f: Filter, hidden: bool, home: str, going: || -> bool, give: |move Vec<Entry>| -> bool) needs { Darwin, std.sys.Fs, std.sys.Clock } {
+    let q = f.text.clone()
     let dirs: Vec<str> = [""]
     let texts: Vec<Entry> = []
     let batch: Vec<Entry> = []
@@ -284,12 +285,14 @@ priv fn seek(root: str, q: str, hidden: bool, home: str, going: || -> bool, give
         let below = dirs[next].clone()
         next += 1
         let .Ok(items) = try scan_fast(std.path.normalize(std.path.join(root, below)), hidden) else { continue }
+        if f.dated { set_zones(mut items) }
         for e in items {
             if total >= SEEK_LIMIT { break }
             let hit = e.search.contains(q)
             let path = if below.is_empty() { e.name.clone() } else { std.path.join(below, e.name) }
             // Library belongs to apps, and looking in it would raise permission questions.
             if e.folder && !(e.name == "Library" && (std.path.join(root, below) == home || root == "/")) && !(root == "/" && below.is_empty() && (e.name == "System" || e.name == "Volumes" || e.name == "private")) { dirs.push(path.clone()) }
+            if !attributes_match(f, e) { continue }
             let readable = !e.folder && e.bytes > 0 && e.bytes <= 2_097_152 && (e.kind == "Text" || e.kind == "Code" || e.search.ends_with(".csv"))
             if hit && !below.is_empty() {
                 let r = e.clone()

@@ -1,0 +1,31 @@
+namespace vein
+
+test "search filters combine local dates, kind, size, extension and a literal phrase" {
+    let e = Entry { name: "North Coast.PDF", search: "north coast.pdf", kind: "PDF", bytes: 1_000_001, modified: 1_700_000_000_000_000_000 }
+    let day = std.time.days_from_civil(std.time.at_offset(std.time.Timestamp { ns: e.modified }, 0).date)
+    let f = read_filter("north coast KIND:PDF ext:PDF size:>1mb modified:today", day)
+    assert f.text == "north coast" && attributes_match(f, e)
+    assert !attributes_match(read_filter("modified:yesterday", day), e)
+    assert !attributes_match(read_filter("kind:image", day), e)
+    assert attributes_match(read_filter("before:2024-01-01 after:2023-11-13", day), e)
+    assert !attributes_match(read_filter("size:<1mb", day), e)
+    assert read_filter("name:kind:image", day).text == "kind:image"
+    assert read_filter("size:>18446744073709551615tb", day).text.starts_with("size:")
+}
+
+test "search settings load older preferences and recall only a folder and a query" {
+    let previous = r#"{"favorites":["/demo"],"view":"Grid","details":true,"rail":true,"hidden":false,"sort":"Size","down":false}"#
+    let .Ok(old) = try std.json.decode<Settings>(previous) else { assert false; return }
+    assert old.saved.is_empty() && old.view == "Grid"
+    let s = sample(5)
+    change(mut s, .Query("kind:text size:>2"))
+    assert s.rows.len() == 2
+    change(mut s, .RememberSearch)
+    let saved = std.json.decode<Settings>(std.json.encode(settings_of(s))) ?? Settings {}
+    assert saved.saved.len() == 1 && s.save
+    change(mut s, .Query(""))
+    change(mut s, .Recall(saved.saved[0].clone()))
+    assert s.rows.len() == 2
+    change(mut s, .RememberSearch)
+    assert s.saved.is_empty()
+}

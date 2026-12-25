@@ -181,9 +181,9 @@ priv fn feed(cmd: std.sys.Command, text: str) -> std.sys.Output needs { std.sys.
 priv fn seeker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, home: str, drain: bool) needs { Darwin, std.sys.Fs, std.sys.Clock } {
     while !drain || jobs.len() > 0 {
         let .Ok(job) = try jobs.recv() else { break }
-        if job is .Seek { gen, dir, q, hidden } {
+        if job is .Seek { gen, dir, q, hidden, today } {
             if q.is_empty() || jobs.len() > 0 { continue }
-            seek(dir, q, hidden, home, || jobs.len() == 0 && !jobs.is_closed(), |move items| {
+            seek_filtered(dir, read_filter(q, today), hidden, home, || jobs.len() == 0 && !jobs.is_closed(), |move items| {
                 set_zones(mut items)
                 jobs.len() == 0 && replies.send(.Found { gen, items: move items }).is_ok()
             })
@@ -675,6 +675,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
     let store = open_store(home)
     let state = State { home: home.clone(), tabs: [Tab { here: Spot { path: start.clone() } }] }
     let saved = if store.is_empty() { Settings {} } else { std.json.decode<Settings>((std.sys.Fs.read_regular_bounded_nofollow(std.path.join(store, "settings.json"), 1_048_576) ?? std.bytes.Bytes.new()).to_str() ?? "") ?? Settings {} }
+    state.saved = saved.saved.clone()
     state.favorites = saved.favorites.clone()
     state.view = if saved.view == "Grid" || mapped(saved.view) { saved.view.clone() } else { "List" }
     state.details = saved.details

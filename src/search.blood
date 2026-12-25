@@ -1,0 +1,145 @@
+namespace vein
+
+/// Parse once per search. Filtering a row doesn't allocate or consult the disk.
+priv struct Filter {
+    text: str = ""
+    kind: str = ""
+    ext: str = ""
+    size: bool = false
+    minimum: u64 = 0
+    maximum: u64 = UNKNOWN
+    dated: bool = false
+    since: i64 = -4_000_000
+    until: i64 = 4_000_000
+}
+
+priv fn file_size(word: str) -> Option<u64> {
+    let end: u64 = 0
+    while end < word.len() && word.byte(end) >= 48 && word.byte(end) <= 57 { end += 1 }
+    let n: Option<u64> = try std.num.parse_u64(word[0..end].clone())
+    let .Some(n) = n else { return .None }
+    let scale: u64 = match word[end..].clone() {
+        "" | "b" => 1
+        "kb" => 1000
+        "mb" => 1_000_000
+        "gb" => 1_000_000_000
+        "tb" => 1_000_000_000_000
+        _ => return .None
+    }
+    if n >= UNKNOWN / scale { return .None }
+    .Some(n * scale)
+}
+
+priv fn read_filter(query: str, today: i64) -> Filter {
+    let f = Filter {}
+    let lower = std.text.lower(query.trim())
+    if !lower.contains(":") { f.text = move lower; return f }
+    if lower.starts_with("name:") { f.text = lower[5..].trim(); return f }
+    let words: Vec<str> = []
+    for word in lower.split(" ") {
+        if word.starts_with("kind:") && word.len() > 5 { f.kind = word[5..].clone(); continue }
+        if word.starts_with("ext:") && word.len() > 4 { f.ext = ".${word[4..]}"; continue }
+        if word.starts_with("size:>") || word.starts_with("size:<") {
+            if file_size(word[6..].clone()) is .Some(n) {
+                if word.byte(5) == 62 { f.minimum = n + 1 }
+                else if n > 0 { f.maximum = n - 1 } else { f.minimum = UNKNOWN }
+                f.size = true
+                continue
+            }
+        }
+        if word.starts_with("after:") || word.starts_with("before:") {
+            let after = word.starts_with("after:")
+            let start: u64 = if after { 6 } else { 7 }
+            if (try std.time.parse_date(word[start..].clone())) is .Ok(date) {
+                if after { f.since = std.time.days_from_civil(date) + 1 } else { f.until = std.time.days_from_civil(date) }
+                f.dated = true
+                continue
+            }
+        }
+        if word == "modified:today" || word == "modified:yesterday" || word == "modified:week" {
+            f.since = today - (if word == "modified:week" { 6 } else if word == "modified:yesterday" { 1 } else { 0 })
+            f.until = if word == "modified:yesterday" { today } else { today + 1 }
+            f.dated = true
+            continue
+        }
+        words.push(word.clone())
+    }
+    f.text = std.text.join(words, " ").trim()
+    move f
+}
+
+priv fn attributes_match(f: Filter, e: Entry) -> bool {
+    if !f.kind.is_empty() {
+        let matches = match f.kind {
+            "file" => !e.folder
+            "folder" => e.folder
+            "image" | "photo" => e.kind == "Image"
+            "pdf" => e.kind == "PDF"
+            "movie" | "video" => e.kind == "Video"
+            "music" | "audio" => e.kind == "Audio"
+            "text" => e.kind == "Text"
+            "code" => e.kind == "Code"
+            "archive" => e.kind == "Archive"
+            "document" => e.kind == "Document"
+            "presentation" => e.kind == "Presentation"
+            "spreadsheet" => e.kind == "Spreadsheet"
+            "app" => e.kind == "App"
+            "link" => e.kind == "Link"
+            _ => false
+        }
+        if !matches { return false }
+    }
+    if !f.ext.is_empty() && (e.folder || !e.search.ends_with(f.ext)) { return false }
+    if f.size && (e.folder || e.bytes == UNKNOWN || e.bytes < f.minimum || e.bytes > f.maximum) { return false }
+    if f.dated {
+        if e.modified == 0 { return false }
+        let day = std.time.days_from_civil(std.time.at_offset(std.time.Timestamp { ns: e.modified }, e.zone).date)
+        if day < f.since || day >= f.until { return false }
+    }
+    true
+}
+
+@derive(std.Json)
+priv struct SavedSearch { path: str, query: str }
+
+priv fn saved_index(s: State) -> u64 {
+    for i in 0..s.saved.len() {
+        if s.saved[i].path == s.path && s.saved[i].query == s.query { return i }
+    }
+    UNKNOWN
+}
+
+priv fn remember_search(mut s: State) {
+    if s.query.trim().is_empty() || s.loading || s.path.is_empty() { return }
+    let i = saved_index(s)
+    if i != UNKNOWN {
+        if (try s.saved.remove(i)).is_err() { return }
+        say(mut s, "Removed saved search", false, false)
+    } else {
+        if s.saved.len() >= 50 || s.query.len() > 1024 { say(mut s, "Save up to 50 searches of 1,024 bytes each.", true, false); return }
+        s.saved.push(SavedSearch { path: s.path.clone(), query: s.query.clone() })
+        say(mut s, "Search saved. Find it in ⌘K.", false, false)
+    }
+    s.save = true
+    s.refocus = true
+}
+
+priv fn recall_search(mut s: State, saved: SavedSearch) {
+    if !saved.path.starts_with("/") || saved.query.trim().is_empty() { return }
+    if saved.path == s.path && !s.loading { change(mut s, .Query(saved.query.clone())); s.refocus = true; return }
+    go(mut s, saved.path)
+    s.query = saved.query.clone()
+    s.going.query = s.query.clone()
+}
+
+priv fn search_commands(s: State, mut list: Vec<Choice>) {
+    if !s.query.trim().is_empty() && !s.loading {
+        list.push(Choice { title: if saved_index(s) == UNKNOWN { "Save Search" } else { "Remove Saved Search" }, note: "", icon: "bookmark", msg: .RememberSearch })
+    }
+    for q in s.saved {
+        list.push(Choice { title: "Saved Search · ${q.query} · ${short_path(s, q.path)}", note: "", icon: "bookmark", msg: .Recall(q.clone()) })
+    }
+    for (label, example) in [("Images", "kind:image"), ("PDFs", "kind:pdf"), ("Large Files", "size:>100mb"), ("Modified Today", "modified:today"), ("Modified This Week", "modified:week")] {
+        list.push(Choice { title: "Filter $label", note: example.clone(), icon: "line.3.horizontal.decrease.circle", msg: .Query(example.clone()) })
+    }
+}

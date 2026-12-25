@@ -182,12 +182,12 @@ test "search finds names below the folder, then words inside files" {
         std.sys.write_text("$r/Library/harbor.txt", "private to apps")?
         std.sys.write_text("$r/harbor here.txt", "in the open folder")?
         let got: Vec<Entry> = []
-        seek(r, "harbor", false, r, || true, |move items| { for e in items { got.push(e.clone()) }; true })
+        seek_filtered(r, read_filter("harbor", 0), false, r, || true, |move items| { for e in items { got.push(e.clone()) }; true })
         assert got.len() == 2
         assert got[0].name == "Deep/In/Harbor plan.txt" && got[0].note.is_empty()
         assert got[1].name == "Deep/notes.md" && got[1].note.contains("HARBOR gate")
         let none: u64 = 0
-        seek(r, "harbor", false, r, || false, |move items| { none += items.len(); true })
+        seek_filtered(r, read_filter("harbor", 0), false, r, || false, |move items| { none += items.len(); true })
         assert none == 0
     }
 }
@@ -332,7 +332,7 @@ test "search stops at its limit even inside one folder" {
         std.sys.Fs.make_dir_all("$r/Deep")?
         for i in 0..1005 { append_to("$r/Deep/hit $i", "")? }
         let n: u64 = 0
-        seek(r, "hit", false, r, || true, |move items| { n += items.len(); true })
+        seek_filtered(r, read_filter("hit", 0), false, r, || true, |move items| { n += items.len(); true })
         assert n == SEEK_LIMIT
     }
 }

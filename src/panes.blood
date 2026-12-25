@@ -90,7 +90,7 @@ priv fn other_arrived(mut s: State, path: str, directory: str, move items: Vec<E
         say(mut s, "The other folder is unavailable. Press ⌘R to retry.", true, false)
         return
     }
-    let temp = State { home: s.home.clone(), page: s.page }
+    let temp = State { home: s.home.clone(), today: s.today, page: s.page }
     exchange(mut temp, mut s.other)
     // Never implicitly select a replacement that took a parked file’s name.
     let previous: Map<str, str> = Map.new()
@@ -140,7 +140,7 @@ priv fn switch_pane(mut s: State) -> bool {
     s.wish = Set.new()
     s.keep_top = false
     s.eager = false
-    s.stale = s.query.trim().len() > 1
+    s.stale = std.text.lower(s.query.trim()).len() > 1
     s.hover = UNKNOWN
     s.held = false
     s.narrow = false

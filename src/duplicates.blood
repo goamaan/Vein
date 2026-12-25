@@ -69,24 +69,27 @@ priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Chann
         let .Ok(dir) = try dirs.pop() else { break }
         if limited || !scanning(jobs) { break }
         if (std.sys.Fs.resolve(dir) ?? "") != dir { skipped += 1; continue }
-        let ok = bulk(dir) { move raw =>
-            if limited || !scanning(jobs) || (!hidden && (raw.name.starts_with(".") || (raw.flags & 0x8000) != 0)) { return }
-            if (raw.flags & 0x40000000) != 0 { skipped += 1; return }
+        let ok = bulk_while(dir) { move raw =>
+            if limited || !scanning(jobs) { return false }
+            if (!hidden && (raw.name.starts_with(".") || (raw.flags & 0x8000) != 0)) { return true }
+            if (raw.flags & 0x40000000) != 0 { skipped += 1; return true }
             let path = std.path.join(dir, raw.name)
             path_bytes += path.len()
-            if path_bytes > 16_777_216 || files.len() + dirs.len() >= 100_000 { limited = true; return }
+            if path_bytes > 16_777_216 || files.len() + dirs.len() >= 100_000 { limited = true; return false }
             if raw.object == 2 {
-                if dir == home && raw.name == "Library" || dir == "/" && has_ext(["System","Volumes","private","Library"], raw.name) { skipped += 1; return }
+                if dir == home && raw.name == "Library" || dir == "/" && has_ext(["System","Volumes","private","Library"], raw.name) { skipped += 1; return true }
                 if !has_ext(["app","bundle","framework","photoslibrary","pages","numbers","key","rtfd","xcodeproj"], std.text.lower(std.path.extension(raw.name) ?? "")) { dirs.push(move path) }
-                return
+                return true
             }
-            if raw.object != 1 || raw.bytes == 0 { return }
+            if raw.object != 1 || raw.bytes == 0 { return true }
             let id = identity("${raw.dev}", raw.inode)
-            if raw.inode == 0 || id.ends_with(":empty") { skipped += 1; return }
+            if raw.inode == 0 || id.ends_with(":empty") { skipped += 1; return true }
             if seen.insert(id.clone()) { files.push(Candidate { path, id, length: raw.bytes, modified: raw.modified }) }
+            true
         }
         if !ok { skipped += 1 }
     }
+    if !scanning(jobs) { return Indexed {} }
     files.sort_by(|a, b| b.length.cmp(a.length))
     let remaining: u64 = 8_589_934_592
     let checks: u64 = 0
@@ -106,6 +109,7 @@ priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Chann
             item.sample = key
             bucket.push(move item)
         }
+        if !scanning(jobs) { return Indexed {} }
         bucket.sort_by(|a, b| a.sample.cmp(b.sample).then(std.text.cmp(a.path, b.path)))
         for i in 0..bucket.len() {
             if bucket[i].skip { continue }

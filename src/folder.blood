@@ -127,6 +127,11 @@ priv struct Raw { name: str, dev: u32, object: u32, modified: i64, flags: u32, i
 
 /// Calls `each` for every item in `dir`. False means macOS could not list it in bulk.
 priv fn bulk(dir: str, each: |move Raw| -> ()) -> bool needs { Darwin } {
+    bulk_while(dir) { move raw => each(move raw); true }
+}
+
+/// A false callback stops immediately, even in the middle of a kernel batch.
+priv fn bulk_while(dir: str, each: |move Raw| -> bool) -> bool needs { Darwin } {
     // struct attrlist: five attribute groups, then the common and file attributes wanted.
     let want = std.bytes.Bytes.new()
     want.push_u16_le(5)
@@ -168,7 +173,7 @@ priv fn bulk(dir: str, each: |move Raw| -> ()) -> bool needs { Darwin } {
                 bytes: if (file & 0x200) != 0 { read_u64(b, base + 44) } else { 0 }
             }
             at += size
-            if !raw.name.is_empty() { each(move raw) }
+            if !raw.name.is_empty() && !each(move raw) { let _ = Darwin.closedir(handle); return false }
         }
     }
     let _ = Darwin.closedir(handle)

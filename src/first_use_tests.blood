@@ -135,6 +135,19 @@ test "a refusal leaves nothing from before to act on" {
     assert s.items.is_empty() && drawn(s, 1120.0, 720.0).rect_of(pane()).is_some()
 }
 
+test "a refusal can be reached from every view, with the sizes of the last folder kept" {
+    for view in ["List", "Grid", "Sizes", "Veins"] {
+        let s = sample(12)
+        s.items[0].bytes = 4096
+        change(mut s, .View(view.clone()))
+        change(mut s, .Go("/demo/Work/Archive"))
+        answer_with(mut s, "/demo/Work/Archive", [], .Private)
+        assert s.path == "/demo/Work/Archive" && s.rows.is_empty() && s.picks == 0
+        assert drawn(s, 1120.0, 720.0).rect_of(pane()).is_some()
+        assert s.known.lookup("1:1") is .Some(n) && n == 4096
+    }
+}
+
 test "a slow folder leaves the old one working, and Cancel puts everything back" {
     let s = sample(60)
     s.back = [Spot { path: "/demo" }]
@@ -166,6 +179,59 @@ test "a slow folder leaves the old one working, and Cancel puts everything back"
     assert s.picks == 1 && s.top == 40.0
 }
 
+priv fn asked(s: State, path: str) -> u64 {
+    let n: u64 = 0
+    for j in s.outbox { if j is .List { path: p, .. } { if p == path { n += 1 } } }
+    n
+}
+
+test "a server that has stopped answering is only asked once" {
+    let s = sample(3)
+    change(mut s, .Go("/Volumes/Server"))
+    let first = s.gen
+    // Clicking again and again, quickly or after a while, doesn't start over.
+    change(mut s, .Go("/Volumes/Server"))
+    change(mut s, .Slow(first))
+    change(mut s, .Go("/Volumes/Server"))
+    assert s.gen == first && s.slow && asked(s, "/Volumes/Server") == 1
+    // Neither does cancelling and trying again, in this tab or another.
+    for _ in 0..5 {
+        change(mut s, .StopOpening)
+        change(mut s, .Go("/Volumes/Server"))
+        let gen = s.gen
+        change(mut s, .Slow(gen))
+    }
+    change(mut s, .GoTab("/Volumes/Server"))
+    assert asked(s, "/Volumes/Server") == 1 && s.back.is_empty()
+    // The old question's answer opens it, then it is read once more in case something changed.
+    hear(mut s, .Listed { gen: first, path: "/Volumes/Server", items: one_file("plans.txt"), ok: true, stamp: 2, locked: false, took: 1 })
+    assert s.path == "/Volumes/Server" && s.rows.len() == 1 && !leaving(s) && asked(s, "/Volumes/Server") == 2
+    // After cancelling, its answer opens nothing, and the next visit asks again.
+    let t = sample(3)
+    change(mut t, .Go("/Volumes/Server"))
+    let old = t.gen
+    change(mut t, .Slow(old))
+    change(mut t, .StopOpening)
+    hear(mut t, .Listed { gen: old, path: "/Volumes/Server", items: one_file("plans.txt"), ok: true, stamp: 2, locked: false, took: 1 })
+    assert t.path == "/demo/Work"
+    change(mut t, .Go("/Volumes/Server"))
+    assert asked(t, "/Volumes/Server") == 2
+}
+
+test "leaving a tab while it goes Back keeps its history when the next one is cancelled" {
+    let s = sample(3)
+    s.back = [Spot { path: "/demo" }]
+    change(mut s, .Back)
+    change(mut s, .GoTab("/demo/Slow"))
+    change(mut s, .Go("/demo/Slower"))
+    let gen = s.gen
+    change(mut s, .Slow(gen))
+    change(mut s, .StopOpening)
+    assert s.tab == 0 && s.path == "/demo/Work" && s.back.len() == 1 && s.back[0].path == "/demo" && s.forward.is_empty()
+    // The slow tab remembers both places it was going.
+    assert s.tabs[1].here.path == "/demo/Slower" && s.tabs[1].back.len() == 1 && s.tabs[1].back[0].path == "/demo/Slow"
+}
+
 test "a search belongs to the folder it was typed in" {
     let s = sample(12)
     change(mut s, .Query("file 1"))
@@ -189,6 +255,19 @@ test "a search belongs to the folder it was typed in" {
         if gone { answer_with(mut t, "/demo/Slow", [], .Gone) } else { change(mut t, .StopOpening) }
         assert t.query == (if gone { "" } else { "file 2" }) && t.path == "/demo/Work" && !t.slow
     }
+}
+
+test "a search cleared while one folder is slow stays cleared after another" {
+    let s = sample(12)
+    change(mut s, .Query("file 1"))
+    for path in ["/demo/One", "/demo/Two"] {
+        change(mut s, .Go(path.clone()))
+        let gen = s.gen
+        change(mut s, .Slow(gen))
+        if path == "/demo/One" { change(mut s, .ClearSearch) }
+    }
+    change(mut s, .StopOpening)
+    assert s.query.is_empty() && s.path == "/demo/Work"
 }
 
 test "Escape cancels a slow folder only after whatever is in front of it" {
@@ -336,6 +415,11 @@ test "⌘W closes tabs, then the window" {
         begin_edit(mut s, 1)
         s.edit.set("taken.txt")
         assert !run_update(mut s, .TabClose(0), on) && s.closing && s.acting == 1
+        // Going back to work keeps the window. Pressing it again before the answer changes nothing.
+        let kept = State { home: "/demo", path: "/demo", closing: true }
+        change(mut kept, .SelectAll)
+        assert !kept.closing
+        assert !run_update(mut s, .TabClose(0), on) && s.closing
         assert on.replies.try_send(.Acted { out: Outcome { notice: "Couldn’t rename it", problem: true } }).is_ok()
         assert !run_update(mut s, .Poll, on) && !s.closing && s.toast_bad
         s.loading = false

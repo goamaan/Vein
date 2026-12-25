@@ -270,11 +270,14 @@ priv fn hear(mut s: State, move reply: Reply) {
             s.twigs.insert(twig.name.clone(), move twig)
         }
         .Listed { gen, path, items, ok, stamp, locked, took, why } => {
-            if gen != s.gen { return }
+            s.waiting.retain(|w| w.gen != gen)
+            let late = gen > 0 && gen == s.adopted
+            if gen != s.gen && !late { return }
+            s.adopted = 0
             // A search in the old folder doesn't follow into the new one.
             if s.slow && leaving(s) && (ok || !(why is .Gone) || !s.went) { s.query = s.going.query.clone() }
             let retry = std.mem.replace(mut s.retry, false)
-            if ok { let same = s.path == path; s.locked = locked; s.unread = .None; s.slow = false; arrive(mut s, path, move items, stamp); if !same { s.took = took }; return }
+            if ok { let same = s.path == path; s.locked = locked; s.unread = .None; s.slow = false; arrive(mut s, path, move items, stamp); if !same { s.took = took }; if late { reload(mut s) }; return }
             let gone = why is .Gone || why is .None
             if gone && s.went && !s.path.is_empty() {
                 say(mut s, "Couldn’t open “${display_name(leaf(path))}”. It may have moved, or it isn’t a folder.", true, false)
@@ -288,7 +291,8 @@ priv fn hear(mut s: State, move reply: Reply) {
             s.locked = false
             s.slow = false
             s.unread = if gone { .Gone } else { why }
-            s.items = []
+            // Results already found below this folder would otherwise be kept.
+            if s.path == path { clear_picks(mut s); s.items = []; s.rows = []; s.picked = [] }
             s.took = 0
             arrive(mut s, path, [], stamp)
         }

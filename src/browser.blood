@@ -1,7 +1,9 @@
 namespace vein
 
 priv struct Spot { path: str, query: str = "", top: f32 = 0.0, name: str = "" }
-priv struct Tab { here: Spot, back: Vec<Spot> = [], forward: Vec<Spot> = [], sort: str = "Name", down: bool = false }
+priv struct Tab { here: Spot, back: Vec<Spot> = [], forward: Vec<Spot> = [], sort: str = "Name", down: bool = false, went: bool = false, was_back: Vec<Spot> = [], was_forward: Vec<Spot> = [] }
+/// A folder asked for that has not been answered. `slow` once it has taken a while.
+priv struct Waiting { gen: u64, path: str, slow: bool = false }
 priv struct Place { title: str, path: str, icon: str, eject: bool = false, pin: bool = false }
 
 /// What Vein remembers between launches.
@@ -106,6 +108,10 @@ priv struct State {
     unread: Unread = .None
     /// The folder on its way has taken long enough to say so.
     slow: bool = false
+    /// Folders still being read, even ones no longer wanted. A server that has stopped answering is asked only once.
+    waiting: Vec<Waiting> = []
+    /// The older reading that will answer for the folder on its way. Zero when it has its own.
+    adopted: u64 = 0
     /// Someone asked to read it again, so failing again needs an answer.
     retry: bool = false
     /// It did fail again.
@@ -611,7 +617,8 @@ priv fn heading_for(s: State) -> Spot { if s.loading { s.going.clone() } else { 
 priv fn request(mut s: State, at: Spot) {
     s.gen += 1
     // A search box still showing this folder's text is worth keeping. One already changed for a visit isn't.
-    if !s.loading || s.going.path == s.path { s.was_query = s.query.clone() }
+    // After a slow visit has given it back, it is this folder's own again.
+    if !s.loading || s.slow || s.going.path == s.path { s.was_query = s.query.clone() }
     s.loading = true
     s.slow = false
     s.retry = false
@@ -629,6 +636,9 @@ priv fn request(mut s: State, at: Spot) {
     s.going = at.clone()
     // Stop counting the last folder.
     s.outbox.push(.Size { gen: s.gen, dir: "", names: [] })
+    s.adopted = for w in s.waiting { if w.slow && w.path == at.path { break w.gen } } else { 0 }
+    if s.adopted > 0 { return }
+    s.waiting.push(Waiting { gen: s.gen, path: at.path.clone() })
     s.outbox.push(.List { path: at.path.clone(), gen: s.gen, hidden: s.hidden, sort: s.sort.clone(), down: s.down })
 }
 
@@ -642,6 +652,8 @@ priv fn depart(mut s: State) {
 priv fn go(mut s: State, path: str) {
     commit_edit(mut s)
     if path == s.path && !s.loading { reload(mut s); return }
+    // Clicking again on a folder that is on its way doesn't start over.
+    if s.loading && path == s.going.path && path != s.path { s.refocus = true; return }
     // Choosing the folder on screen while another one opens means staying here.
     if path == s.path && leaving(s) && s.shown == s.tab { stop_opening(mut s); return }
     let tab_waits = leaving(s) && s.shown != s.tab
@@ -680,17 +692,16 @@ priv fn stop_opening(mut s: State) {
     s.refocus = true
     if s.shown != s.tab && s.shown < s.tabs.len() {
         // The slow tab keeps its place. The one on screen gets its own history and sorting back.
-        let slow = Tab { here: s.going.clone(), back: if s.went { s.was_back.clone() } else { s.back.clone() }, forward: if s.went { s.was_forward.clone() } else { s.forward.clone() }, sort: s.sort.clone(), down: s.down }
+        let slow = Tab { here: s.going.clone(), back: s.back.clone(), forward: s.forward.clone(), sort: s.sort.clone(), down: s.down }
         let _ = try std.Vec.replace(mut s.tabs, s.tab, move slow)
         s.tab = s.shown
         let tab = s.tabs[s.shown].clone()
-        s.back = tab.back.clone()
-        s.forward = tab.forward.clone()
+        // It may itself have been on its way somewhere when it was left.
+        s.back = if tab.went { tab.was_back.clone() } else { tab.back.clone() }
+        s.forward = if tab.went { tab.was_forward.clone() } else { tab.forward.clone() }
         s.sort = tab.sort.clone()
         s.down = tab.down
         s.went = false
-        // It may itself have been on its way somewhere when it was left.
-        if tab.here.path != s.path && s.back.len() > 0 && s.back[s.back.len() - 1].path == s.path { let _ = try s.back.pop() }
     }
     step_back(mut s)
     // Files may have been moved or deleted here meanwhile.
@@ -885,6 +896,7 @@ priv fn stash_tab(mut s: State) {
     commit_edit(mut s)
     if s.tabs.is_empty() { s.tabs.push(Tab { here: Spot { path: "" } }) }
     let tab = Tab { here: heading_for(s), back: s.back.clone(), forward: s.forward.clone(), sort: s.sort.clone(), down: s.down }
+    if leaving(s) && s.went && s.shown == s.tab { tab.went = true; tab.was_back = s.was_back.clone(); tab.was_forward = s.was_forward.clone() }
     let _ = try std.Vec.replace(mut s.tabs, s.tab, move tab)
 }
 
@@ -896,6 +908,8 @@ priv fn load_tab(mut s: State, at: u64) {
     s.sort = tab.sort.clone()
     s.down = tab.down
     request(mut s, tab.here)
+    // Coming back to the tab on screen, still on its way somewhere.
+    if tab.went && at == s.shown { s.went = true; s.was_back = tab.was_back.clone(); s.was_forward = tab.was_forward.clone() }
 }
 
 priv fn commit_edit(mut s: State) {
@@ -1024,6 +1038,8 @@ priv fn open_picked(mut s: State) {
 /// Closing the last tab closes the window. False while a name just typed is still being saved, because the
 /// window has to stay open if that fails.
 priv fn close_window(mut s: State) -> bool {
+    // Asking twice must not skip the wait.
+    if s.closing { return false }
     let before = s.acting
     commit_edit(mut s)
     s.closing = s.acting > before
@@ -1050,6 +1066,8 @@ priv fn change(mut s: State, move msg: Msg) {
     let keep_menu = msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_)
     let menu = s.menu
     if !keep_menu { s.menu = false }
+    // Carrying on in the window means it shouldn't close by itself later.
+    if !keep_menu || msg is .Press { .. } { s.closing = false }
     // At launch there may be no folder yet, and so nowhere for these to happen.
     if s.path.is_empty() && (msg is .NewFolder || msg is .Paste(_) || msg is .TabNew || msg is .Up || msg is .Terminal || msg is .Reveal || msg is .CopyPath || msg is .CopyAs(_)) { return }
     match move msg {
@@ -1072,10 +1090,11 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .Refresh => { reload(mut s); s.retry = s.again && !(s.unread is .None) }
         .Slow(gen) => {
+            for w in mut s.waiting { if w.gen == gen { w.slow = true } }
             if gen != s.gen || !s.loading { return }
             s.slow = true
             // The old folder is in use for a while longer, so its search box matches its list again.
-            if leaving(s) { s.query = s.was_query.clone() }
+            if leaving(s) && s.query == s.going.query { s.query = s.was_query.clone() }
         }
         .StopOpening => stop_opening(mut s)
         .ClearSearch => { s.refocus = true; clear_search(mut s) }

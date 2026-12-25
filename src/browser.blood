@@ -66,6 +66,7 @@ priv struct State {
     other: Pane = Pane {}
     other_gen: u64 = 0
     right: bool = false
+    previous_view: str = "List"
     places: Vec<Place> = []
     tabs: Vec<Tab> = []
     tab: u64 = 0
@@ -245,7 +246,7 @@ priv struct State {
 }
 
 priv enum Msg {
-    Split, SwitchPane, Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
+    Split, SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
     Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
@@ -853,6 +854,7 @@ priv fn commit_edit(mut s: State) {
 priv fn drop_target(s: State) -> str {
     if s.outside { return "" }
     if !s.over.is_empty() {
+        if split(s) && s.over == s.other.path { return if s.other.loading || s.other.failed { "" } else { s.other.path.clone() } }
         for p in sidebar_places(s) { if p.path == s.over { return s.over.clone() } }
         return ""
     }
@@ -865,6 +867,7 @@ priv fn drop_target(s: State) -> str {
 
 priv fn drop_files(mut s: State, files: Vec<str>, copy: bool) {
     let dir = drop_target(s)
+    let destination = if split(s) && s.over == s.other.path { s.other.directory.clone() } else { "" }
     s.dropping = false
     s.over = ""
     if dir.is_empty() { return }
@@ -882,7 +885,7 @@ priv fn drop_files(mut s: State, files: Vec<str>, copy: bool) {
     if dir == trash_dir(s.home) {
         if copy { say(mut s, "Files can only be moved to the Trash, not copied there.", true, false) }
         else { act(mut s, .Trash { paths: move paths, ids: move ids }) }
-    } else { act(mut s, .Transfer { paths: move paths, ids: move ids, dir: move dir, copy, cut: false, ask: true, plan: [] }) }
+    } else { act(mut s, .Transfer { paths: move paths, ids: move ids, dir: move dir, destination, copy, cut: false, ask: true, plan: [] }) }
 }
 
 /// Selects everything the drawn rectangle touches.
@@ -945,7 +948,7 @@ priv fn many_problem(s: State, names: Vec<str>) -> str {
 }
 
 priv fn settings_of(s: State) -> Settings {
-    Settings { favorites: s.favorites.clone(), view: s.view.clone(), details: s.details, rail: s.rail, hidden: s.hidden, sort: s.sort.clone(), down: s.down }
+    Settings { favorites: s.favorites.clone(), view: if split(s) { s.previous_view.clone() } else { s.view.clone() }, details: s.details, rail: s.rail, hidden: s.hidden, sort: s.sort.clone(), down: s.down }
 }
 
 priv fn open_picked(mut s: State) {
@@ -984,6 +987,7 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .Split => toggle_split(mut s)
         .SwitchPane => { let _ = switch_pane(mut s) }
+        .OtherSort(key) => { if switch_pane(mut s) { change(mut s, .Sort(move key)) } }
         .Across(copy) => send_across(mut s, copy)
         .OtherWheel { dy, height } => { s.other.top = std.num.clamp(s.other.top + dy, 0.0, std.num.max(s.other.rows.len().to_f32() * ROW + 8.0 - height, 0.0)) }
         .OtherPress { row, toggle, range, menu, x, y } => {
@@ -1003,7 +1007,7 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .Rail => { s.arranging = false; s.rail = !s.rail; s.refocus = true; s.save = true }
         .Hidden => { s.hidden = !s.hidden; s.save = true; reload(mut s); refresh_other(mut s) }
-        .View(v) => { commit_edit(mut s); s.view = move v; s.save = true; s.refocus = true; let top = s.top; scroll(mut s, top); if !s.rows.is_empty() { show_row(mut s, s.cursor) }
+        .View(v) => { commit_edit(mut s); if split(s) && v != "List" { toggle_split(mut s) }; s.view = move v; s.save = true; s.refocus = true; let top = s.top; scroll(mut s, top); if !s.rows.is_empty() { show_row(mut s, s.cursor) }
             s.twig = ""
             s.dive = Spotlight { x: 0.42, y: 0.42, w: 0.16, h: 0.16 }
             s.blooming = mapped(s.view)
@@ -1269,6 +1273,15 @@ priv fn commands(s: State) -> Vec<Choice> {
         Choice { title: "New Folder", note: "⇧⌘N", icon: "folder.badge.plus", msg: .NewFolder }
         Choice { title: "New Tab", note: "⌘T", icon: "plus.square", msg: .TabNew }
     ]
+    list.push(Choice { title: if split(s) { "Close Split View" } else { "Split View" }, note: "⌘\\", icon: "rectangle.split.2x1", msg: .Split })
+    if split(s) {
+        list.push(Choice { title: "Switch Pane", note: "Tab", icon: "arrow.left.arrow.right", msg: .SwitchPane })
+        if can_send_across(s) {
+            let destination = pane_title(s, s.other.path)
+            list.push(Choice { title: "Copy to $destination", note: "F5", icon: "doc.on.doc", msg: .Across(true) })
+            list.push(Choice { title: "Move to $destination", note: "F6", icon: "arrow.right", msg: .Across(false) })
+        }
+    }
     if any {
         list.push(Choice { title: "Open", note: "Return", icon: "arrow.up.forward", msg: .Open })
         if can_choose_app(s) { list.push(Choice { title: "Open With…", note: "", icon: "app", msg: .OpenWith }) }

@@ -318,7 +318,7 @@ priv fn hear(mut s: State, move reply: Reply) {
             if !s.renaming && !s.touched && !s.menu && !s.many {
                 let names: Vec<str> = []
                 let inside = if s.path == "/" { "/" } else { "${s.path}/" }
-                for p in out.select { if p.starts_with(inside) { names.push(std.path.relative(s.path, p)) } }
+                for p in out.select { if p.starts_with(inside) && (!split(s) || folder_of(p) == s.path) { names.push(std.path.relative(s.path, p)) } }
                 if !names.is_empty() { s.want = move names }
                 // A new folder is ready to be named as soon as it is listed.
                 if !out.folder.is_empty() && folder_of(out.folder) == s.path { s.naming = out.folder.clone() }

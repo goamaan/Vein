@@ -96,3 +96,93 @@ test "split transfer keeps its destination through conflicts and refuses a repla
         }
     }
 }
+
+priv fn pane_input(mut s: State, mut scene: ui.Scene<Msg>, move event: ui.Input) {
+    scene.input_with(mut s, event, draw, |mut s, move msg, move cmds| {
+        if msg is .Find { cmds.focus(search_id()) }
+        else {
+            change(mut s, move msg)
+            if s.refocus { cmds.focus(list_id()); s.refocus = false }
+        }
+        move cmds
+    })
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+}
+
+test "split list Tab and function keys reach the right pane but never fire from search" {
+    let s = split_sample()
+    let scene = ui.Scene.new<Msg>(1120.0, 720.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    pane_input(mut s, mut scene, .Key { key: .Down, mods: ui.Mods {} })
+    assert s.cursor == 1 && scene.focused() == list_id()
+    pane_input(mut s, mut scene, .Key { key: .Tab, mods: ui.Mods {} })
+    assert s.right
+    pane_input(mut s, mut scene, .Key { key: .Down, mods: ui.Mods {} })
+    pane_input(mut s, mut scene, .Key { key: .F { n: 5 }, mods: ui.Mods {} })
+    assert s.acting == 1 && s.outbox[s.outbox.len() - 1] is .Act { op: .Transfer { copy: true, dir, .. } } && dir == "/demo/Work"
+    s.acting = 0
+    pane_input(mut s, mut scene, .Key { key: .Tab, mods: ui.Mods {} })
+    assert !s.right && s.cursor == 1
+    pane_input(mut s, mut scene, .Key { key: .F { n: 6 }, mods: ui.Mods {} })
+    assert s.acting == 1 && s.outbox[s.outbox.len() - 1] is .Act { op: .Transfer { copy: false, dir, .. } } && dir == "/demo/Work/Archive"
+    s.acting = 0
+    pane_input(mut s, mut scene, .Key { key: .Char('f'), mods: ui.Mods { cmd: true } })
+    assert scene.focused() == search_id()
+    pane_input(mut s, mut scene, .Key { key: .F { n: 6 }, mods: ui.Mods {} })
+    assert s.acting == 0
+}
+
+test "split inactive pane scroll and row click use visible rows only" {
+    let s = split_sample()
+    let scene = ui.Scene.new<Msg>(1120.0, 720.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    pane_input(mut s, mut scene, .Wheel { x: 900.0, y: 160.0, dy: 56.0, precise: true })
+    assert !s.right && s.other.top == 56.0 && s.top == 0.0
+    pane_input(mut s, mut scene, .Down { x: 900.0, y: 160.0 })
+    pane_input(mut s, mut scene, .Up { x: 900.0, y: 160.0 })
+    assert s.right && s.cursor == 3 && s.picks == 1 && !s.held
+    for w in [480.0f32, 640.0, 700.0, 1120.0, 1600.0] {
+        s.details = true
+        let v = ui.View.new<Msg>(512, w, 320.0)
+        draw(s, mut v)
+        assert v.node_count() < 650
+    }
+}
+
+test "split parked refresh refuses replacement selections and keeps same-folder transfers off" {
+    let s = split_sample()
+    pick(mut s, 1, false, false)
+    change(mut s, .SwitchPane)
+    let fresh: Vec<Entry> = [Entry { name: "file 0.txt", identity: "changed" }]
+    hear(mut s, .Checked { path: s.path.clone(), stamp: s.stamp, places: [], other: s.other.path.clone(), other_stamp: 5 })
+    assert s.other.loading
+    hear(mut s, .Listed { gen: s.other_gen, other: true, items: fresh, path: s.other.path.clone(), directory: s.other.directory.clone(), stamp: 5, ok: true, locked: false, took: 1 })
+    assert s.other.picks == 0 && s.other.items.len() == 1
+    pick(mut s, 0, false, false)
+    s.other.directory = s.directory.clone()
+    change(mut s, .Across(true))
+    assert s.acting == 0
+    s.other.path = trash_dir(s.home)
+    s.other.directory = "1:other"
+    change(mut s, .Across(false))
+    assert s.acting == 0
+}
+
+test "split preserves the preferred view and virtualizes both large panes" {
+    let s = sample(100_000)
+    s.view = "Grid"
+    change(mut s, .Split)
+    assert s.view == "List" && settings_of(s).view == "Grid"
+    s.other.items = s.items.clone()
+    s.other.rows = s.rows.clone()
+    s.other.picked = s.picked.clone()
+    s.other.loading = false
+    let v = ui.View.new<Msg>(512, 1120.0, 720.0)
+    draw(s, mut v)
+    assert v.node_count() < 700
+    change(mut s, .Split)
+    assert s.view == "Grid" && s.other.items.is_empty()
+}

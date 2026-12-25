@@ -56,15 +56,23 @@ priv fn refresh_other(mut s: State) {
 }
 
 priv fn toggle_split(mut s: State) {
-    if s.renaming || s.peek || s.lifting || s.dropping { return }
+    if s.peek || s.lifting || s.dropping { return }
+    commit_edit(mut s)
     s.refocus = true
     if split(s) {
         s.other = Pane {}
         s.other_gen += 1
         s.right = false
+        s.page += HEAD
+        s.view = s.previous_view.clone()
+        if s.picks > 0 { show_row(mut s, s.cursor) }
         return
     }
     if s.path.is_empty() || s.loading { say(mut s, "Wait for this folder to open.", false, false); return }
+    s.page = std.num.max(s.page - HEAD, 0.0)
+    s.previous_view = s.view.clone()
+    s.view = "List"
+    if s.picks > 0 { show_row(mut s, s.cursor) }
     let path = favorite_target(s)
     s.other = Pane { path, sort: s.sort.clone(), down: s.down }
     refresh_other(mut s)
@@ -72,7 +80,7 @@ priv fn toggle_split(mut s: State) {
 
 priv fn other_arrived(mut s: State, path: str, directory: str, move items: Vec<Entry>, stamp: i64, locked: bool, ok: bool) {
     s.other.loading = false
-    s.other.failed = !ok || directory.is_empty()
+    s.other.failed = !ok || directory.is_empty() || path != s.other.path
     if s.other.failed {
         s.other.directory = ""
         say(mut s, "The other folder is unavailable. Press ⌘R to retry.", true, false)
@@ -80,7 +88,13 @@ priv fn other_arrived(mut s: State, path: str, directory: str, move items: Vec<E
     }
     let temp = State { home: s.home.clone(), page: s.page }
     exchange(mut temp, mut s.other)
-    let names = picked_names(temp)
+    // Never implicitly select a replacement that took a parked file’s name.
+    let previous: Map<str, str> = Map.new()
+    for i in temp.rows { if temp.picked[i] { previous.insert(temp.items[i].name.clone(), temp.items[i].identity.clone()) } }
+    let names: Vec<str> = []
+    if previous.len() > 0 {
+        for e in items { if previous.lookup(e.name) is .Some(id) && !id.is_empty() && id == e.identity { names.push(e.name.clone()) } }
+    }
     let top = temp.top
     if temp.tabs.is_empty() { temp.tabs.push(Tab { here: Spot { path: path.clone() } }) }
     temp.path = path.clone()
@@ -94,12 +108,14 @@ priv fn other_arrived(mut s: State, path: str, directory: str, move items: Vec<E
 }
 
 priv fn switch_pane(mut s: State) -> bool {
-    if !split(s) || s.renaming || s.peek || s.lifting || s.dropping || s.band { return false }
-    if s.other.failed { refresh_other(mut s); return false }
+    if !split(s) || s.peek || s.lifting || s.dropping || s.band { return false }
+    commit_edit(mut s)
+    if s.other.failed && !s.other.loading { refresh_other(mut s); return false }
     if s.loading || s.other.loading { say(mut s, "Waiting for the folder to open…", false, false); return false }
     let other = std.mem.replace(mut s.other, Pane {})
     exchange(mut s, mut other)
     s.other = move other
+    s.other.failed = s.other.directory.is_empty()
     s.right = !s.right
     s.gen += 1
     s.other_gen += 1
@@ -123,6 +139,9 @@ priv fn switch_pane(mut s: State) -> bool {
     s.twigs = Map.new()
     s.twig = ""
     s.took = 0
+    s.naming = ""
+    s.dive = Spotlight {}
+    s.blooming = false
     s.outbox.push(.Size { gen: s.gen, dir: "", names: [] })
     look_deeper(mut s)
     count_folders(mut s)
@@ -131,12 +150,13 @@ priv fn switch_pane(mut s: State) -> bool {
 
 priv fn can_send_across(s: State) -> bool {
     split(s) && s.picks > 0 && !s.loading && !s.other.loading && !s.other.failed &&
-        !s.other.directory.is_empty() && s.path != s.other.path && s.directory != s.other.directory &&
+        !s.directory.is_empty() && !s.other.directory.is_empty() && s.path != s.other.path && s.directory != s.other.directory &&
         !in_trash(s) && s.other.path != trash_dir(s.home) && !s.peek && !s.renaming &&
         !s.lifting && !s.dropping && !s.stale && s.acting == 0
 }
 
 priv fn send_across(mut s: State, copy: bool) {
+    if !split(s) || s.finder || s.many || s.menu || !s.doomed.is_empty() || !s.tangles.is_empty() { return }
     if !can_send_across(s) {
         let help = if s.other.failed || s.other.loading || s.loading { "Wait for both folders to open." }
             else if in_trash(s) || s.other.path == trash_dir(s.home) { "Use Move to Trash or Put Back." }

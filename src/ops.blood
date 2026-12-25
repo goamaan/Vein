@@ -4,7 +4,7 @@ namespace vein
 /// but only while its `mark` shows nobody has changed it. A `pair` is the copy half of a move
 /// between disks: it may only go once the original, the next step, is back.
 @derive(std.Json)
-priv struct Step { from: str, to: str, identity: str, made: bool = false, mark: str = "", pair: bool = false }
+priv struct Step { from: str, to: str, identity: str, made: bool = false, mark: str = "", pair: bool = false, tags: Option<TagChange> = .None }
 /// The steps of a `together` deed depend on each other, so undo finishes all of them or none.
 /// `beyond` counts items in another disk's Trash, which undo can't bring back. A step to nowhere is an emptied folder.
 @derive(std.Json)
@@ -15,6 +15,7 @@ priv struct History { done: Vec<Deed> = [], undone: Vec<Deed> = [] }
 /// `ids` say which files were meant when the person chose them. A different file that has since
 /// taken the same path is left alone. An empty list means the paths came from another app.
 priv enum Op {
+    Tags { path: str, id: str, before: Vec<u8>, names: Vec<str> }
     Rename { path: str, id: str, name: str }
     MakeFolder { dir: str }
     /// With `ask`, nothing is touched until `plan` has an answer for every name that is already taken.
@@ -301,6 +302,7 @@ priv fn record(mut h: History, move deed: Deed, store: str, mut out: Outcome) ne
 
 priv fn run_op(move op: Op, mut h: History, home: str, store: str, meter: u64) -> Outcome needs { Darwin, std.sys.Fs, std.sys.Process } {
     match move op {
+        .Tags { path, id, before, names } => change_tags(path, id, before, names, mut h, store)
         .Rename { path, id, name } => {
             if !valid_name(name) { return failed("That name can’t be used.") }
             let old = leaf(path)
@@ -809,6 +811,9 @@ priv fn put_back(paths: Vec<str>, ids: Vec<str>, mut h: History, home: str, stor
 
 /// Takes one step back, or forward again. Answers false when the file was moved, changed or replaced since.
 priv fn turn(mut step: Step, undo: bool, home: str, mut lost: bool) -> bool needs { Darwin, std.sys.Fs, std.sys.Process } {
+    if step.tags is .Some(t) {
+        return if undo { write_tags(step.from, step.identity, t.after, t.before) } else { write_tags(step.from, step.identity, t.before, t.after) }
+    }
     if undo && step.made {
         if identity_of(step.to) != step.identity || step.mark.is_empty() || mark_of(step.to) != step.mark { return false }
         let bin = discard(step.to, home, step.identity)
@@ -1006,5 +1011,32 @@ priv fn rename_many(paths: Vec<str>, ids: Vec<str>, names: Vec<str>, mut h: Hist
     }
     out.notice = "Renamed ${count_of(out.select.len())}"
     record(mut h, move deed, store, mut out)
+    move out
+}
+
+/// Edits and history replay use the same open descriptor for checking file
+/// identity, comparing the previous attribute, and replacing the tag list.
+priv fn write_tags(path: str, id: str, before: Vec<u8>, after: Vec<u8>) -> bool needs { Darwin, std.sys.Fs } {
+    if before == after || after.len() > TAG_LIMIT || before.len() > TAG_LIMIT { return false }
+    let .Ok(fd) = try std.sys.Fs.open(path, .ReadNonBlockNoFollow) else { return false }
+    defer std.sys.Fs.close_quiet(move fd)
+    if !tag_identity(fd, id) { return false }
+    let raw = fd.borrow().raw_fd()
+    if keeps_details(path) {
+        if decode_tags(after).is_none() || decode_tags(before).is_none() { return false }
+        let .Some(now) = tag_bytes(raw) else { return false }
+        if now != before { return false }
+        let key = c"com.apple.metadata:_kMDItemUserTags"
+        if after.is_empty() { return (try Darwin.remove(raw, key, 0)).is_ok() }
+        (try Darwin.set(raw, key, after.view_of(), 0, if before.is_empty() { 2 } else { 4 })).is_ok()
+    } else { false }
+}
+
+priv fn change_tags(path: str, id: str, before: Vec<u8>, names: Vec<str>, mut h: History, store: str) -> Outcome needs { Darwin, std.sys.Fs } {
+    let .Some(after) = encode_tags(names) else { return failed("Couldn’t encode these tags.") }
+    if !write_tags(path, id, before, after) { return failed("Couldn’t update tags. Check for changes or missing permissions.") }
+    let step = Step { from: path.clone(), to: path.clone(), identity: id.clone(), tags: .Some(TagChange { before: before.clone(), after }) }
+    let out = Outcome { notice: "Updated tags", select: [path.clone()] }
+    record(mut h, Deed { title: "Tags", steps: [move step] }, store, mut out)
     move out
 }

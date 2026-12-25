@@ -1,0 +1,101 @@
+namespace vein
+
+// Finder stores a binary property list of strings. The optional final line
+// is the Finder colour number, not part of the tag's display name.
+priv const TAG_LIMIT: u64 = 16_384
+priv struct Tags { available: bool = false, bytes: Vec<u8> = [], names: Vec<str> = [] }
+
+@derive(std.Json)
+priv struct TagChange { before: Vec<u8>, after: Vec<u8> }
+
+@derive(Copy) @repr(C)
+priv struct ByteRange { offset: i64, length: i64 }
+
+priv fn tag_name(value: str) -> str {
+    let n = value.len()
+    if n > 2 && value.byte(n - 2) == 10 && value.byte(n - 1) >= 48 && value.byte(n - 1) <= 55 { return value[0..n - 2].clone() }
+    value.clone()
+}
+
+priv fn valid_tag(text: str) -> bool {
+    if text.trim().is_empty() || text.len() > 255 { return false }
+    for c in text.chars() { if c < 32 || c == 127 { return false } }
+    true
+}
+
+priv fn decode_tags(bytes: Vec<u8>) -> Option<Vec<str>> needs { Darwin } {
+    if bytes.is_empty() { return .Some([]) }
+    if bytes.len() > TAG_LIMIT || bytes.len() < 8 || (std.text.from_utf8_slice(bytes.view_of()[0..8]) ?? "") != "bplist00" { return .None }
+    let .Some(data) = Darwin.data(0, bytes.view_of()) else { return .None }
+    defer Darwin.release(data)
+    let .Some(list) = Darwin.parse(0, data, 0, 0, 0) else { return .None }
+    defer Darwin.release(list)
+    if Darwin.type_id(list) != Darwin.array_type() || Darwin.array_count(list) > 128 { return .None }
+    let names: Vec<str> = []
+    for i in 0..Darwin.array_count(list) {
+        let item = Darwin.element(list, i)
+        if Darwin.type_id(item) != Darwin.string_type() || Darwin.string_size(item) > 257 { return .None }
+        let buf = Vec.filled(258, 0u8)
+        if Darwin.cstring(item, mut buf.items.slice_mut(0, 258), 0x08000100) == 0 { return .None }
+        let n = for j in 0..buf.len() { if buf[j] == 0 { break j } } else { return .None }
+        let .Ok(name) = try std.text.from_utf8_slice(buf.view_of()[0..n]) else { return .None }
+        let units: i64 = 0
+        for c in name.chars() { units += if c > 65535 { 2 } else { 1 } }
+        if units != Darwin.string_size(item) || !valid_tag(tag_name(name)) { return .None }
+        names.push(move name)
+    }
+    .Some(move names)
+}
+
+priv fn encode_tags(names: Vec<str>) -> Option<Vec<u8>> needs { Darwin } {
+    if names.len() > 128 { return .None }
+    if names.is_empty() { return .Some([]) }
+    let values: Vec<Obj> = []
+    defer release_tags(values)
+    let .Some(list) = Darwin.array(0, 0, 0) else { return .None }
+    defer Darwin.release(list)
+    for name in names {
+        if !valid_tag(tag_name(name)) { return .None }
+        let .Some(value) = Darwin.string(0, name, 0x08000100, 0) else { return .None }
+        values.push(value)
+        Darwin.append(list, value)
+    }
+    let .Some(data) = Darwin.encode(0, list, 200, 0, 0) else { return .None }
+    defer Darwin.release(data)
+    let length = Darwin.length(data)
+    if length <= 0 || length > TAG_LIMIT.to_i64() { return .None }
+    let bytes = Vec.filled(length.to_u64(), 0u8)
+    Darwin.bytes(data, ByteRange { offset: 0, length }, mut bytes.items.slice_mut(0, length.to_u64()))
+    .Some(move bytes)
+}
+
+priv fn tag_bytes(fd: i32) -> Option<Vec<u8>> needs { Darwin } {
+    let data = Vec.filled(TAG_LIMIT, 0u8)
+    match try Darwin.get(fd, c"com.apple.metadata:_kMDItemUserTags", mut data.items.slice_mut(0, TAG_LIMIT), 0, 0) {
+        .Err(e) => if e.code == 93 { .Some([]) } else { .None }
+        .Ok(n) => {
+            if n <= 0 || n.to_u64() > TAG_LIMIT { return .None }
+            data.truncate(n.to_u64())
+            .Some(move data)
+        }
+    }
+}
+
+priv fn tag_identity(fd: std.os.Fd, id: str) -> bool needs { std.sys.Fs } {
+    let .Ok(st) = try std.sys.Fs.stat_fd(fd) else { return false }
+    (st.kind is .File || st.kind is .Dir) && st.inode != 0 && !id.ends_with(":empty") && identity("${st.dev}", st.inode) == id
+}
+
+priv fn read_tags(path: str, id: str) -> Tags needs { Darwin, std.sys.Fs } {
+    let .Ok(fd) = try std.sys.Fs.open(path, .ReadNonBlockNoFollow) else { return Tags {} }
+    defer std.sys.Fs.close_quiet(move fd)
+    if tag_identity(fd, id) {
+        let .Some(bytes) = tag_bytes(fd.borrow().raw_fd()) else { return Tags {} }
+        let .Some(names) = decode_tags(bytes) else { return Tags {} }
+        Tags { available: true, bytes, names }
+    } else { Tags {} }
+}
+
+priv fn release_tags(values: Vec<Obj>) needs { Darwin } {
+    for value in values { Darwin.release(value) }
+}

@@ -15,7 +15,7 @@ priv struct Pic { image: u32, w: f32, h: f32 }
 priv struct Tile { row: u64, x: f32, y: f32, w: f32, h: f32 }
 
 priv enum Job {
-    List { path: str, gen: u64, hidden: bool, sort: str, down: bool }
+    List { path: str, gen: u64, hidden: bool, sort: str, down: bool, other: bool = false }
     Size { gen: u64, dir: str, names: Vec<str> }
     Act { op: Op }
     Inspect { serial: u64, path: str, id: str }
@@ -24,7 +24,7 @@ priv enum Job {
     Eject { path: str }
     CopyText { text: str }
     Seek { gen: u64, dir: str, q: str, hidden: bool }
-    Check { path: str }
+    Check { path: str, other: str = "" }
     Thumb { key: str, path: str, side: u64 }
     Save { text: str }
     /// Follows one folder down for the Veins view.
@@ -47,8 +47,8 @@ priv enum Reply {
     Tangled { op: Op, list: Vec<Clash> }
     Grown { gen: u64, twig: Twig }
     Page { key: str, lines: Vec<str> }
-    Listed { gen: u64, path: str, items: Vec<Entry>, ok: bool, stamp: i64, locked: bool, took: u64 }
-    Checked { path: str, stamp: i64, places: Vec<Place> }
+    Listed { gen: u64, path: str, items: Vec<Entry>, ok: bool, stamp: i64, locked: bool, took: u64, directory: str = "", other: bool = false }
+    Checked { path: str, stamp: i64, places: Vec<Place>, other: str = "", other_stamp: i64 = 0 }
     Sized { gen: u64, name: str, bytes: u64 }
     Counted { gen: u64 }
     Acted { out: Outcome }
@@ -62,6 +62,10 @@ priv enum Reply {
 
 priv struct State {
     home: str
+    directory: str = ""
+    other: Pane = Pane {}
+    other_gen: u64 = 0
+    right: bool = false
     places: Vec<Place> = []
     tabs: Vec<Tab> = []
     tab: u64 = 0
@@ -241,6 +245,7 @@ priv struct State {
 }
 
 priv enum Msg {
+    Split, SwitchPane, Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
     Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
@@ -802,7 +807,7 @@ priv fn settle(mut s: State, how: str) {
     }
     if !rest.is_empty() { t.list = move rest; s.tangles[0] = move t; return }
     let _ = try s.tangles.remove(0)
-    if t.op is .Transfer { paths, ids, dir, copy, cut, .. } { act(mut s, .Transfer { paths: paths.clone(), ids: ids.clone(), dir: dir.clone(), copy, cut, ask: true, plan: t.plan.clone() }) }
+    if t.op is .Transfer { paths, ids, dir, copy, cut, destination, .. } { act(mut s, .Transfer { destination: destination.clone(), paths: paths.clone(), ids: ids.clone(), dir: dir.clone(), copy, cut, ask: true, plan: t.plan.clone() }) }
 }
 
 priv fn can_empty(s: State) -> bool { in_trash(s) && !s.locked && !s.items.is_empty() && s.query.is_empty() }
@@ -977,7 +982,17 @@ priv fn change(mut s: State, move msg: Msg) {
             go(mut s, parent)
             s.want = [move child]
         }
-        .Refresh => reload(mut s)
+        .Split => toggle_split(mut s)
+        .SwitchPane => { let _ = switch_pane(mut s) }
+        .Across(copy) => send_across(mut s, copy)
+        .OtherWheel { dy, height } => { s.other.top = std.num.clamp(s.other.top + dy, 0.0, std.num.max(s.other.rows.len().to_f32() * ROW + 8.0 - height, 0.0)) }
+        .OtherPress { row, toggle, range, menu, x, y } => {
+            if switch_pane(mut s) && row < s.rows.len() {
+                if !menu || !s.picked[s.rows[row]] { pick(mut s, row, toggle, range) }
+                if menu { s.menu = true; s.menu_x = x; s.menu_y = y }
+            }
+        }
+        .Refresh => { reload(mut s); refresh_other(mut s) }
         .Query(q) => { commit_edit(mut s); s.refocus = false; s.query = move q; drop_found(mut s); filter(mut s); look_deeper(mut s); if s.query.is_empty() { s.eager = false } else if !s.rows.is_empty() { pick(mut s, 0, false, false) } else { s.eager = true } }
         .Sort(key) => {
             s.down = if key == s.sort { !s.down } else { key == "Size" || key == "Date Modified" }
@@ -987,7 +1002,7 @@ priv fn change(mut s: State, move msg: Msg) {
             resort(mut s)
         }
         .Rail => { s.arranging = false; s.rail = !s.rail; s.refocus = true; s.save = true }
-        .Hidden => { s.hidden = !s.hidden; s.save = true; reload(mut s) }
+        .Hidden => { s.hidden = !s.hidden; s.save = true; reload(mut s); refresh_other(mut s) }
         .View(v) => { commit_edit(mut s); s.view = move v; s.save = true; s.refocus = true; let top = s.top; scroll(mut s, top); if !s.rows.is_empty() { show_row(mut s, s.cursor) }
             s.twig = ""
             s.dive = Spotlight { x: 0.42, y: 0.42, w: 0.16, h: 0.16 }

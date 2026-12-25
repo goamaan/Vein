@@ -18,7 +18,7 @@ priv enum Op {
     Rename { path: str, id: str, name: str }
     MakeFolder { dir: str }
     /// With `ask`, nothing is touched until `plan` has an answer for every name that is already taken.
-    Transfer { paths: Vec<str>, ids: Vec<str>, dir: str, copy: bool, cut: bool, ask: bool, plan: Vec<Ruling> }
+    Transfer { paths: Vec<str>, ids: Vec<str>, dir: str, copy: bool, cut: bool, ask: bool, plan: Vec<Ruling>, destination: str = "" }
     Trash { paths: Vec<str>, ids: Vec<str> }
     RenameMany { paths: Vec<str>, ids: Vec<str>, names: Vec<str> }
     Compress { paths: Vec<str>, ids: Vec<str>, dir: str }
@@ -324,7 +324,10 @@ priv fn run_op(move op: Op, mut h: History, home: str, store: str, meter: u64) -
             record(mut h, Deed { title: "New Folder", steps: [Step { from: "", to: to.clone(), identity: identity_of(to), made: true, mark: mark_of(to) }] }, store, mut out)
             move out
         }
-        .Transfer { paths, ids, dir, copy, cut, ask, plan } => {
+        .Transfer { paths, ids, dir, copy, cut, ask, plan, destination } => {
+            if !destination.is_empty() && (identity_of(dir) != destination || !is_directory(dir)) {
+                return failed("The destination folder changed. Open it again before transferring.")
+            }
             outermost(mut paths, mut ids)
             if ask {
                 let open = clashes(paths, ids, dir, plan)

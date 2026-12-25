@@ -189,6 +189,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             continue
         }
         if op == "motion" {
+            s.system_reduced = p[1] != "full"
             scene.prefer(match p[1] { "reduced" => .Reduced, "instant" => .Instant, "full" => .Full, _ => { assert false; .Full } })
             continue
         }

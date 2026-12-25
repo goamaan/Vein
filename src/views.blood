@@ -238,7 +238,7 @@ priv fn rename_sheet(s: State, mut v: ui.View<Msg>) {
         v.col("frame", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: if compact { 8.0 } else { v.vp().h * 0.12 }, left: 16.0, right: 16.0 } }) { mut v =>
             let style = v.style(ui.Style {
                 overlay: true, bg: .Some(rgb(0x231e1f)), border: .Some(rgb(0x433a3b)), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(if compact { 12.0 } else { 20.0 })
-                shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: if reduced(s) { 0.0 } else { -8.0 }, transition: .Curve(ui.motion.SWIFT.enter)
+                shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: enter_offset(s, -8.0), transition: .Curve(ui.motion.SWIFT.enter)
             })
             v.col("card", ui.Box { max_w: 520.0, gap: if compact { 6.0 } else { 10.0 }, style }) { mut v =>
                 v.key(.Escape, ui.Mods {}, .Escape)

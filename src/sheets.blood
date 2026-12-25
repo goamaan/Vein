@@ -6,7 +6,7 @@ priv fn sheet(s: State, mut v: ui.View<Msg>, key: str, wide: f32, body: |mut ui.
         v.col("frame", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.num.max(v.vp().h * 0.16, 16.0), left: 16.0, right: 16.0 } }) { mut v =>
             let style = v.style(ui.Style {
                 overlay: true, bg: .Some(rgb(0x231e1f)), border: .Some(rgb(0x433a3b)), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(20.0)
-                shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: if reduced(s) { 0.0 } else { -8.0 }, transition: .Curve(ui.motion.SWIFT.enter)
+                shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: enter_offset(s, -8.0), transition: .Curve(ui.motion.SWIFT.enter)
             })
             v.col("card", ui.Box { max_w: wide, gap: 12.0, style }) { mut v => v.key(.Escape, ui.Mods {}, .Escape); body(mut v) }
         }
@@ -122,7 +122,7 @@ priv fn progress(s: State, mut v: ui.View<Msg>) {
     v.col("progress", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: FOOT + 16.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         let glass = v.style(ui.Style {
             overlay: true, corners: .Capsule, bg: .Some(rgb(0x1a0d10).with_alpha(0.86)), border: .Some(rgb(0x8f2a3a)), border_w: 1.0, clip_children: true, frost: 0.6
-            shadow_blur: 26.0, shadow_dy: 8.0, shadow_alpha: 0.5, fade_enter: true, fade_exit: true, enter_dy: if reduced(s) { 0.0 } else { 14.0 }, transition: .Curve(ui.motion.POP.enter)
+            shadow_blur: 26.0, shadow_dy: 8.0, shadow_alpha: 0.5, fade_enter: true, fade_exit: true, enter_dy: enter_offset(s, 14.0), transition: .Curve(ui.motion.POP.enter)
         })
         v.stack("vial", ui.Box { w: .Fixed(wide), h: .Fixed(tall), style: glass }) { mut v =>
             v.canvas_styled("liquid", ui.Size { w: wide, h: tall }, v.style(ui.Style { overlay: true })) { mut c, _t => let t = if reduced(s) { 0.0 } else { (c.t_ns / 1_000_000 % 600_000).to_f32() / 1000.0 }; liquid(mut c, wide, tall, level, f.total == 0, t) }

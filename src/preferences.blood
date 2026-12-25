@@ -1,6 +1,7 @@
 namespace vein
 
 priv struct Options {
+    version: str = "1"
     motion: str = "system"
     return_key: str = "open"
     delete_key: str = "back"
@@ -9,13 +10,20 @@ priv struct Options {
 }
 
 priv fn reduced(s: State) -> bool { s.system_reduced || s.options.motion == "reduced" }
+priv fn enter_offset(s: State, offset: f32) -> f32 { if reduced(s) { 0.0 } else { offset } }
 priv fn return_renames(s: State) -> bool { s.options.return_key == "rename" && !mapped(s.view) && !s.peek }
 
 /// One key per line. Preserve keys this build does not know.
 priv fn parse_options(text: str) -> Options {
     let options = Options {}
-    if !text.starts_with("version=1\n") { return options }
-    for line in text[10..].lines() {
+    let lines = text.lines()
+    if lines.is_empty() || !lines[0].starts_with("version=") { return options }
+    let version = lines[0][8..].clone()
+    let n: Option<u64> = try std.num.parse_u64(version)
+    if n.is_none() { return options }
+    options.version = move version
+    for i in 1..lines.len() {
+        let line = lines[i]
         if line.starts_with("motion=") { if line == "motion=reduced" { options.motion = "reduced" } }
         else if line.starts_with("return_key=") { if line == "return_key=rename" { options.return_key = "rename" } }
         else if line.starts_with("delete_key=") { if line == "delete_key=none" { options.delete_key = "none" } }
@@ -26,7 +34,7 @@ priv fn parse_options(text: str) -> Options {
 }
 
 priv fn options_text(o: Options) -> str {
-    "version=1\nmotion=${o.motion}\nreturn_key=${o.return_key}\ndelete_key=${o.delete_key}\nappearance=${o.appearance}\n${o.extra}"
+    "version=${o.version}\nmotion=${o.motion}\nreturn_key=${o.return_key}\ndelete_key=${o.delete_key}\nappearance=${o.appearance}\n${o.extra}"
 }
 
 priv fn read_options(store: str) -> Options needs { std.sys.Fs } {
@@ -45,7 +53,7 @@ priv fn set_option(mut s: State, key: str, value: str) {
         "Motion" => s.options.motion = if value == "Reduced" { "reduced" } else { "system" }
         "Return key" => s.options.return_key = if value == "Renames" { "rename" } else { "open" }
         "Delete key" => s.options.delete_key = if value == "Does Nothing" { "none" } else { "back" }
-        "Reset" => s.options = Options { extra: s.options.extra.clone() }
+        "Reset" => s.options = Options { version: s.options.version.clone(), extra: s.options.extra.clone() }
         _ => return
     }
     s.outbox.push(.SaveOptions(options_text(s.options)))
@@ -71,7 +79,8 @@ priv fn settings_sheet(s: State, mut v: ui.View<Msg>) {
         option_row(mut v, "Return key", "Opens", "Renames", s.options.return_key == "rename")
         option_row(mut v, "Delete key", "Goes Back", "Does Nothing", s.options.delete_key == "none")
         v.row("foot", ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
-            button(mut v, "reset", "Reset to Defaults", false, true, .Option { key: "Reset", value: "" })
+            let changed = s.options.motion != "system" || s.options.return_key != "open" || s.options.delete_key != "back" || s.options.appearance != "system"
+            button(mut v, "reset", "Reset to Defaults", false, changed, .Option { key: "Reset", value: "" })
             v.space()
             button(mut v, "done", "Done", true, true, .Escape)
         }

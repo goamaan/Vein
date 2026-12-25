@@ -1266,7 +1266,12 @@ priv fn change(mut s: State, move msg: Msg) {
         .Terminal => { let dir = terminal_folder(s); s.outbox.push(.Launch { paths: [move dir], app: TERMINAL }) }
         .OpenWith => choose_app(mut s)
         .UseApp(p) => use_app(mut s, p)
-        .Preferences => { commit_edit(mut s); s.peek = false; s.finder = false; s.preferences = true }
+        .Preferences => {
+            if s.many || !s.doomed.is_empty() || !s.tangles.is_empty() || s.renaming { return }
+            s.peek = false
+            s.finder = false
+            s.preferences = true
+        }
         .Option { key, value } => set_option(mut s, key, value)
         .Tags => show_tags(mut s)
         .Tag(value) => toggle_tag(mut s, value)

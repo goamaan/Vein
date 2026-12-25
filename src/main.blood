@@ -278,6 +278,7 @@ priv fn hear(mut s: State, move reply: Reply) {
             if s.acting > 0 { s.acting -= 1 }
             s.peek = false
             s.finder = false
+            s.preferences = false
             s.many = false
             // Answers already given still stand, or two names could be asked about in turn forever.
             let plan: Vec<Ruling> = if op is .Transfer { plan, .. } { plan.clone() } else { [] }
@@ -617,7 +618,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     if s.finder && !old_scope { cmds.focus(ask_id()) }
     else if s.many && !was_many || (s.many && number) { cmds.focus(many_id(s)) }
     else if find { cmds.focus(search_id()) }
-    else if s.refocus && !s.renaming && !s.many && !s.finder { cmds.focus(list_id()) }
+    else if s.refocus && !s.preferences && !s.renaming && !s.many && !s.finder { cmds.focus(list_id()) }
     s.refocus = false
     if s.toast_n != old_toast { cmds.after(std.time.millis(if s.toast_bad { 7000 } else { 4500 }), .Dismiss(s.toast_n)) }
     if !s.polling && (s.indexed.waiting || s.other.loading || s.inspection.waiting || (s.finder && s.picker.waiting) || s.loading || s.acting > 0 || s.sizing || s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0) {

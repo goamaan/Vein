@@ -250,7 +250,7 @@ priv fn hear(mut s: State, move reply: Reply) {
             // Wait for anything in progress, then pick up changes made by other apps.
             if path == s.path && stamp != s.stamp && !s.loading && s.acting == 0 && !s.renaming { reload(mut s) }
         }
-        .Began { title } => { s.doing = move title; s.began = std.perf.now_ns(); s.flow = Flow {} }
+        .Began { title } => { s.doing = move title; s.began = s.flow_now; s.flow = Flow {} }
         .Tangled { op, list } => {
             if s.acting > 0 { s.acting -= 1 }
             s.peek = false
@@ -471,6 +471,8 @@ priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
 priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) needs { std.sys.Clock, Mac, Darwin, ui.WindowHost } {
     // Until the new picture arrives, only allow stepping, closing and housekeeping.
     if s.holding && !during_handoff(msg) { return }
+    // Draw, the progress delay and the rate calculation share one monotonic sample.
+    if s.acting > 0 && (msg is .Tick || msg is .Poll) { s.flow_now = std.sys.Clock.now() }
     let old_toast = s.toast_n
     let old_stir = s.stir
     let was_lifting = s.lifting
@@ -562,13 +564,13 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
 }
 
 /// A change that is taking long enough to be worth showing.
-priv fn flowing(s: State) -> bool { s.acting > 0 && !s.doing.is_empty() && s.began > 0 && std.perf.now_ns() - s.began > 350_000_000 }
+priv fn flowing(s: State) -> bool { s.acting > 0 && !s.doing.is_empty() && s.flow_now > s.began && s.flow_now - s.began > 350_000_000 }
 
 /// Reads how far the copy, or the count in the Veins view, has come.
 priv fn read_flow(mut s: State) needs { Darwin } {
     if s.growing > 0 || s.seen == 0 { s.seen = gauge(s.meter, GAUGE_SEEN) }
     if s.acting == 0 { return }
-    let now = std.perf.now_ns()
+    let now = s.flow_now
     let f = s.flow
     f.total = gauge(s.meter, GAUGE_TOTAL)
     f.items = gauge(s.meter, GAUGE_ITEMS)

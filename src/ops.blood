@@ -144,12 +144,12 @@ priv fn relocate(from: str, to: str, identity: str) -> str needs { Darwin, std.s
 
 /// Copies a file or a whole folder. On one APFS disk macOS shares the storage, so this is quick.
 /// `meter` follows its progress and can stop it.
-priv fn duplicate(from: str, to: str, meter: u64) -> bool needs { Darwin, std.sys.Fs } {
+priv fn duplicate(from: str, to: str, meter: u64, step: std.ffi.CFn<fn(i32, i32, u64, Option<std.ffi.CStr>, Option<std.ffi.CStr>, u64) -> i32>) -> bool needs { Darwin, std.sys.Fs } {
     if std.sys.Fs.exists(to) ?? true { return false }
     let state: u64 = if meter == 0 { 0 } else { Darwin.copy_state() }
     defer if state != 0 { let _ = Darwin.copy_state_free(state) }
     if state != 0 {
-        let _ = Darwin.copy_call(state, 6, Darwin.copy_step_cb())
+        let _ = Darwin.copy_call(state, 6, step)
         let _ = Darwin.copy_with(state, 7, meter)
     }
     provide { std.mem.Arena } {
@@ -528,7 +528,7 @@ priv fn clashes(paths: Vec<str>, ids: Vec<str>, dir: str, plan: Vec<Ruling>) -> 
 }
 
 /// One copy or move in progress.
-priv struct Haul { copy: bool, dir: str, disk: str, home: str, meter: u64, deed: Deed, stage: str = "", far: u64 = 0, left: u64 = 0, same: u64 = 0, binned: Vec<Binned> = [] }
+priv struct Haul { copy: bool, dir: str, disk: str, home: str, meter: u64, step: std.ffi.CFn<fn(i32, i32, u64, Option<std.ffi.CStr>, Option<std.ffi.CStr>, u64) -> i32>, deed: Deed, stage: str = "", far: u64 = 0, left: u64 = 0, same: u64 = 0, binned: Vec<Binned> = [] }
 
 /// Moves whatever holds the name `there` to the Trash, so something else can take it.
 priv fn make_room(mut w: Haul, there: str, old: str) -> bool needs { Darwin, std.sys.Fs, std.sys.Process } {
@@ -600,7 +600,7 @@ priv fn place(mut w: Haul, path: str, id: str, dir: str, word: str, old: str) ->
         let before = if w.copy { "" } else { mark_of(path) }
         let to = ""
         let lost = w.deed.beyond
-        if duplicate(path, ready, w.meter) && (old.is_empty() || make_room(mut w, there, old)) {
+        if duplicate(path, ready, w.meter, w.step) && (old.is_empty() || make_room(mut w, there, old)) {
             to = publish(ready, dir, leaf(path), word)
             if to.is_empty() && !old.is_empty() { give_back(mut w, there, old) }
         }
@@ -690,7 +690,7 @@ priv fn transfer(paths: Vec<str>, ids: Vec<str>, dir: str, copy: bool, plan: Vec
     let here: u64 = 0
     let skipped: u64 = 0
     let home_id = identity_of(dir)
-    let w = Haul { copy, dir: dir.clone(), disk: home_id.split(":")[0].clone(), home: home.clone(), meter, deed: Deed { title: if copy { "Copy" } else { "Move" } } }
+    let w = Haul { copy, dir: dir.clone(), disk: home_id.split(":")[0].clone(), home: home.clone(), meter, step: Darwin.copy_step_cb(), deed: Deed { title: if copy { "Copy" } else { "Move" } } }
     if meter != 0 {
         // Moving within a disk is instant. Everything else is measured first, so progress means something.
         let total: u64 = 0

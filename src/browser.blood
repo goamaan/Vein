@@ -194,6 +194,7 @@ priv struct State {
     meter: u64 = 0
     doing: str = ""
     began: u64 = 0
+    flow_now: u64 = 0
     flow: Flow = Flow {}
     tangles: Vec<Tangle> = []
     clash_all: bool = false

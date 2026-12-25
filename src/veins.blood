@@ -13,7 +13,7 @@ priv struct Node { row: u64, level: u64, path: str, name: str, bytes: u64, count
 /// The largest items share the circle, in name order so they stay put while sizes come in.
 priv fn limbs(s: State) -> Vec<Limb> {
     let big = largest(s, LIMBS, true)
-    big.sort_by(|a, b| natural(s.items[s.rows[a.0]].search, s.items[s.rows[b.0]].search))
+    sort_short(mut big, |a, b| natural(s.items[s.rows[a.0]].search, s.items[s.rows[b.0]].search) is .Less)
     let total: f32 = 0.0
     for b in big { total += b.1.to_f32() }
     let sum: f32 = 0.0

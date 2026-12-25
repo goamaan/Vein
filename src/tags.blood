@@ -159,7 +159,11 @@ priv fn tag_choices(s: State) -> Vec<Choice> {
         if !tag_matches(ordered, lower) && valid_tag(text) {
             result.push(Choice { title: "Add “$text”", note: "New tag", icon: "tag", msg: .Tag(text.clone()) })
         }
-        result.sort_by(|a, b| tag_rank(b, lower).cmp(tag_rank(a, lower)))
+        let sorted: Vec<Choice> = []
+        for rank in [4u64, 3, 2, 1] {
+            for c in result { if tag_rank(c, lower) == rank { sorted.push(c.clone()) } }
+        }
+        return sorted
     }
     move result
 }

@@ -12,19 +12,7 @@ priv struct Node { row: u64, level: u64, path: str, name: str, bytes: u64, count
 
 /// The largest items share the circle, in name order so they stay put while sizes come in.
 priv fn limbs(s: State) -> Vec<Limb> {
-    if asks(s) { return [] }
-    let big: Vec<(u64, u64)> = []
-    for r in 0..s.rows.len() {
-        let e = s.items[s.rows[r]]
-        if e.found { continue }
-        // Folders still being counted hold a place.
-        let bytes = if e.bytes == UNKNOWN { if e.folder && s.sizing { 0 } else { continue } } else { e.bytes }
-        if big.len() == LIMBS && bytes <= big[LIMBS - 1].1 { continue }
-        big.push((r, bytes))
-        let i = big.len() - 1
-        while i > 0 && big[i].1 > big[i - 1].1 { let t = big[i]; let u = big[i - 1]; big[i] = u; big[i - 1] = t; i -= 1 }
-        if big.len() > LIMBS { let _ = try big.pop() }
-    }
+    let big = largest(s, LIMBS, true)
     big.sort_by(|a, b| natural(s.items[s.rows[a.0]].search, s.items[s.rows[b.0]].search))
     let total: f32 = 0.0
     for b in big { total += b.1.to_f32() }

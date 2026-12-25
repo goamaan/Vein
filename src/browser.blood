@@ -18,7 +18,9 @@ priv enum Job {
     List { path: str, gen: u64, hidden: bool, sort: str, down: bool }
     Size { gen: u64, dir: str, names: Vec<str> }
     Act { op: Op }
-    Launch { paths: Vec<str>, app: str }
+    Inspect { serial: u64, path: str, id: str }
+    Handlers { serial: u64, paths: Vec<str> }
+    Launch { paths: Vec<str>, app: str, ids: Vec<str> = [] }
     Eject { path: str }
     CopyText { text: str }
     Seek { gen: u64, dir: str, q: str, hidden: bool }
@@ -50,6 +52,8 @@ priv enum Reply {
     Sized { gen: u64, name: str, bytes: u64 }
     Counted { gen: u64 }
     Acted { out: Outcome }
+    Inspected { serial: u64, mode: u64 }
+    Handlers { serial: u64, apps: Applications }
     Note { text: str }
     Found { gen: u64, items: Vec<Entry> }
     Sought { gen: u64 }
@@ -77,7 +81,9 @@ priv struct State {
     /// "List", "Grid" or "Sizes".
     view: str = "List"
     details: bool = false
+    inspection: Inspection = Inspection {}
     favorites: Vec<str> = []
+    arranging: bool = false
     hover: u64 = UNKNOWN
     query: str = ""
     sort: str = "Name"
@@ -126,6 +132,7 @@ priv struct State {
     /// The selection was changed by hand since the last file change began, so its reply leaves it alone.
     touched: bool = false
     cut: bool = false
+    picker: AppPicker = AppPicker {}
     finder: bool = false
     ask: str = ""
     ask_at: u64 = 0
@@ -198,6 +205,11 @@ priv struct State {
     /// How long the open folder took to read.
     took: u64 = 0
     peek: bool = false
+    // Cache key only. The cache owns the image and keeps it alive through a handoff.
+    displayed: str = ""
+    holding: bool = false
+    enlarging: bool = false
+    reading: bool = false
     page_key: str = ""
     page_lines: Vec<str> = []
     big_order: Vec<str> = []
@@ -234,12 +246,12 @@ priv enum Msg {
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
     Drag { x: f32, y: f32 }, Release
     DragIn, DragOut, Drop { copy: bool }, DragEnd, Over(str), Outside
-    View(str), Details, Pin, Unpin(str), Compress
+    View(str), Details, Pin, Unpin(str), Arrange, Reorder { path: str, up: bool }, Compress
     Enclose, Show(str), Many, ManyNumber(bool), ManyFind(str), ManyTo(str), ManyGo
     Hover(u64), Wheel(f32), ScrollTo(f32), Grab(f32), Move { by: i64, extend: bool }, Edge { end: bool, extend: bool }
     SelectAll, Type { text: str, at: u64 }, Open, Preview, Rename, Edit(ui.FieldChange), CommitEdit, NewFolder, Trash
-    Copy, Cut, Paste(bool), Duplicate, Undo, Redo, CopyPath, Reveal, Terminal
-    Finder, Ask(str), AskMove(i64), AskPick(u64), Escape, CloseMenu
+    Copy, Cut, Paste(bool), Duplicate, Undo, Redo, CopyPath, CopyAs(PathStyle), Reveal, Terminal
+    OpenWith, UseApp(str), Finder, Ask(str), AskMove(i64), AskPick(u64), Escape, CloseMenu
     TabNew, TabClose(u64), TabPick(u64), TabStep(i64), Eject(str), Dismiss(u64)
     Settle(str), SettleAll(bool), Stop, PutBack, Delete, DeleteGo, EmptyTrash, Privacy, OpenTrash
     Peek, Twig { row: u64, path: str }, Count, Bloomed, Faded, Splashed(u64), Rested(u64)
@@ -384,19 +396,52 @@ priv fn row_at(s: State, x: f32, y: f32, w: f32, h: f32) -> u64 {
     if at < s.rows.len() { at } else { UNKNOWN }
 }
 
-/// Lays the largest items out as areas in proportion to their size, keeping each close to square.
-priv fn tiles(s: State, w: f32, h: f32) -> Vec<Tile> {
-    if asks(s) { return [] }
-    let big: Vec<(u64, u64)> = []
+/// A bounded min-heap keeps increasing sizes from shifting every slot on
+/// every row. At equal size the earlier row wins, as in a stable sort.
+priv fn smaller(a: (u64, u64), b: (u64, u64)) -> bool {
+    a.1 < b.1 || (a.1 == b.1 && a.0 > b.0)
+}
+
+priv fn largest(s: State, count: u64, branches: bool) -> Vec<(u64, u64)> {
+    let big: Vec<(u64, u64)> = Vec.with_capacity<(u64, u64)>(count)
+    if count == 0 || asks(s) { return big }
     for r in 0..s.rows.len() {
         let e = s.items[s.rows[r]]
-        if e.bytes == UNKNOWN || e.bytes == 0 || e.found { continue }
-        if big.len() == 40 && e.bytes <= big[39].1 { continue }
-        big.push((r, e.bytes))
-        let i = big.len() - 1
-        while i > 0 && big[i].1 > big[i - 1].1 { let t = big[i]; let u = big[i - 1]; big[i] = u; big[i - 1] = t; i -= 1 }
-        if big.len() > 40 { let _ = try big.pop() }
+        if e.found { continue }
+        let bytes = if e.bytes == UNKNOWN { if branches && e.folder && s.sizing { 0 } else { continue } } else { e.bytes }
+        if !branches && bytes == 0 { continue }
+        let item = (r, bytes)
+        if big.len() < count {
+            let i = big.len()
+            big.push(item)
+            while i > 0 {
+                let parent = (i - 1) / 2
+                if !smaller(item, big[parent]) { break }
+                let p = big[parent]
+                big[i] = p
+                i = parent
+            }
+            big[i] = item
+        } else if bytes > big[0].1 {
+            let i: u64 = 0
+            while 2 * i + 1 < count {
+                let child = 2 * i + 1
+                if child + 1 < count && smaller(big[child + 1], big[child]) { child += 1 }
+                if !smaller(big[child], item) { break }
+                let next = big[child]
+                big[i] = next
+                i = child
+            }
+            big[i] = item
+        }
     }
+    big.sort_by(|a, b| if a.1 == b.1 { a.0.cmp(b.0) } else { b.1.cmp(a.1) })
+    move big
+}
+
+/// Lays the largest items out as areas in proportion to their size, keeping each close to square.
+priv fn tiles(s: State, w: f32, h: f32) -> Vec<Tile> {
+    let big = largest(s, 40, false)
     let out: Vec<Tile> = []
     let left: f64 = 0.0
     for b in big { left += b.1.to_f64() }
@@ -798,20 +843,6 @@ priv fn commit_edit(mut s: State) {
     if name != leaf(path) { act(mut s, .Rename { path: move path, id: move id, name: move name }) }
 }
 
-/// The sidebar in order: folders everyone has, folders you added, then disks and the Trash.
-priv fn sidebar_places(s: State) -> Vec<Place> {
-    let out: Vec<Place> = []
-    let pinned = false
-    for p in s.places {
-        if !pinned && (p.eject || p.title == "iCloud Drive" || p.title == "Trash") {
-            pinned = true
-            for f in s.favorites { out.push(Place { title: leaf(f), path: f.clone(), icon: "folder", pin: true }) }
-        }
-        out.push(p.clone())
-    }
-    out
-}
-
 /// Where a drop would land: a sidebar place, the folder under the pointer, or the open folder.
 /// Empty when the pointer is over something that can't take files.
 priv fn drop_target(s: State) -> str {
@@ -955,7 +986,7 @@ priv fn change(mut s: State, move msg: Msg) {
             s.refocus = true
             resort(mut s)
         }
-        .Rail => { s.rail = !s.rail; s.refocus = true; s.save = true }
+        .Rail => { s.arranging = false; s.rail = !s.rail; s.refocus = true; s.save = true }
         .Hidden => { s.hidden = !s.hidden; s.save = true; reload(mut s) }
         .View(v) => { commit_edit(mut s); s.view = move v; s.save = true; s.refocus = true; let top = s.top; scroll(mut s, top); if !s.rows.is_empty() { show_row(mut s, s.cursor) }
             s.twig = ""
@@ -964,11 +995,18 @@ priv fn change(mut s: State, move msg: Msg) {
             s.hover = UNKNOWN
             if s.view == "Veins" && s.twigs.len() == 0 && !s.loading { count_folders(mut s) } }
         .Details => { s.details = !s.details; s.refocus = true; s.save = true }
+        .Arrange => { s.arranging = !s.arranging; s.refocus = true }
+        .Reorder { path, up } => reorder(mut s, path, up)
         .Pin => {
-            let one = chosen(s)
-            let path = if s.picks == 1 && s.items[s.rows[one]].folder { full(s, s.rows[one]) } else { s.path.clone() }
+            let path = favorite_target(s)
+            if path.is_empty() { return }
             let there = for p in sidebar_places(s) { if p.path == path { break true } } else { false }
-            if !there { say(mut s, "Added “${leaf(path)}” to the sidebar", false, false); s.favorites.push(move path); s.save = true }
+            if !there {
+                say(mut s, "Added “${display_name(leaf(path))}” to the sidebar", false, false)
+                s.favorites.push(move path)
+                s.rail = true
+                s.save = true
+            } else { say(mut s, "Already in the sidebar", false, false) }
         }
         .Unpin(path) => {
             let keep: Vec<str> = []
@@ -1113,11 +1151,8 @@ priv fn change(mut s: State, move msg: Msg) {
         .Trash => { if in_trash(s) { change(mut s, .Delete) } else if s.picks > 0 { let paths = selected(s); let ids = selected_ids(s); act(mut s, .Trash { paths: move paths, ids: move ids }) } }
         .Copy => { if s.picks > 0 { s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = false; say(mut s, "Copied ${count_of(s.picks)}", false, false) } }
         .Cut => { if s.picks > 0 { s.cut_ids = Set.new(); for id in selected_ids(s) { let _ = s.cut_ids.insert(id.clone()) }; s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = true; say(mut s, "Cut ${count_of(s.picks)}. Paste where you want it.", false, false) } }
-        .CopyPath => {
-            let paths = subject(s)
-            s.outbox.push(.CopyText { text: std.text.join(paths, "\n") })
-            say(mut s, if paths.len() == 1 { "Path copied" } else { "${paths.len()} paths copied" }, false, false)
-        }
+        .CopyPath => copy_paths(mut s, .Absolute)
+        .CopyAs(style) => copy_paths(mut s, style)
         .Duplicate => {
             if s.picks == 0 { return }
             let paths = selected(s)
@@ -1152,8 +1187,10 @@ priv fn change(mut s: State, move msg: Msg) {
             act(mut s, .Transfer { paths: move paths, ids: move ids, dir: move dir, copy, cut, ask: true, plan: [] })
         }
         .Reveal => { let paths = subject(s); s.outbox.push(.Launch { paths: move paths, app: "-R" }) }
-        .Terminal => { let paths: Vec<str> = [s.path.clone()]; s.outbox.push(.Launch { paths: move paths, app: "Terminal" }) }
-        .Finder => { commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
+        .Terminal => { let dir = terminal_folder(s); s.outbox.push(.Launch { paths: [move dir], app: TERMINAL }) }
+        .OpenWith => choose_app(mut s)
+        .UseApp(p) => use_app(mut s, p)
+        .Finder => { s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
         .Ask(q) => { s.ask = move q; s.ask_at = 0 }
         .AskMove(by) => {
             let n = suggestions(s).len()
@@ -1164,10 +1201,11 @@ priv fn change(mut s: State, move msg: Msg) {
             if s.menu { s.menu = false }
             else if !s.doomed.is_empty() { s.doomed = []; s.doomed_ids = [] }
             else if !s.tangles.is_empty() { untangle(mut s) }
-            else if s.finder { s.finder = false }
+            else if s.finder { s.finder = false; s.picker = AppPicker { serial: s.picker.serial } }
             else if s.many { s.many = false }
             else if s.renaming { s.renaming = false }
             else if s.peek { s.peek = false }
+            else if s.arranging { s.arranging = false }
             else if !s.query.is_empty() {
                 let name = spot(s).name
                 s.query = ""
@@ -1218,6 +1256,7 @@ priv fn commands(s: State) -> Vec<Choice> {
     ]
     if any {
         list.push(Choice { title: "Open", note: "Return", icon: "arrow.up.forward", msg: .Open })
+        if can_choose_app(s) { list.push(Choice { title: "Open With…", note: "", icon: "app", msg: .OpenWith }) }
         list.push(Choice { title: "Peek", note: "Space", icon: "eye", msg: .Peek })
         list.push(Choice { title: "Quick Look", note: "⌥Space", icon: "play.rectangle", msg: .Preview })
         let one = s.items[s.rows[chosen(s)]].found
@@ -1237,17 +1276,19 @@ priv fn commands(s: State) -> Vec<Choice> {
     if !s.undo.is_empty() { list.push(Choice { title: "Undo ${s.undo}", note: "⌘Z", icon: "arrow.uturn.backward", msg: .Undo }) }
     if !s.redo.is_empty() { list.push(Choice { title: "Redo ${s.redo}", note: "⇧⌘Z", icon: "arrow.uturn.forward", msg: .Redo }) }
     list.push(Choice { title: "Copy Path", note: "⌥⌘C", icon: "link", msg: .CopyPath })
+    list.push(Choice { title: "Copy Name", note: "", icon: "doc", msg: .CopyAs(.Name) })
+    list.push(Choice { title: "Copy Shell-Quoted Path", note: "", icon: "terminal", msg: .CopyAs(.Shell) })
+    if any { list.push(Choice { title: "Copy Relative Path", note: "", icon: "link", msg: .CopyAs(.Relative) }) }
     list.push(Choice { title: "Show in Finder", note: "", icon: "macwindow", msg: .Reveal })
-    list.push(Choice { title: "Open in Terminal", note: "", icon: "terminal", msg: .Terminal })
+    if s.picks <= 1 { list.push(Choice { title: "Open in Terminal", note: "", icon: "terminal", msg: .Terminal }) }
     list.push(Choice { title: if s.hidden { "Hide Hidden Files" } else { "Show Hidden Files" }, note: "⇧⌘.", icon: "eye.slash", msg: .Hidden })
     list.push(Choice { title: if s.rail { "Hide Sidebar" } else { "Show Sidebar" }, note: "⌘B", icon: "sidebar.left", msg: .Rail })
-    list.push(Choice { title: if s.details { "Hide Details" } else { "Show Details" }, note: "⌘I", icon: "sidebar.right", msg: .Details })
+    list.push(Choice { title: if s.details { "Hide Details" } else { "Get Info" }, note: "⌘I", icon: "sidebar.right", msg: .Details })
     list.push(Choice { title: "View as List", note: "⌥⌘1", icon: "list.bullet", msg: .View("List") })
     list.push(Choice { title: "View as Grid", note: "⌥⌘2", icon: "square.grid.2x2", msg: .View("Grid") })
     list.push(Choice { title: "View by Size", note: "⌥⌘3", icon: "square.split.2x2", msg: .View("Sizes") })
     list.push(Choice { title: "View as Veins", note: "⌥⌘4", icon: "point.3.connected.trianglepath.dotted", msg: .View("Veins") })
-    list.push(Choice { title: "Add to Sidebar", note: "", icon: "pin", msg: .Pin })
-    if s.favorites.contains(s.path) { list.push(Choice { title: "Remove from Sidebar", note: "", icon: "pin.slash", msg: .Unpin(s.path.clone()) }) }
+    favorite_commands(s, mut list)
     for key in ["Name", "Date Modified", "Size", "Kind"] {
         list.push(Choice { title: "Sort by $key", note: "", icon: "arrow.up.arrow.down", msg: .Sort(key.clone()) })
     }
@@ -1274,6 +1315,7 @@ priv fn resolve(s: State, text: str) -> str {
 
 priv fn suggestions(s: State) -> Vec<Choice> {
     let q = std.text.lower(s.ask.trim())
+    if !s.picker.files.is_empty() { return app_choices(s.picker, q) }
     let typed = resolve(s, s.ask)
     if !typed.is_empty() { return [Choice { title: "Go to ${s.ask.trim()}", note: "Folder", icon: "arrow.right", msg: .Go(move typed) }] }
     let ranked: Vec<(u64, Choice)> = []

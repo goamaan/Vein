@@ -26,9 +26,17 @@ This builds `dist/Vein.app` and opens it. Drag the app to Applications to keep i
 
 **See where your space went.** The size map draws a folder by how much room each item takes, and opening one zooms into it. Veins draws the folder as branches: the thicker the branch, the more it holds.
 
-**Look without opening.** Space shows a picture, the start of a text file, or the facts about anything else. The arrow keys move to the next item.
+**Look without opening.** Space shows a picture, the start of a text file, or the facts about anything else. Use the arrow keys to step through pictures. The last picture stays on screen until the next is ready.
+
+**Check permissions.** ⌘I shows the selected item’s POSIX mode and the permissions for its owner, group and everyone else. With nothing selected, it shows the open folder. Access lists and macOS privacy controls can affect what you can do.
+
+**Keep folders close.** Right-click a folder and choose Add to Sidebar, or press ⌃⌘T. Edit next to Favorites lets you reorder your folders and the standard ones. In ⌘K, use Move Favorite Up or Down. Removing a shortcut leaves the folder alone.
+
+**Choose an app.** Right-click up to 20 files and choose Open With, or find it in ⌘K. Type to filter the apps macOS lists for all the selected files. This opens them once without changing the default. Terminal is offered separately for folders.
 
 **Find things.** ⌘F filters the open folder as you type, then looks through every folder below it, first at names and then inside text and code files up to 2 MB. ⌘K runs any command, jumps to a folder, or opens a path you type.
+
+**Work with paths.** Right-click to open a folder in Terminal. For a file, Terminal opens its enclosing folder. In ⌘K, try Copy Name, Copy Relative Path or Copy Shell-Quoted Path. The last one quotes each absolute path separately for pasting into a shell.
 
 **Copy without surprises.** When a name is taken, choose Replace, Merge, Keep Both or Skip, for one item or all of them. Merge never overwrites. Cancelling a copy never leaves a half-copied file.
 
@@ -48,13 +56,15 @@ This builds `dist/Vein.app` and opens it. Drag the app to Applications to keep i
 | ⌘C, ⌘X, ⌘V | Copy, cut, paste |
 | ⌥⌘V | Move the copied files here |
 | ⌘D | Duplicate |
+| ⌥⌘C | Copy absolute paths |
+| ⇧⌘H, ⇧⌘D, ⇧⌘O, ⌥⌘L | Home, Desktop, Documents, Downloads |
 | ⌘⌫, Delete | Move to Trash |
 | ⌘Z, ⇧⌘Z | Undo, redo |
 | ⌘F, ⌘K | Search, commands |
 | ⌘T, ⌘W, ⌘1 to ⌘9 | New tab, close tab, go to tab |
 | ⌘[, ⌘], ⌘↑ | Back, forward, enclosing folder |
 | ⌥⌘1 to ⌥⌘4 | List, grid, size map, Veins |
-| ⌘B, ⌘I | Sidebar, details |
+| ⌘B, ⌘I | Sidebar, Get Info |
 | ⇧⌘N, ⇧⌘. | New folder, hidden files |
 
 ## Good to know
@@ -63,7 +73,7 @@ This builds `dist/Vein.app` and opens it. Drag the app to Applications to keep i
 - **Permissions:** `make app` signs the app only for this Mac, so macOS asks for them again after each build. `make app SIGN="Apple Development"` signs with your own certificate instead, which should keep them.
 - **Other disks:** a file you replace on another disk goes to that disk's Trash, and Vein can't undo it.
 - **Search** doesn't read PDFs or Office documents yet, and skips your Library folder.
-- **Not built yet:** tags, permissions and connecting to servers. See the [roadmap](ROADMAP.md).
+- **Not built yet:** tags, editing permissions and connecting to servers. See the [roadmap](ROADMAP.md).
 - **Settings and undo history** are kept in `~/Library/Application Support/Vein`.
 
 ## The code

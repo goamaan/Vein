@@ -4,7 +4,7 @@ priv const INFO: f32 = 264.0
 
 /// Files whose preview says more than an icon.
 priv fn pictured(e: Entry, large: bool) -> bool { !e.folder && e.kind != "Link" && (large || e.kind == "Image" || e.kind == "PDF" || e.kind == "Video") }
-priv fn picture_key(dir: str, e: Entry, large: bool) -> str { "${if large { "L" } else { "S" }}${e.modified}:${std.path.join(dir, e.name)}" }
+priv fn picture_key(dir: str, e: Entry, large: bool) -> str { "${if large { "L" } else { "S" }}${e.identity}:${e.modified}:${std.path.join(dir, e.name)}" }
 
 /// A preview scaled to fit, or the item's symbol until one is ready.
 priv fn picture(s: State, mut v: ui.View<Msg>, e: Entry, w: f32, h: f32, large: bool, mark: f32, on: bool) {
@@ -145,12 +145,13 @@ priv fn fact(mut v: ui.View<Msg>, key: str, value: str) {
 /// A quiet panel about whatever is selected, or the open folder.
 priv fn details(s: State, mut v: ui.View<Msg>) {
     v.rect("info-edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(LINE)) }) })
-    v.col("info", ui.Box { w: .Fixed(INFO), h: .Fill, gap: 6.0, pad: ui.Insets.all(16.0), style: v.style(ui.Style { bg: .Some(rgb(0x181516)), clip_children: true }) }) { mut v =>
+    v.scroll("info", ui.Box { w: .Fixed(INFO), h: .Fill, gap: 6.0, pad: ui.Insets.all(16.0), style: v.style(ui.Style { bg: .Some(rgb(0x181516)), clip_children: true }) }) { mut v =>
         let title = ui.Font.sized(TITLE, ui.FACE_SEMIBOLD)
         if s.picks == 1 {
             let one = s.rows[chosen(s)]
             let e = s.items[one]
-            v.col("preview", ui.Box { h: .Fixed(168.0) }) { mut v => picture(s, mut v, e, INFO - 32.0, 168.0, true, 56.0, false) }
+            let height = std.num.clamp(v.vp().h - 410.0, 64.0, 168.0)
+            v.col("preview", ui.Box { h: .Fixed(height) }) { mut v => picture(s, mut v, e, INFO - 32.0, height, true, std.num.min(height - 14.0, 56.0), false) }
             v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
             v.text_box("title", fit(mut v, display_name(leaf(e.name)), INFO - 32.0, title), .Fill, .Fixed(20.0), ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
             v.spacer("gap2", .Fixed(1.0), .Fixed(4.0))
@@ -158,6 +159,7 @@ priv fn details(s: State, mut v: ui.View<Msg>) {
             fact(mut v, "Size", if e.bytes == UNKNOWN { if s.sizing { "Counting…" } else { "—" } } else { "${size_text(e.bytes)}" })
             fact(mut v, "Modified", date_text(e.modified, e.zone, s.today))
             fact(mut v, "Where", short_path(s, folder_of(full(s, one))))
+            permission_rows(s, mut v)
             if e.found && !e.note.is_empty() {
                 v.spacer("gap3", .Fixed(1.0), .Fixed(6.0))
                 let font = ui.Font.sized(DETAIL, ui.FACE_REGULAR)
@@ -189,6 +191,7 @@ priv fn details(s: State, mut v: ui.View<Msg>) {
         fact(mut v, "Files", grouped(n - folders))
         fact(mut v, "Size", size_text(total))
         fact(mut v, "Where", short_path(s, if s.picks > 0 { s.path.clone() } else { folder_of(s.path) }))
+        if s.picks == 0 { permission_rows(s, mut v) }
     }
 }
 

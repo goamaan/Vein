@@ -118,11 +118,20 @@ priv fn mover(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, hom
 }
 
 /// Everything that asks another program for something, so a long copy never holds up opening a file.
-priv fn helper(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, store: str) needs { std.sys.Fs, std.sys.Process } {
+priv fn helper(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, store: str) needs { Mac, std.sys.Fs, std.sys.Process } {
     loop {
         let .Ok(job) = try jobs.recv() else { break }
         match move job {
-            .Launch { paths, app } => {
+            .Handlers { serial, paths } => { let _ = replies.send(.Handlers { serial, apps: apps_for(paths) }) }
+            .Launch { paths, app, ids } => {
+                if app == TERMINAL && (paths.len() != 1 || !is_directory(paths[0])) {
+                    let _ = replies.send(.Note { text: "Couldn’t open that folder in Terminal." })
+                    continue
+                }
+                if !ids.is_empty() && !still_there(paths, ids) {
+                    let _ = replies.send(.Note { text: "Couldn’t open the selection. A file changed or moved." })
+                    continue
+                }
                 let cmd = std.sys.command("/usr/bin/open")
                 if app == "-R" { cmd.args.push("-R") } else if !app.is_empty() { cmd.args.push("-a"); cmd.args.push(app.clone()) }
                 for p in paths { cmd.args.push(p.clone()) }
@@ -142,7 +151,7 @@ priv fn helper(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, st
             .CopyText { text } => {
                 let cmd = std.sys.command("/usr/bin/pbcopy")
                 cmd.env = .Some(["LANG=en_US.UTF-8"])
-                let sent = try { let _ = feed(cmd, text)?; true } catch { std.sys.IoError { .. } | std.os.Errno { .. } => false }
+                let sent = try { let done = feed(cmd, text)?; done.status is .Code { code: 0 } } catch { std.sys.IoError { .. } | std.os.Errno { .. } => false }
                 let _ = replies.send(.Note { text: if sent { "" } else { "Couldn’t reach the clipboard." } })
             }
             .Save { text } => { if !store.is_empty() { let _ = (try std.sys.write_text(std.path.join(store, "settings.json"), text)).is_ok() } }
@@ -224,6 +233,18 @@ priv fn find_places(home: str, disks: bool) -> Vec<Place> needs { std.sys.Fs, Da
 
 priv fn hear(mut s: State, move reply: Reply) {
     match move reply {
+        .Inspected { serial, mode } => {
+            if s.inspection.waiting && s.inspection.serial == serial {
+                s.inspection.waiting = false
+                s.inspection.mode = mode
+            }
+        }
+        .Handlers { serial, apps } => {
+            if s.finder && s.picker.waiting && s.picker.serial == serial {
+                s.picker.waiting = false
+                s.picker.apps = move apps
+            }
+        }
         .Checked { path, stamp, places } => {
             s.places = move places
             // Wait for anything in progress, then pick up changes made by other apps.
@@ -239,7 +260,7 @@ priv fn hear(mut s: State, move reply: Reply) {
             let plan: Vec<Ruling> = if op is .Transfer { plan, .. } { plan.clone() } else { [] }
             s.tangles.push(Tangle { op: move op, list: move list, plan: move plan })
         }
-        .Page { key, lines } => { if key == s.page_key { s.page_lines = move lines } }
+        .Page { key, lines } => { if key == s.page_key { s.reading = false; s.page_lines = move lines } }
         .Grown { gen, twig } => {
             if gen != s.gen { return }
             if s.growing > 0 { s.growing -= 1 }
@@ -307,6 +328,8 @@ priv struct Lines {
     watch: std.sync.Channel<Job>
     find: std.sync.Channel<Job>
     paint: std.sync.Channel<Job>
+    enlarge: std.sync.Channel<Job>
+    info: std.sync.Channel<Job>
     grow: std.sync.Channel<Job>
     looks: std.sync.Channel<str>
     replies: std.sync.Channel<Reply>
@@ -325,18 +348,43 @@ priv fn read_clipboard(mut s: State) needs { Mac } {
 
 priv const PICTURES: u64 = 160
 
+/// At most one large request in flight. When it finishes, skip straight to the
+/// latest selection, even if a whole grid of small thumbnails is still queued.
+priv fn want_peek(mut s: State) {
+    s.holding = false
+    if !s.peek || s.picks != 1 { s.displayed = ""; return }
+    let e = s.items[s.rows[chosen(s)]].clone()
+    let key = peek_key(s.path, e)
+    let path = std.path.join(s.path, e.name)
+    if e.kind == "Text" || e.kind == "Code" {
+        s.displayed = ""
+        if s.page_key != key {
+            s.page_key = key.clone()
+            s.reading = true
+            s.page_lines = []
+            s.outbox.push(.Read { key, path })
+        }
+        return
+    }
+    let ready = s.pics.contains(key)
+    if !ready && !s.enlarging && pictured(e, true) {
+        s.enlarging = true
+        s.outbox.push(.Thumb { key: key.clone(), path, side: 1600 })
+    }
+    let best = peek_picture(s, e)
+    if e.kind != "Image" { s.displayed = ""; return }
+    if !best.is_empty() || ready { s.displayed = move best; return }
+    s.holding = !s.displayed.is_empty() && s.pics.contains(s.displayed)
+}
+
 /// Asks for previews of what is on screen. A few at a time, so scrolling past files costs nothing.
 priv fn want_pictures(mut s: State) {
+    want_peek(mut s)
     if s.asked.len() >= 6 { return }
     let need: Vec<(str, str, u64)> = []
     if s.picks == 1 {
         let e = s.items[s.rows[chosen(s)]].clone()
         let path = std.path.join(s.path, e.name)
-        if s.peek {
-            let key = peek_key(s.path, e)
-            if e.kind == "Text" || e.kind == "Code" { if s.page_key != key { s.page_key = key.clone(); s.page_lines = []; s.outbox.push(.Read { key, path: path.clone() }) } }
-            else if pictured(e, true) { need.push((move key, path.clone(), 1600)) }
-        }
         if s.details && pictured(e, true) { need.push((picture_key(s.path, e, true), move path, 480)) }
     }
     if s.tangles.len() > 0 {
@@ -365,15 +413,16 @@ priv fn keep_picture(mut s: State, key: str, pic: Painted) needs { ui.WindowHost
     s.pics.insert(key.clone(), Pic { image, w: pic.w.to_f32(), h: pic.h.to_f32() })
     // Peek's pictures fill the window, so only a few are kept.
     if key.starts_with("P") {
+        s.enlarging = false
         s.big_order.push(key.clone())
-        if s.big_order.len() > 4 { let old = try s.big_order.remove(0); if old is .Ok(k) { if s.pics.remove(k) is .Some(p) { if p.image != 0 { let _ = ui.WindowHost.release_image(s.host, p.image.to_u64()) } } } }
+        if s.big_order.len() > 4 { let old = try s.big_order.remove(if s.big_order[0] == s.displayed { 1 } else { 0 }); if old is .Ok(k) { if s.pics.remove(k) is .Some(p) { if p.image != 0 { let _ = ui.WindowHost.release_image(s.host, p.image.to_u64()) } } } }
         return
     }
     s.pic_order.push(key.clone())
     // Always room for more than fits on screen, or a big window would redraw previews forever.
     let room = if s.view == "Grid" { lanes(s.view, s.wide) * ((s.page / CELL_H).to_u64() + 2) * 2 } else { 0 }
     while s.pic_order.len() > std.num.max(PICTURES, room) {
-        let .Ok(old) = try s.pic_order.remove(0) else { break }
+        let .Ok(old) = try s.pic_order.remove(if s.pic_order[0] == s.displayed { 1 } else { 0 }) else { break }
         if s.pics.remove(old) is .Some(p) { if p.image != 0 { let _ = ui.WindowHost.release_image(s.host, p.image.to_u64()) } }
     }
 }
@@ -396,6 +445,8 @@ priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
 }
 
 priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) needs { std.sys.Clock, Mac, Darwin, ui.WindowHost } {
+    // Until the new picture arrives, only allow stepping, closing and housekeeping.
+    if s.holding && !during_handoff(msg) { return }
     let old_toast = s.toast_n
     let old_stir = s.stir
     let was_lifting = s.lifting
@@ -436,9 +487,13 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
         }
         .AskPick(i) => {
             let list = suggestions(s)
-            s.finder = false
-            s.refocus = true
-            if i < list.len() { cmds.send(list[i].msg.clone()) }
+            if !s.picker.files.is_empty() {
+                if i < list.len() && list[i].msg is .UseApp(p) { use_app(mut s, p) }
+            } else {
+                s.finder = false
+                s.refocus = true
+                if i < list.len() { cmds.send(list[i].msg.clone()) }
+            }
         }
         other => {
             if other is .Finder || other is .Press { menu: true, .. } { read_clipboard(mut s) }
@@ -449,6 +504,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     if s.lifting && !was_lifting && s.host != 0 { if !drag_files(s.host, s.lift) { s.lifting = false; s.lift = []; s.lift_ids = [] } }
     if s.save { s.save = false; s.outbox.push(.Save { text: std.json.encode(settings_of(s)) }) }
     if s.peek && s.picks != 1 { s.peek = false }
+    inspect(mut s)
     want_pictures(mut s)
     gauge_set(s.meter, GAUGE_GROW, s.gen)
     if s.blooming { cmds.after(std.time.millis(1), .Bloomed) }
@@ -460,9 +516,10 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             .List { .. } => on.read.try_send(job.clone())
             .Size { .. } => on.count.try_send(job.clone())
             .Seek { .. } => on.find.try_send(job.clone())
-            .Thumb { .. } => on.paint.try_send(job.clone())
+            .Thumb { key, .. } => if key.starts_with("P") { on.enlarge.try_send(job.clone()) } else { on.paint.try_send(job.clone()) }
             .Act { .. } => on.work.try_send(job.clone())
             .Grow { .. } => on.grow.try_send(job.clone())
+            .Inspect { .. } => on.info.try_send(job.clone())
             .Read { .. } => on.read.try_send(job.clone())
             _ => on.help.try_send(job.clone())
         }
@@ -474,9 +531,9 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     else if s.refocus && !s.renaming && !s.many && !s.finder { cmds.focus(list_id()) }
     s.refocus = false
     if s.toast_n != old_toast { cmds.after(std.time.millis(if s.toast_bad { 7000 } else { 4500 }), .Dismiss(s.toast_n)) }
-    if !s.polling && (s.loading || s.acting > 0 || s.sizing || s.seeking || s.asked.len() > 0) {
+    if !s.polling && (s.inspection.waiting || (s.finder && s.picker.waiting) || s.loading || s.acting > 0 || s.sizing || s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0) {
         s.polling = true
-        cmds.after(std.time.millis(if s.loading { 4 } else if flowing(s) || s.growing > 0 { 16 } else if s.seeking || s.asked.len() > 0 { 16 } else { 40 }), .Poll)
+        cmds.after(std.time.millis(if s.loading { 4 } else if flowing(s) || s.growing > 0 { 16 } else if s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0 { 16 } else { 40 }), .Poll)
     }
 }
 
@@ -581,7 +638,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
     provide { ui.WindowHost, std.tasks.PoolTasks } {
         let on = Lines {
             read: std.sync.Channel.new<Job>(0), work: std.sync.Channel.new<Job>(0), find: std.sync.Channel.new<Job>(0)
-            paint: std.sync.Channel.new<Job>(0), grow: std.sync.Channel.new<Job>(0), help: std.sync.Channel.new<Job>(0), count: std.sync.Channel.new<Job>(0), watch: std.sync.Channel.new<Job>(0), looks: std.sync.Channel.new<str>(1), replies: std.sync.Channel.new<Reply>(0)
+            paint: std.sync.Channel.new<Job>(0), enlarge: std.sync.Channel.new<Job>(0), info: std.sync.Channel.new<Job>(0), grow: std.sync.Channel.new<Job>(0), help: std.sync.Channel.new<Job>(0), count: std.sync.Channel.new<Job>(0), watch: std.sync.Channel.new<Job>(0), looks: std.sync.Channel.new<str>(1), replies: std.sync.Channel.new<Reply>(0)
         }
         let code: u8 = scope {
             let viewer = fork { provide { std.sys.SystemProcess } { previews(on.looks) } }
@@ -591,9 +648,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             let sizes = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.count, on.replies, home, store) } }
             let two = fork { provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Live, Darwin } { mover(on.work, on.replies, home, store, meter) } }
             let three = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { seeker(on.find, on.replies, home) } }
-            let five = fork { provide { std.sys.SystemProcess, std.sys.SystemFs } { helper(on.help, on.replies, store) } }
+            let five = fork { provide { Mac, std.sys.SystemProcess, std.sys.SystemFs } { helper(on.help, on.replies, store) } }
             let six = fork { provide { std.sys.SystemFs, Darwin } { watcher(on.watch, on.replies, home) } }
             let four = fork { provide { Mac } { painter(on.paint, on.replies) } }
+            let large = fork { provide { Mac } { painter(on.enlarge, on.replies) } }
+            let metadata = fork { provide { std.sys.SystemFs } { inspector(on.info, on.replies) } }
             let limb_a = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
             let limb_b = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
             let limb_c = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
@@ -628,6 +687,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             on.work.close()
             on.find.close()
             on.paint.close()
+            on.enlarge.close()
+            on.info.close()
             on.grow.close()
             on.help.close()
             on.watch.close()
@@ -638,6 +699,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             std.tasks.Task.cancel(move two)
             std.tasks.Task.cancel(move three)
             std.tasks.Task.cancel(move four)
+            std.tasks.Task.cancel(move large)
+            std.tasks.Task.cancel(move metadata)
             std.tasks.Task.cancel(move five)
             std.tasks.Task.cancel(move six)
             std.tasks.Task.cancel(move limb_a)
@@ -646,7 +709,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             std.tasks.Task.cancel(move limb_d)
             if opened { 0u8 } else { 2u8 }
         }
-        let Lines { read, count, work, help, watch, find, paint, grow, looks, replies } = on
+        let Lines { read, count, work, help, watch, find, paint, enlarge, info, grow, looks, replies } = on
         std.sync.Channel.release(move looks)
         std.sync.Channel.release(move read)
         std.sync.Channel.release(move count)
@@ -655,6 +718,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
         std.sync.Channel.release(move watch)
         std.sync.Channel.release(move find)
         std.sync.Channel.release(move paint)
+        std.sync.Channel.release(move enlarge)
+        std.sync.Channel.release(move info)
         std.sync.Channel.release(move grow)
         std.sync.Channel.release(move replies)
         code

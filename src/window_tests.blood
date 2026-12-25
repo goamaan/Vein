@@ -747,3 +747,214 @@ test "Empty Trash is only offered when the whole Trash is in view" {
     change(mut s, .EmptyTrash)
     assert s.doomed.len() == 1
 }
+
+test "Peek holds only the displayed picture, skips stale requests and settles on failure" {
+    let s = sample(5)
+    for e in mut s.items { if !e.folder { e.kind = "Image" } }
+    let first = peek_key(s.path, s.items[1])
+    let second = peek_key(s.path, s.items[2])
+    let last = peek_key(s.path, s.items[4])
+    let pic = Pic { image: 5, w: 800.0, h: 600.0 }
+    s.pics.insert(first.clone(), pic)
+    pick(mut s, 1, false, false)
+    change(mut s, .Peek)
+    want_pictures(mut s)
+    assert s.displayed == first && !s.holding
+    for _ in 0..3 { change(mut s, .Move { by: 1, extend: false }); want_pictures(mut s) }
+    assert s.holding && s.displayed == first && s.outbox.len() == 1
+    assert !during_handoff(.Trash) && !during_handoff(.Open) && during_handoff(.Escape)
+    s.pics.insert(second.clone(), pic)
+    s.enlarging = false
+    want_pictures(mut s)
+    assert s.holding && s.displayed == first && s.outbox[1] is .Thumb { key, .. } && key == last
+    s.pics.insert(last.clone(), Pic { image: 0, w: 0.0, h: 0.0 })
+    s.enlarging = false
+    want_pictures(mut s)
+    assert !s.holding && s.displayed.is_empty()
+    let small = picture_key(s.path, s.items[4], false)
+    s.pics.insert(small.clone(), pic)
+    want_pictures(mut s)
+    assert s.displayed == small
+    pick(mut s, 0, false, false)
+    want_pictures(mut s)
+    assert !s.holding && s.displayed.is_empty()
+}
+
+test "Open With filters common handlers and keeps the exact files and bundle path" {
+    let s = sample(4)
+    pick(mut s, 0, false, false)
+    change(mut s, .OpenWith)
+    assert !s.finder && s.outbox.is_empty()
+    pick(mut s, 1, false, false)
+    pick(mut s, 2, true, false)
+    let files = selected(s)
+    let ids = selected_ids(s)
+    change(mut s, .OpenWith)
+    let old = s.picker.serial
+    change(mut s, .Escape)
+    change(mut s, .OpenWith)
+    hear(mut s, .Handlers { serial: old, apps: Applications {} })
+    assert s.picker.waiting && s.finder && suggestions(s).is_empty()
+    let editor = "/Applications/Editor.app"
+    let other = "/Volumes/Demo/Editor.app"
+    let apps = common_apps(Applications { paths: [editor.clone(), other.clone(), "/A.app"], preferred: editor.clone() }, Applications { paths: [other.clone(), editor.clone()], preferred: other.clone() })
+    assert apps.preferred.is_empty() && apps.paths.len() == 2
+    hear(mut s, .Handlers { serial: s.picker.serial, apps })
+    change(mut s, .Ask("edi"))
+    change(mut s, .AskMove(1))
+    assert s.ask_at == 1 && suggestions(s)[1].title.contains("/Volumes/Demo")
+    change(mut s, .UseApp("/unexpected.app"))
+    assert s.finder
+    pick(mut s, 3, false, false)
+    change(mut s, .UseApp(other.clone()))
+    assert !s.finder && s.outbox.len() == 3
+    let .Launch { paths, app, ids: captured } = s.outbox[2] else { assert false; return }
+    assert app == other && paths == files && captured == ids
+}
+
+test "Open With rejects missing or replaced files before launch" {
+    provide { std.sys.MemFs } {
+        let _ = try std.sys.write_text("/a", "abc")
+        let id = identity_of("/a")
+        assert !still_there(["/a"], ["other"])
+        assert !still_there(["/missing"], [id.clone()])
+        assert !still_there(["/a"], [])
+    }
+}
+
+test "path variants preserve nested, quoted and multiline filenames" {
+    let s = sample(3)
+    s.items[1].name = "Art/O'Brien \n.txt"
+    s.items[1].found = true
+    pick(mut s, 1, false, false)
+    change(mut s, .CopyAs(.Name))
+    change(mut s, .CopyAs(.Relative))
+    pick(mut s, 2, true, false)
+    change(mut s, .CopyAs(.Shell))
+    change(mut s, .CopyPath)
+    assert s.outbox[0] is .CopyText { text } && text == "O'Brien \n.txt"
+    assert s.outbox[1] is .CopyText { text } && text == "Art/O'Brien \n.txt"
+    assert s.outbox[2] is .CopyText { text } && text == "'/demo/Work/Art/O'\\''Brien \n.txt' '/demo/Work/file 1.txt'"
+    assert s.outbox[3] is .CopyText { text } && text == "/demo/Work/Art/O'Brien \n.txt\n/demo/Work/file 1.txt"
+}
+
+test "Terminal gets the selected folder or the containing folder, never a file" {
+    let s = sample(1)
+    assert terminal_folder(s) == s.path
+    pick(mut s, 0, false, false)
+    assert terminal_folder(s) == "/demo/Work/Archive"
+    s.items[1].name = "Art/run.command"
+    s.items[1].found = true
+    pick(mut s, 1, false, false)
+    change(mut s, .Terminal)
+    assert s.outbox[0] is .Launch { paths, app, .. } && app == TERMINAL && paths == ["/demo/Work/Art"]
+}
+
+test "favorites reorder around built-ins, survive settings and never move files" {
+    let s = sample(1)
+    s.favorites = ["/offline/Trash"]
+    pick(mut s, 0, false, false)
+    change(mut s, .Pin)
+    change(mut s, .Pin)
+    let path = "/demo/Work/Archive"
+    assert s.favorites == ["/offline/Trash", path.clone()]
+    change(mut s, .Reorder { path: path.clone(), up: true })
+    change(mut s, .Reorder { path: path.clone(), up: true })
+    change(mut s, .Reorder { path: path.clone(), up: true })
+    let saved = std.json.decode<Settings>(std.json.encode(settings_of(s))) ?? Settings {}
+    assert saved.favorites == [path.clone(), "/demo", "/offline/Trash"]
+    let fresh = sample(1)
+    fresh.favorites = saved.favorites.clone()
+    let places = sidebar_places(fresh)
+    assert places[0].pin && !places[1].pin && !location(places[2]) && places[3].eject
+    change(mut fresh, .Reorder { path: path.clone(), up: false })
+    assert fresh.favorites[1] == path
+    change(mut fresh, .Unpin(path.clone()))
+    assert fresh.favorites == ["/demo", "/offline/Trash"] && s.outbox.is_empty() && fresh.outbox.is_empty()
+}
+
+test "Get Info follows the selection, ignores late permissions and refreshes on demand" {
+    let s = sample(3)
+    inspect(mut s)
+    assert s.outbox.is_empty()
+    change(mut s, .Details)
+    inspect(mut s)
+    let first = s.inspection.serial
+    assert s.inspection.path == s.path
+    pick(mut s, 1, false, false)
+    inspect(mut s)
+    inspect(mut s)
+    assert s.outbox.len() == 2 && s.inspection.path == "/demo/Work/file 0.txt"
+    hear(mut s, .Inspected { serial: first, mode: 511 })
+    assert s.inspection.waiting && s.inspection.mode == 0
+    hear(mut s, .Inspected { serial: s.inspection.serial, mode: 0x81a4 })
+    assert mode_number(s.inspection.mode) == "644" && mode_number(0x8ded) == "6755"
+    assert rights(7, true) == "Read, Write, Search" && rights(5, false) == "Read, Execute"
+    assert rights(0, false) == "None"
+    pick(mut s, 2, true, false)
+    inspect(mut s)
+    assert s.inspection.path.is_empty() && !s.inspection.waiting
+}
+
+test "largest items match a stable sort even across ties and pending folders" {
+    let s = sample(500)
+    s.sizing = true
+    for r in 1..s.rows.len() { s.items[r].bytes = (r * 151) % 17 }
+    s.items[3].found = true
+    for branches in [true, false] {
+        let expected: Vec<(u64, u64)> = []
+        for r in 0..s.rows.len() {
+            let size = if r == 0 { 0 } else { s.items[r].bytes }
+            if r != 3 && (branches || size > 0) { expected.push((r, size)) }
+        }
+        expected.sort_by(|a, b| if a.1 == b.1 { a.0.cmp(b.0) } else { b.1.cmp(a.1) })
+        for k in [1u64, 14, 40, 501] {
+            let actual = largest(s, k, branches)
+            assert actual == expected.slice(0, std.num.min(k, expected.len()))
+        }
+    }
+}
+
+test "Terminal is a folder action even when registered to run scripts" {
+    let s = sample(1)
+    pick(mut s, 1, false, false)
+    choose_app(mut s)
+    hear(mut s, .Handlers { serial: s.picker.serial, apps: Applications { paths: [TERMINAL, "/Demo/Editor.app"], preferred: TERMINAL } })
+    let choices = suggestions(s)
+    assert choices.len() == 1 && choices[0].title == "Editor" && choices[0].note.is_empty()
+    use_app(mut s, TERMINAL)
+    assert s.finder && s.outbox.len() == 1
+}
+
+test "Get Info reads real modes and rejects stale file identities" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-info")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let path = std.path.join(root, "test.command")
+        std.sys.write_text(path, "sample")?
+        assert is_directory(root) && !is_directory(path)
+        assert (read_mode(root, "different:1") & 0xf000) == 0x4000
+        let id = identity_of(path)
+        assert still_there([path.clone()], [id.clone()])
+        assert read_mode(path, id) != 0 && read_mode(path, "different:1") == 0
+    }
+}
+
+test "Finder location shortcuts and Add to Sidebar reach the browser" {
+    let s = sample(2)
+    let scene = ui.Scene.new<Msg>(1120.0, 720.0)
+    let shell = ui.FakeShell {}
+    pick(mut s, 0, false, false)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char('t'), mods: ui.Mods { cmd: true, ctrl: true } }, draw, |mut s, move msg, move cmds| { change(mut s, move msg); move cmds })
+    assert s.favorites == ["/demo/Work/Archive"] && s.outbox.is_empty()
+    let keys: Vec<u32> = ['h', 'd', 'o', 'l']
+    let paths = ["/demo", "/demo/Desktop", "/demo/Documents", "/demo/Downloads"]
+    for i in 0..keys.len() {
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let mods = ui.Mods { cmd: true, shift: i != 3, opt: i == 3 }
+        scene.input_with(mut s, .Key { key: .Char(keys[i]), mods }, draw, |mut s, move msg, move cmds| { change(mut s, move msg); move cmds })
+        assert s.going.path == paths[i]
+    }
+}

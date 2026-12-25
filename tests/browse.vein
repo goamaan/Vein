@@ -1,0 +1,45 @@
+dir Archive
+file Archive/needle.txt nested
+file alpha.txt hello
+settle
+expect rows 2
+key Down
+expect selected Archive
+key Enter
+settle
+expect path Archive
+key Up c
+settle
+expect path .
+key f c
+type needle
+settle
+expect rows 1
+expect selected Archive/needle.txt
+key Esc
+settle
+expect rows 2
+key End
+expect selected alpha.txt
+key Space o
+settle
+expect log qlmanage alpha.txt
+key Space
+settle
+expect peek hello
+key Esc
+# Immediate F2 during Peek dismissal loses focus. Remove this wait with the focus fix.
+settle
+key F2
+settle
+type beta
+key Enter
+settle
+expect file beta.txt hello
+expect absent alpha.txt
+key Back c
+settle
+expect absent beta.txt
+key z c
+settle
+expect file beta.txt hello

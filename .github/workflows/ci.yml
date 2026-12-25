@@ -18,17 +18,19 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - name: Install Blood
-        env:
-          BLOOD_VERSION: 0.0.22
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install pinned Blood
+        working-directory: ${{ runner.temp }}
         run: |
-          curl -fsSLO "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
-          sh install.sh --version "$BLOOD_VERSION"
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          archive=blood-0.0.22-macos-arm64.tar.gz
+          curl -fLsS --retry 3 "https://github.com/anomalyco/blood/releases/download/v0.0.22/$archive" -o "$archive"
+          echo "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4  $archive" | shasum -a 256 -c -
+          mkdir toolchain
+          tar -xzf "$archive" -C toolchain
+          echo "$PWD/toolchain" >> "$GITHUB_PATH"
       - run: blood pkg fetch
-      - run: blood check
-      - run: blood test
-      - run: blood lint src/*.blood
-      - run: make app
+      - run: git diff --exit-code -- package.lock
+      - run: make check
+      - run: make smoke

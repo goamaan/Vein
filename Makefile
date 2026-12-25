@@ -1,4 +1,4 @@
-.PHONY: app check run smoke release
+.PHONY: app check run smoke release e2e replay driver
 
 # macOS ties permissions such as Full Disk Access to the signature. "-" changes with every build, so
 # they have to be granted again. To keep them: make app SIGN="Apple Development"
@@ -13,7 +13,7 @@ app:
 	codesign --force --sign "$(SIGN)" dist/Vein.app
 	codesign --verify --strict dist/Vein.app
 
-check:
+check: e2e
 	blood test
 	blood check
 	blood lint src/*.blood
@@ -26,3 +26,14 @@ smoke: app
 
 release:
 	bash scripts/release.sh
+
+driver:
+	bash scripts/build-check.sh replay
+
+e2e: driver
+	dist/replay/run tests/*.vein
+
+OUT ?= dist/captures
+replay: driver
+	mkdir -p "$(OUT)"
+	VEIN_OUTPUT="$(OUT)" dist/replay/run "$(SCRIPT)"

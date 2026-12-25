@@ -1,0 +1,56 @@
+dir Target
+file Target/file.txt old
+file file.txt new
+settle
+key End
+expect selected file.txt
+key c c
+key Home
+key Enter
+settle
+expect path Target
+key v c
+settle
+expect clash
+button replace
+settle
+expect file Target/file.txt new
+expect file file.txt new
+key z c
+settle
+expect file Target/file.txt old
+key v co
+settle
+expect clash
+key Enter
+settle
+expect absent file.txt
+expect rows 2
+expect file Target/file.txt old
+expect file Target/file%202.txt new
+key z c
+settle
+expect file file.txt new
+key Up c
+settle
+key End
+key c c
+key Home
+key Enter
+settle
+key v c
+settle
+expect clash
+key Enter
+settle
+expect file Target/file%202.txt new
+expect file file.txt new
+key z c
+settle
+key v co
+settle
+expect clash
+button replace
+settle
+expect file Target/file.txt new
+expect absent file.txt

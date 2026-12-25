@@ -99,3 +99,119 @@ priv fn read_tags(path: str, id: str) -> Tags needs { Darwin, std.sys.Fs } {
 priv fn release_tags(values: Vec<Obj>) needs { Darwin } {
     for value in values { Darwin.release(value) }
 }
+
+priv const LABELS: [str; 7] = ["Red\n6", "Orange\n7", "Yellow\n5", "Green\n2", "Blue\n4", "Purple\n3", "Gray\n1"]
+
+priv fn tag_color(value: str) -> u32 {
+    if tag_name(value) == value { return SOFT }
+    match value.byte(value.len() - 1) {
+        49 => 0x99999d, 50 => 0x57c65c, 51 => 0xc879e4, 52 => 0x559efa
+        53 => 0xf7d345, 54 => 0xfa605b, 55 => 0xff9e44, _ => SOFT
+    }
+}
+
+priv fn tag_matches(names: [str], lower: str) -> bool {
+    for entry in names { if std.text.lower(tag_name(entry)) == lower { return true } }
+    false
+}
+
+priv fn can_tag(s: State) -> bool {
+    if s.picks != 1 || s.loading || in_trash(s) { return false }
+    let e = s.items[s.rows[chosen(s)]]
+    e.kind != "Link" && !e.identity.is_empty() && !e.identity.ends_with(":empty")
+}
+
+priv fn show_tags(mut s: State) {
+    if !can_tag(s) { return }
+    s.tag_path = full(s, s.rows[chosen(s)])
+    s.tag_id = s.items[s.rows[chosen(s)]].identity.clone()
+    s.inspection = Inspection { serial: s.inspection.serial }
+    s.peek = false
+    s.finder = true
+    s.ask = ""
+    s.ask_at = 0
+}
+
+priv fn tags_ready(s: State) -> bool {
+    !s.tag_path.is_empty() && s.inspection.path == s.tag_path && s.inspection.id == s.tag_id &&
+        !s.inspection.waiting && s.inspection.tags.available
+}
+
+priv fn tag_choices(s: State) -> Vec<Choice> {
+    let result: Vec<Choice> = []
+    if !tags_ready(s) { return result }
+    let names = s.inspection.tags.names
+    let text = s.ask.trim()
+    let lower = std.text.lower(text)
+    let exact = tag_matches(names, lower) || tag_matches(LABELS, lower)
+    if !exact && valid_tag(text) {
+        result.push(Choice { title: "Add “$text”", note: "New tag", icon: "tag", msg: .Tag(text.clone()) })
+    }
+    for value in names {
+        let name = tag_name(value)
+        if !lower.is_empty() && !std.text.lower(name).contains(lower) { continue }
+        result.push(Choice { title: name, note: "Remove", icon: "tag", msg: .Tag(value.clone()) })
+    }
+    for value in LABELS {
+        let name = tag_name(value)
+        if !std.text.lower(name).contains(lower) || tag_matches(names, std.text.lower(name)) { continue }
+        result.push(Choice { title: name, note: "Add", icon: "tag", msg: .Tag(value.clone()) })
+    }
+    move result
+}
+
+priv fn toggle_tag(mut s: State, value: str) {
+    if !tags_ready(s) || !can_tag(s) || !valid_tag(tag_name(value)) { return }
+    let row = s.rows[chosen(s)]
+    if full(s, row) != s.tag_path || s.items[row].identity != s.tag_id { return }
+    let names = s.inspection.tags.names.clone()
+    if names.contains(value) { names.retain(|name| name != value) }
+    else { names.push(value.clone()) }
+    let op = Op.Tags { path: s.tag_path.clone(), id: s.tag_id.clone(), before: s.inspection.tags.bytes.clone(), names }
+    s.finder = false
+    s.tag_path = ""
+    act(mut s, move op)
+}
+
+priv fn tag_dot(mut v: ui.View<Msg>, value: str) {
+    v.rect("dot", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: v.style(ui.Style { radius: 5.0, bg: .Some(rgb(tag_color(value))) }) })
+}
+
+priv fn tag_info(s: State, mut v: ui.View<Msg>) {
+    if !can_tag(s) { return }
+    v.row("tags", ui.Box { h: .Fixed(26.0), align: .Center }) { mut v =>
+        v.text("label", "Tags", ink(mut v, INK, BODY, ui.FACE_MEDIUM))
+        v.space()
+        let text = if s.inspection.waiting { "…" } else if !s.inspection.tags.available { "Unavailable" } else if s.inspection.tags.names.is_empty() { "Add Tag…" } else { "Edit Tags…" }
+        v.text("edit", text, ink(mut v, SOFT, DETAIL, ui.FACE_MEDIUM))
+    }
+    if s.inspection.tags.available { v.on_click(.Tags); v.describe(0, "Edit Tags") }
+    for i in 0..s.inspection.tags.names.len() {
+        let value = s.inspection.tags.names[i]
+        let name = tag_name(value)
+        v.row_ix(i, ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center }) { mut v =>
+            tag_dot(mut v, value)
+            v.text("name", fit(mut v, display_name(name), INFO - 56.0, ui.Font.sized(DETAIL, ui.FACE_REGULAR)), ink(mut v, INK, DETAIL, ui.FACE_REGULAR))
+        }
+        v.on_click(.Query("tag:\"${name.replace("\"", "\"\"")}\""))
+    }
+}
+
+/// A space separates filters unless it belongs to a quoted tag. Two quotes
+/// stand for one literal quote, matching the query made by the Info pane.
+priv fn filter_words(text: str) -> Vec<str> {
+    if !text.contains("tag:\"") { return text.split(" ") }
+    let out: Vec<str> = []
+    let start: u64 = 0
+    let quoted = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == 34 && (quoted || text[start..i].starts_with("tag:")) { quoted = !quoted }
+        if c == 32 && !quoted {
+            out.push(text[start..i].clone())
+            start = i + 1
+        }
+    }
+    out.push(text[start..].clone())
+    move out
+}

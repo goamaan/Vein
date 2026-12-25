@@ -5,6 +5,7 @@ priv struct Filter {
     text: str = ""
     problem: str = ""
     kind: str = ""
+    tag: str = ""
     ext: str = ""
     size: bool = false
     minimum: u64 = 0
@@ -37,7 +38,18 @@ priv fn read_filter(query: str, today: i64) -> Filter {
     if !lower.contains(":") { f.text = move lower; return f }
     if lower.starts_with("name:") { f.text = lower[5..].trim(); return f }
     let words: Vec<str> = []
-    for word in lower.split(" ") {
+    for word in filter_words(lower) {
+        if word.starts_with("tag:") {
+            let value = word[4..].clone()
+            if value.starts_with("\"") {
+                if value.len() < 2 || !value.ends_with("\"") { f.problem = "Finish the quoted tag name."; continue }
+                value = value[1..value.len() - 1].clone().replace("\"\"", "\"")
+            }
+            if !valid_tag(value) { f.problem = "Enter a tag like tag:Red." }
+            if !f.tag.is_empty() && f.tag != value { f.problem = "Choose one tag." }
+            f.tag = move value
+            continue
+        }
         if word.starts_with("kind:") {
             let kind = word[5..].clone()
             if !has_ext(["file","folder","image","photo","pdf","movie","video","music","audio","text","code","archive","document","presentation","spreadsheet","app","link"], kind) {

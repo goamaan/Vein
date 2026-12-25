@@ -52,3 +52,27 @@ test "Finder tags on folders reject symlinks, changed identities and oversized d
         assert !valid_tag("a\nb")
     }
 }
+
+test "Finder tags filter both the open folder and deeper files by quoted names" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-tag-search")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        std.sys.Fs.make_dir_all("$root/Sub")?
+        let .Some(bytes) = encode_tags(["Needs Review\n2"]) else { assert false; return }
+        for path in ["$root/a.pdf", "$root/Sub/b.pdf", "$root/Sub/c.txt"] {
+            std.sys.write_text(path, "file")?
+            assert write_tags(path, identity_of(path), [], bytes)
+        }
+        std.sys.write_text("$root/Sub/other.pdf", "file")?
+        let f = read_filter("tag:\"Needs Review\" kind:pdf", 0)
+        assert f.tag == "needs review" && f.kind == "pdf" && f.problem.is_empty()
+        let names: Vec<str> = []
+        seek_filtered(root, f, false, root, || true, |move batch| {
+            for e in batch { names.push(e.name.clone()) }
+            true
+        })
+        assert names == ["a.pdf", "Sub/b.pdf"]
+        assert read_filter("tag:\"Red", 0).problem != ""
+    }
+}

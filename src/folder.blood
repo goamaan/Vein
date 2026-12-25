@@ -317,7 +317,15 @@ priv fn seek_filtered(root: str, f: Filter, hidden: bool, home: str, going: || -
             if e.folder && !(e.name == "Library" && (std.path.join(root, below) == home || root == "/")) && !(root == "/" && below.is_empty() && (e.name == "System" || e.name == "Volumes" || e.name == "private")) { dirs.push(path.clone()) }
             if !attributes_match(f, e) { continue }
             let readable = !e.folder && e.bytes > 0 && e.bytes <= 2_097_152 && (e.kind == "Text" || e.kind == "Code" || e.search.ends_with(".csv"))
-            if hit && !below.is_empty() {
+            // Only an explicit tag filter pays for xattr reads. The UI thread
+            // omits its own top-level matches for this case, so include them.
+            if !f.tag.is_empty() {
+                if !going() { return }
+                if (!hit && (!readable || q.len() <= 2)) || e.kind == "Link" { continue }
+                let tags = read_tags(std.path.join(root, path), e.identity)
+                if !tags.available || !tag_matches(tags.names, f.tag) { continue }
+            }
+            if hit && (!below.is_empty() || !f.tag.is_empty()) {
                 let r = e.clone()
                 r.name = path.clone()
                 r.found = true

@@ -1,0 +1,31 @@
+file note.txt synthetic
+settle
+key Down
+key k c
+type Tags
+key Enter
+settle
+type Needs Review
+key Enter
+settle
+key f c
+type tag:"Needs Review"
+settle
+expect rows 1
+expect selected note.txt
+key Esc
+key z c
+settle
+key f c
+type tag:"Needs Review"
+settle
+expect rows 0
+key Esc
+key z cs
+settle
+key f c
+type tag:"Needs Review"
+settle
+expect rows 1
+expect selected note.txt
+expect file note.txt synthetic

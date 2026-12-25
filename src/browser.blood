@@ -251,7 +251,7 @@ priv struct State {
 
 priv enum Msg {
     Split, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
-    SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
+    SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
     Drag { x: f32, y: f32 }, Release
@@ -533,8 +533,8 @@ priv fn drop_found(mut s: State) {
 /// Searches below this folder too. Asking again stops the search before it.
 priv fn look_deeper(mut s: State) {
     let q = std.text.lower(s.query.trim())
-    let wanted = q.len() > 1
-    if !wanted && !s.seeking { return }
+    let wanted = q.len() > 1 && read_filter(q, s.today).problem.is_empty()
+    if !wanted { s.stale = false; if !s.seeking { return } }
     s.seek += 1
     s.seeking = wanted
     s.outbox.push(.Seek { gen: s.seek, today: s.today, dir: s.path.clone(), q: if wanted { move q } else { "" }, hidden: s.hidden })
@@ -999,6 +999,7 @@ priv fn change(mut s: State, move msg: Msg) {
             s.want = [move child]
         }
         .RememberSearch => remember_search(mut s)
+        .Forget(saved) => forget_search(mut s, saved)
         .Recall(saved) => recall_search(mut s, saved)
         .Split => toggle_split(mut s)
         .OtherLoading(gen) => { if s.other_gen == gen && s.other.loading { s.other.slow = true } }

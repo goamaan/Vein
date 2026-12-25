@@ -96,7 +96,24 @@ priv const INDEX_LIMIT: u64 = 100
 priv fn indexed_results(folder: str, query: str, hidden: bool, going: || -> bool) -> Indexed needs { std.sys.Process } {
     let failed = Indexed { note: "Spotlight couldn’t complete the search. Try a different term." }
     if !valid_index_text(query) { return failed }
-    collect_indexed(index_command(folder, query), folder, hidden, going)
+    let result = collect_indexed(index_command(folder, query), folder, hidden, going)
+    if result.paths.is_empty() && going() {
+        let status = std.sys.command("/usr/bin/mdutil")
+        status.args = ["-s", if folder.is_empty() { "/" } else { folder.clone() }]
+        status.timeout_ns = 500_000_000
+        status.env = .Some(["LC_ALL=C"])
+        if (try std.sys.Process.run_status(status)) is .Ok(out) && indexing_disabled(out.stdout) {
+            result.note = if folder.is_empty() { "Spotlight indexing is off on the startup disk." } else { "Spotlight indexing is off on this disk." }
+        }
+    }
+    move result
+}
+
+priv fn indexing_disabled(output: str) -> bool {
+    for line in output.lines() {
+        if line.trim() == "Indexing disabled." || line.trim() == "Indexing and searching disabled." { return true }
+    }
+    false
 }
 
 priv fn collect_indexed(cmd: std.sys.Command, folder: str, hidden: bool, going: || -> bool) -> Indexed needs { std.sys.Process } {
@@ -148,7 +165,7 @@ priv fn index_worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Repl
 priv fn index_message(s: State) -> str {
     if s.indexed.waiting { return "Searching Spotlight…" }
     if !s.indexed.note.is_empty() { return s.indexed.note.clone() }
-    if s.indexed.submitted { return "No indexed matches" }
+    if s.indexed.submitted { return "No indexed matches. Some folders may be excluded." }
     if s.ask.trim().len() <= 1 { return "Enter at least two characters." }
     "Use a short phrase without wildcards, quotes or backslashes."
 }

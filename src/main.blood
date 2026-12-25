@@ -155,10 +155,16 @@ priv fn helper(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, st
                 let sent = try { let done = feed(cmd, text)?; done.status is .Code { code: 0 } } catch { std.sys.IoError { .. } | std.os.Errno { .. } => false }
                 let _ = replies.send(.Note { text: if sent { "" } else { "Couldn’t reach the clipboard." } })
             }
-            .Save { text } => { if !store.is_empty() { let _ = (try std.sys.write_text(std.path.join(store, "settings.json"), text)).is_ok() } }
+            .Save { text } => {
+                if !write_preferences(store, text) { let _ = replies.send(.Note { text: "Couldn’t save preferences. Changes will last until you quit." }) }
+            }
             _ => {}
         }
     }
+}
+
+priv fn write_preferences(store: str, text: str) -> bool needs { std.sys.Fs } {
+    !store.is_empty() && text.len() <= 1_048_576 && (try std.sys.write_text(std.path.join(store, "settings.json"), text)).is_ok()
 }
 
 /// Runs a command and gives it text to read.

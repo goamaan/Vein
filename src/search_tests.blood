@@ -51,6 +51,8 @@ test "indexed search runs only on submit, ignores stale replies and reveals with
 test "indexed search rejects predicate syntax and out of scope results" {
     for text in ["x", "a\" || true", "a\\b", "*?", "a\nb"] { assert !valid_index_text(text) }
     assert valid_index_text("May's Notes")
+    assert indexing_disabled("/demo:\n  Indexing disabled.")
+    assert !indexing_disabled("/demo/Indexing disabled.:\n  Indexing enabled.")
     assert allowed_result("/demo/Archive/a.docx", "/demo", false)
     assert !allowed_result("/demo/../a.pdf", "/demo", false)
     assert !allowed_result("/demo2/notes.pdf", "/demo", false)
@@ -73,5 +75,29 @@ test "indexed search streams complete paths and stops at its limit or cancellati
         assert many.paths.len() == INDEX_LIMIT && !many.note.is_empty()
         let cancelled = collect_indexed(cmd, "/demo", false, || false)
         assert cancelled.paths.is_empty()
+    }
+}
+
+test "search bounds intersect in either order and typos explain the filter" {
+    for q in ["before:2020-01-01 modified:today", "modified:today before:2020-01-01", "size:>7 size:<4", "kind:pfd", "size:>1mbb", "before:2024-02-31"] {
+        assert !read_filter(q, 20000).problem.is_empty()
+    }
+    let f = read_filter("size:>20 size:>5 size:<99 size:<250", 0)
+    assert f.minimum == 21 && f.maximum == 98
+    assert read_filter("invoice:paid", 0).text == "invoice:paid"
+    let s = sample(1)
+    change(mut s, .Query("kind:pfd"))
+    assert !s.seeking && s.rows.is_empty()
+}
+
+test "search removal does not require opening the old folder and failed writes are reported" {
+    let s = sample(1)
+    let lost = SavedSearch { path: "/missing", query: "kind:pdf" }
+    s.saved.push(lost.clone())
+    change(mut s, .Forget(lost.clone()))
+    assert s.saved.is_empty() && s.save && s.outbox.is_empty()
+    provide { std.sys.MemFs } {
+        assert !write_preferences("", "{}")
+        assert !write_preferences("/missing", "{}")
     }
 }

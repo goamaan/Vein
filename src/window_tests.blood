@@ -224,6 +224,7 @@ test "group renames preview every name and refuse clashes" {
     change(mut s, .ManyTo("file 4"))
     assert !many_problem(s, many_names(s)).is_empty()
     change(mut s, .ManyGo)
+    assert s.saving == s.acting
     assert s.many && s.outbox.is_empty()
 }
 

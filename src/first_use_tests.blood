@@ -246,10 +246,38 @@ test "a folder reached by another name always finishes opening" {
         // Like /tmp, which is really /private/tmp.
         change(mut s, .Go("/demo/Alias"))
         if change_view { change(mut s, .Sort("Size")) }
+        else {
+            // Cancelled while slow, and then chosen again.
+            let gen = s.gen
+            change(mut s, .Slow(gen))
+            change(mut s, .StopOpening)
+            hear(mut s, .Listed { gen: s.gen, path: "/demo/Work", items: one_file("a.txt"), ok: true, stamp: 2, locked: false, took: 1 })
+            change(mut s, .Go("/demo/Alias"))
+        }
         // Only folders really being read can answer.
-        for _ in 0..2 { if !s.waiting.is_empty() { answer_with(mut s, "/demo/Work", one_file("a.txt"), .None) } }
+        for _ in 0..2 { if !s.waiting.is_empty() { let gen = s.waiting[0].gen; hear(mut s, .Listed { gen, path: "/demo/Work", items: one_file("a.txt"), ok: true, stamp: 2, locked: false, took: 1 }) } }
         assert !s.loading && s.path == "/demo/Work" && s.rows.len() == 1 && s.waiting.is_empty()
     }
+}
+
+test "a folder read twice in a row selects only what the last change asked for" {
+    let s = sample(3)
+    s.tabs = [Tab { here: Spot { path: "/demo/Work" } }]
+    pick(mut s, 1, false, false)
+    let items = s.items.clone()
+    // Two copies finish close together, and the second is the one to select.
+    for n in ["one.txt", "two.txt"] {
+        change(mut s, .Duplicate)
+        items.push(Entry { name: n.clone(), search: n.clone(), kind: "Text", identity: "9:$n" })
+    }
+    for n in ["one.txt", "two.txt"] { hear(mut s, .Acted { out: Outcome { did: true, select: ["/demo/Work/$n"] } }) }
+    for _ in 0..2 { let gen = s.waiting[0].gen; hear(mut s, .Listed { gen, path: "/demo/Work", items: items.clone(), ok: true, stamp: 2, locked: false, took: 1 }) }
+    assert !s.loading && s.waiting.is_empty() && picked_names(s) == ["two.txt"]
+    // A new tab on the same folder starts with nothing selected.
+    change(mut s, .Refresh)
+    change(mut s, .TabNew)
+    for _ in 0..2 { let gen = s.waiting[0].gen; hear(mut s, .Listed { gen, path: "/demo/Work", items: items.clone(), ok: true, stamp: 3, locked: false, took: 1 }) }
+    assert !s.loading && s.tab == 1 && s.picks == 0
 }
 
 test "⌘W works while the next preview is loading" {

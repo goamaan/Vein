@@ -282,9 +282,8 @@ priv fn hear(mut s: State, move reply: Reply) {
             s.waiting.retain(|w| w.gen != gen)
             if gen != s.gen && !late { return }
             s.adopted = 0
-            // The folder on screen only needs the newer reading, with everything it was asked to select.
-            // Not when it was reached by another name, such as /tmp, which is an arrival.
-            if ok && old && path == s.path && s.going.path == path && s.unread is .None { reload(mut s); return }
+            // This folder is on screen already, so nothing changes until the newer reading.
+            if ok && old && path == s.path && s.unread is .None { read_now(mut s); return }
             // Only a visit from the folder on screen can stay there. A tab that never opened has nowhere to stay.
             let gone = why is .Gone || why is .None
             let stays = !ok && gone && s.went && !s.path.is_empty() && (s.shown == s.tab || s.shown == UNKNOWN)

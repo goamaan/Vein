@@ -640,9 +640,14 @@ priv fn request(mut s: State, at: Spot) {
     // Stop counting the last folder.
     s.outbox.push(.Size { gen: s.gen, dir: "", names: [] })
     s.adopted = for w in s.waiting { if w.path == at.path { break w.gen } } else { 0 }
-    if s.adopted > 0 { return }
-    s.waiting.push(Waiting { gen: s.gen, path: at.path.clone(), hidden: s.hidden, sort: s.sort.clone(), down: s.down })
-    s.outbox.push(.List { path: at.path.clone(), gen: s.gen, hidden: s.hidden, sort: s.sort.clone(), down: s.down })
+    if s.adopted == 0 { read_now(mut s) }
+}
+
+/// Reads the folder that is on its way, with nothing else about the visit changed.
+priv fn read_now(mut s: State) {
+    let path = s.going.path.clone()
+    s.waiting.push(Waiting { gen: s.gen, path: path.clone(), hidden: s.hidden, sort: s.sort.clone(), down: s.down })
+    s.outbox.push(.List { path: move path, gen: s.gen, hidden: s.hidden, sort: s.sort.clone(), down: s.down })
 }
 
 /// Remembers the way back before leaving this folder.
@@ -1258,6 +1263,7 @@ priv fn change(mut s: State, move msg: Msg) {
             for e in s.many_items { paths.push(std.path.join(s.many_dir, e.name)); ids.push(e.identity.clone()) }
             s.many = false
             act(mut s, .RenameMany { paths: move paths, ids: move ids, names: move names })
+            s.saving = s.acting
         }
         .Compress => { if s.picks > 0 { let paths = selected(s); let ids = selected_ids(s); let dir = s.path.clone(); act(mut s, .Compress { paths: move paths, ids: move ids, dir: move dir }) } }
         .Enclose => {

@@ -124,6 +124,10 @@ priv fn helper(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, st
         match move job {
             .Handlers { serial, paths } => { let _ = replies.send(.Handlers { serial, apps: apps_for(paths) }) }
             .Launch { paths, app, ids } => {
+                if app == TERMINAL && (paths.len() != 1 || !is_directory(paths[0])) {
+                    let _ = replies.send(.Note { text: "Couldn’t open that folder in Terminal." })
+                    continue
+                }
                 if !ids.is_empty() && !still_there(paths, ids) {
                     let _ = replies.send(.Note { text: "Couldn’t open the selection. A file changed or moved." })
                     continue
@@ -147,7 +151,7 @@ priv fn helper(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, st
             .CopyText { text } => {
                 let cmd = std.sys.command("/usr/bin/pbcopy")
                 cmd.env = .Some(["LANG=en_US.UTF-8"])
-                let sent = try { let _ = feed(cmd, text)?; true } catch { std.sys.IoError { .. } | std.os.Errno { .. } => false }
+                let sent = try { let done = feed(cmd, text)?; done.status is .Code { code: 0 } } catch { std.sys.IoError { .. } | std.os.Errno { .. } => false }
                 let _ = replies.send(.Note { text: if sent { "" } else { "Couldn’t reach the clipboard." } })
             }
             .Save { text } => { if !store.is_empty() { let _ = (try std.sys.write_text(std.path.join(store, "settings.json"), text)).is_ok() } }

@@ -821,3 +821,31 @@ test "Open With rejects missing or replaced files before launch" {
         assert !still_there(["/a"], [])
     }
 }
+
+test "path variants preserve nested, quoted and multiline filenames" {
+    let s = sample(3)
+    s.items[1].name = "Art/O'Brien \n.txt"
+    s.items[1].found = true
+    pick(mut s, 1, false, false)
+    change(mut s, .CopyAs(.Name))
+    change(mut s, .CopyAs(.Relative))
+    pick(mut s, 2, true, false)
+    change(mut s, .CopyAs(.Shell))
+    change(mut s, .CopyPath)
+    assert s.outbox[0] is .CopyText { text } && text == "O'Brien \n.txt"
+    assert s.outbox[1] is .CopyText { text } && text == "Art/O'Brien \n.txt"
+    assert s.outbox[2] is .CopyText { text } && text == "'/demo/Work/Art/O'\\''Brien \n.txt' '/demo/Work/file 1.txt'"
+    assert s.outbox[3] is .CopyText { text } && text == "/demo/Work/Art/O'Brien \n.txt\n/demo/Work/file 1.txt"
+}
+
+test "Terminal gets the selected folder or the containing folder, never a file" {
+    let s = sample(1)
+    assert terminal_folder(s) == s.path
+    pick(mut s, 0, false, false)
+    assert terminal_folder(s) == "/demo/Work/Archive"
+    s.items[1].name = "Art/run.command"
+    s.items[1].found = true
+    pick(mut s, 1, false, false)
+    change(mut s, .Terminal)
+    assert s.outbox[0] is .Launch { paths, app, .. } && app == TERMINAL && paths == ["/demo/Work/Art"]
+}

@@ -75,3 +75,40 @@ priv fn still_there(paths: Vec<str>, ids: Vec<str>) -> bool needs { std.sys.Fs }
     for i in 0..paths.len() { if ids[i].is_empty() || identity_of(paths[i]) != ids[i] { return false } }
     true
 }
+
+priv const TERMINAL: str = "/System/Applications/Utilities/Terminal.app"
+
+/// Never pass a document or executable to Terminal. Search results can be nested.
+priv fn terminal_folder(s: State) -> str {
+    if s.picks != 1 { return s.path.clone() }
+    let i = s.rows[chosen(s)]
+    let path = full(s, i)
+    if s.items[i].folder { path.clone() } else { folder_of(path) }
+}
+
+priv fn is_directory(path: str) -> bool needs { std.sys.Fs } {
+    let .Ok(st) = try std.sys.Fs.lstat(path) else { return false }
+    st.kind is .Dir
+}
+
+priv enum PathStyle { Absolute, Relative, Name, Shell }
+
+priv fn copy_paths(mut s: State, style: PathStyle) {
+    let parts: Vec<str> = []
+    for p in subject(s) {
+        parts.push(match style {
+            .Absolute => p.clone()
+            .Relative => if p == s.path { "." } else { std.path.relative(s.path, p) }
+            .Name => leaf(p)
+            .Shell => {
+                let escaped = p.replace("'", "'\\''")
+                "'$escaped'"
+            }
+        })
+    }
+    let text = std.text.join(parts, if style is .Shell { " " } else { "\n" })
+    s.outbox.push(.CopyText { text })
+    let n = parts.len()
+    let what = if style is .Name { if n == 1 { "Name" } else { "$n names" } } else if n == 1 { "Path" } else { "$n paths" }
+    say(mut s, "$what copied", false, false)
+}

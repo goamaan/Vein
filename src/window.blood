@@ -472,7 +472,7 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
     let items: Vec<Choice> = []
     let any = s.picks > 0
     for c in commands(s) {
-        let wanted = if any { has_ext(["Open", "Open With…", "Peek", "Put Back", "Delete Forever…", "Rename", "Duplicate", "Copy", "Cut", "Copy Path", "Show in Finder", "Move to Trash"], c.title) }
+        let wanted = if any { has_ext(["Open", "Open With…", "Peek", "Put Back", "Delete Forever…", "Rename", "Duplicate", "Copy", "Cut", "Copy Path", "Show in Finder", "Open in Terminal", "Move to Trash"], c.title) }
             else { has_ext(["New Folder", "Empty Trash…", "Copy Path", "Show in Finder", "Open in Terminal", "Show Hidden Files", "Hide Hidden Files"], c.title) }
         if wanted || c.title.starts_with("Paste ") || (any && s.picks > 1 && c.title.starts_with("Rename ")) { items.push(c.clone()) }
     }
@@ -612,6 +612,10 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
     for n in 1..10u64 { v.key(.Char((48 + n).to_u32()), cmd, .TabPick(n - 1)) }
     for n in 0..4u64 { v.key(.Char((49 + n).to_u32()), ui.Mods { cmd: true, opt: true }, .View(["List", "Grid", "Sizes", "Veins"][n].clone())) }
     v.key(.Char('i'), cmd, .Details)
+    v.key(.Char('h'), more, .Go(s.home.clone()))
+    v.key(.Char('d'), more, .Go(std.path.join(s.home, "Desktop")))
+    v.key(.Char('o'), more, .Go(std.path.join(s.home, "Documents")))
+    v.key(.Char('l'), ui.Mods { cmd: true, opt: true }, .Go(std.path.join(s.home, "Downloads")))
     v.key(.Char('n'), more, .NewFolder)
     v.key(.Char('.'), more, .Hidden)
     v.key(.Char('>'), more, .Hidden)

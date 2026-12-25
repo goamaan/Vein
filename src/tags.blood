@@ -144,9 +144,6 @@ priv fn tag_choices(s: State) -> Vec<Choice> {
     let text = s.ask.trim()
     let lower = std.text.lower(text)
     let exact = tag_matches(names, lower) || tag_matches(LABELS, lower)
-    if !exact && valid_tag(text) {
-        result.push(Choice { title: "Add “$text”", note: "New tag", icon: "tag", msg: .Tag(text.clone()) })
-    }
     for value in names {
         let name = tag_name(value)
         if !lower.is_empty() && !std.text.lower(name).contains(lower) { continue }
@@ -156,6 +153,12 @@ priv fn tag_choices(s: State) -> Vec<Choice> {
         let name = tag_name(value)
         if !std.text.lower(name).contains(lower) || tag_matches(names, std.text.lower(name)) { continue }
         result.push(Choice { title: name, note: "Add", icon: "tag", msg: .Tag(value.clone()) })
+    }
+    if !lower.is_empty() {
+        result.sort_by(|a, b| score(b.title, lower).cmp(score(a.title, lower)))
+    }
+    if !exact && valid_tag(text) {
+        result.push(Choice { title: "Add “$text”", note: "New tag", icon: "tag", msg: .Tag(text.clone()) })
     }
     move result
 }
@@ -214,4 +217,26 @@ priv fn filter_words(text: str) -> Vec<str> {
     }
     out.push(text[start..].clone())
     move out
+}
+
+priv fn limited_tags(s: State) -> bool {
+    s.rows.len() >= SEEK_LIMIT && !s.query.is_empty() && !read_filter(s.query, s.today).tag.is_empty()
+}
+
+/// Never leave an old-style Finder colour behind when removing its last tag.
+/// Finder owns the other bits of this attribute, so let it edit these labels.
+priv fn keeps_label(fd: i32, before: Vec<str>, after: Vec<str>) -> bool needs { Darwin } {
+    let info = Vec.filled(32, 0u8)
+    match try Darwin.get(fd, c"com.apple.FinderInfo", mut info.items.slice_mut(0, 32), 0, 0) {
+        .Err(e) => e.code == 93
+        .Ok(n) => {
+            if n != 32 { return false }
+            let number = (info[9] >> 1) & 7
+            if number == 0 { return true }
+            let suffix = "\n$number"
+            for tag in after { if tag.ends_with(suffix) { return true } }
+            for tag in before { if tag.ends_with(suffix) { return false } }
+            true
+        }
+    }
 }

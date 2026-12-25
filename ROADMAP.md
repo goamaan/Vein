@@ -1,6 +1,6 @@
 # What comes next
 
-Use Tags in ⌘K or Get Info to add or remove a Finder tag on one item at a time. Select a tag in Get Info or search for `tag:Blue` or `tag:"Needs Review"` to find matching items. Tag changes support undo and redo. Editing requires a writable APFS or HFS volume and a regular file or folder with a stable identity. Vein leaves legacy Finder labels alone.
+Use Tags in ⌘K or Get Info to add or remove a Finder tag on one item at a time. Select a tag in Get Info or search for `tag:Blue` or `tag:"Needs Review"` to find matching items. Tag changes support undo and redo. Editing requires a writable APFS or HFS volume and a regular file or folder with a stable identity. Vein leaves legacy Finder labels alone and refuses to remove a tag if its colour would remain as a legacy label.
 
 Search now accepts filters such as `kind:pdf`, `ext:csv`, `size:>5mb`, `modified:week`, `before:2026-01-01` and `after:2025-06-30`. Combine them with a name or phrase in ⌘F. The bookmark saves the folder and query. Type “Saved Search” or part of the query in ⌘K to run it again.
 

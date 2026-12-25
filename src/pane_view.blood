@@ -115,7 +115,7 @@ priv fn split_footer(s: State, mut v: ui.View<Msg>, width: f32) {
     let room = if width >= 640.0 { (width - 470.0) / 2.0 } else { (width - 260.0) / 2.0 }
     let destination = fit(mut v, pane_title(s, s.other.path), std.num.min(room, 200.0), ui.Font.sized(DETAIL, ui.FACE_MEDIUM))
     let count = if s.picks == 0 { count_of(s.rows.len()) } else { "${grouped(s.picks)} selected" }
-    let hint = if s.other.failed { "Other folder unavailable" } else if same { "Open a different folder" } else if s.seeking { "Searching…" } else { count.clone() }
+    let hint = if limited_tags(s) { "First ${grouped(SEEK_LIMIT)} matches" } else if s.other.failed { "Other folder unavailable" } else if same { "Open a different folder" } else if s.seeking { "Searching…" } else { count.clone() }
     v.row("status", ui.Box { h: .Fixed(FOOT), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
         if width >= 640.0 { v.text("count", hint, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR)) }
         v.space()

@@ -76,3 +76,53 @@ test "Finder tags filter both the open folder and deeper files by quoted names" 
         assert read_filter("tag:\"Red", 0).problem != ""
     }
 }
+
+test "Finder tags put exact and prefix choices ahead of accidental edits" {
+    let s = sample(1)
+    pick(mut s, 1, false, false)
+    show_tags(mut s)
+    s.inspection = Inspection { path: s.tag_path.clone(), id: s.tag_id.clone(), tags: Tags { available: true, names: ["Blueberry"] } }
+    for q in ["Blue", "Blu"] {
+        change(mut s, .Ask(q.clone()))
+        let choices = tag_choices(s)
+        assert choices[0].title == "Blue" && choices[0].note == "Add"
+    }
+}
+
+test "Finder tags refuse to remove a matching legacy label" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-label")?
+        defer tmp.close_quiet()
+        let file = "${tmp.path()}/tag.txt"
+        std.sys.write_text(file, "fixture")?
+        let id = identity_of(file)
+        let .Some(bytes) = encode_tags(["Red\n6"]) else { assert false; return }
+        assert write_tags(file, id, [], bytes)
+        let fd = std.sys.Fs.open(file, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let info = Vec.filled(32, 0u8)
+        info[9] = 12
+        assert (try Darwin.set(fd.borrow().raw_fd(), c"com.apple.FinderInfo", info.view_of(), 0, 0)).is_ok()
+        assert !write_tags(file, id, bytes, []) && read_tags(file, id).names == ["Red\n6"]
+    }
+}
+
+test "Finder tags disclose the limit even when all matches are in the open folder" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-tag-cap")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let .Some(bytes) = encode_tags(["Red\n6"]) else { assert false; return }
+        for i in 0..(SEEK_LIMIT + 1) {
+            let path = "$root/item-$i"
+            std.sys.write_text(path, "")?
+            assert write_tags(path, identity_of(path), [], bytes)
+        }
+        let s = State { home: root.clone(), path: root.clone(), query: "tag:red" }
+        seek_filtered(root, read_filter("tag:red", 0), false, root, || true, |move items| {
+            add_found(mut s, move items)
+            true
+        })
+        assert s.rows.len() == SEEK_LIMIT && limited_tags(s)
+    }
+}

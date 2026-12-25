@@ -1023,7 +1023,9 @@ priv fn write_tags(path: str, id: str, before: Vec<u8>, after: Vec<u8>) -> bool 
     if !tag_identity(fd, id) { return false }
     let raw = fd.borrow().raw_fd()
     if keeps_details(path) {
-        if decode_tags(after).is_none() || decode_tags(before).is_none() { return false }
+        let .Some(old) = decode_tags(before) else { return false }
+        let .Some(next) = decode_tags(after) else { return false }
+        if !keeps_label(raw, old, next) { return false }
         let .Some(now) = tag_bytes(raw) else { return false }
         if now != before { return false }
         let key = c"com.apple.metadata:_kMDItemUserTags"
@@ -1034,7 +1036,7 @@ priv fn write_tags(path: str, id: str, before: Vec<u8>, after: Vec<u8>) -> bool 
 
 priv fn change_tags(path: str, id: str, before: Vec<u8>, names: Vec<str>, mut h: History, store: str) -> Outcome needs { Darwin, std.sys.Fs } {
     let .Some(after) = encode_tags(names) else { return failed("Couldn’t encode these tags.") }
-    if !write_tags(path, id, before, after) { return failed("Couldn’t update tags. Check for changes or missing permissions.") }
+    if !write_tags(path, id, before, after) { return failed("Couldn’t update tags. Check permissions or edit legacy labels in Finder.") }
     let step = Step { from: path.clone(), to: path.clone(), identity: id.clone(), tags: .Some(TagChange { before: before.clone(), after }) }
     let out = Outcome { notice: "Updated tags", select: [path.clone()] }
     record(mut h, Deed { title: "Tags", steps: [move step] }, store, mut out)

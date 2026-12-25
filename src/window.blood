@@ -461,7 +461,8 @@ priv fn status(s: State, mut v: ui.View<Msg>) {
         let known = true
         for i in s.rows { if s.picks == 0 || s.picked[i] { if s.items[i].bytes == UNKNOWN { known = false } else { bytes += s.items[i].bytes } } }
         let size = if known || !s.items.is_empty() && bytes > 0 { ", ${size_text(bytes)}${if known { "" } else { " in files" }}" } else { "" }
-        let text = if s.picks > 0 { "${grouped(s.picks)} of ${grouped(total)} selected$size" }
+        let text = if limited_tags(s) { "First ${grouped(SEEK_LIMIT)} tag matches · ${s.picks} selected" }
+            else if s.picks > 0 { "${grouped(s.picks)} of ${grouped(total)} selected$size" }
             else if !s.query.is_empty() { "${grouped(total)} ${if total == 1 { "match" } else { "matches" }}" }
             else { "${grouped(total)} ${if total == 1 { "item" } else { "items" }}$size" }
         v.text("count", text, ink(mut v, if s.picks > 0 { INK } else { SOFT }, DETAIL, ui.FACE_REGULAR))

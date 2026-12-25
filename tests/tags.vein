@@ -29,3 +29,28 @@ settle
 expect rows 1
 expect selected note.txt
 expect file note.txt synthetic
+key Esc
+settle
+key k c
+type Tags
+key Enter
+settle
+type Blueberry
+key Enter
+settle
+key k c
+type Tags
+key Enter
+settle
+type Blu
+key Enter
+settle
+key f c
+type tag:Blue
+settle
+expect rows 1
+key Esc
+key f c
+type tag:Blueberry
+settle
+expect rows 1

@@ -155,6 +155,9 @@ priv fn helper(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, st
                 let sent = try { let done = feed(cmd, text)?; done.status is .Code { code: 0 } } catch { std.sys.IoError { .. } | std.os.Errno { .. } => false }
                 let _ = replies.send(.Note { text: if sent { "" } else { "Couldn’t reach the clipboard." } })
             }
+            .SaveOptions(text) => {
+                if !save_options(store, text) { let _ = replies.send(.Note { text: "Couldn’t save settings. Changes will last until you quit." }) }
+            }
             .Save { text } => {
                 if !write_preferences(store, text) { let _ = replies.send(.Note { text: "Couldn’t save preferences. Changes will last until you quit." }) }
             }
@@ -509,6 +512,9 @@ priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
 priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) needs { std.sys.Clock, Mac, Darwin, ui.WindowHost } {
     // Until the new picture arrives, only allow stepping, closing and housekeeping.
     if s.holding && !during_handoff(msg) { return }
+    if s.host != 0 && (msg is .Start || msg is .Tick) {
+        s.system_reduced = Mac.reduce_motion(Mac.workspace(Mac.space_class())) != 0
+    }
     let old_toast = s.toast_n
     let old_stir = s.stir
     let was_lifting = s.lifting
@@ -709,6 +715,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
         if state.saved.len() >= 50 { break }
         if q.path.starts_with("/") && q.path.len() <= 4096 && q.path == std.path.normalize(q.path) && q.query.len() <= 1024 && !q.query.trim().is_empty() { state.saved.push(q.clone()) }
     }
+    state.options = read_options(store)
     state.favorites = saved.favorites.clone()
     state.view = if saved.view == "Grid" || mapped(saved.view) { saved.view.clone() } else { "List" }
     state.details = saved.details

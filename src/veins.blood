@@ -110,10 +110,11 @@ priv fn Camera.at(c: Camera, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(
 
 priv fn veins_view(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     let all = limbs(s)
-    let grown = v.spring("bloom-${s.path}", if s.blooming { 0.0 } else { 1.0 }, ui.motion.DRIFT)
+    let grown = if reduced(s) { 1.0 } else { v.spring("bloom-${s.path}", if s.blooming { 0.0 } else { 1.0 }, ui.motion.DRIFT) }
     if all.is_empty() { uncounted(s, mut v); return }
     // Each branch glides to its new place as sizes come in.
     for l in mut all {
+        if reduced(s) { break }
         let name = s.items[s.rows[l.row]].name
         l.angle = v.spring("angle-${s.path}/$name", l.angle, ui.motion.REFLOW)
         l.span = v.spring("span-${s.path}/$name", l.span, ui.motion.REFLOW)
@@ -127,7 +128,7 @@ priv fn veins_view(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     let hx = from_x + (w / 2.0 - from_x) * grown
     let hy = from_y + (h / 2.0 - from_y) * grown
     let cam = Camera { x: hx, y: hy, mx: w / 2.0, my: h / 2.0, size }
-    let busy = s.growing > 0
+    let busy = !reduced(s) && s.growing > 0
     v.stack("vessels", ui.Box { h: .Fill, style: v.style(ui.Style { opacity: std.num.min(grown * 3.0, 1.0) }) }) { mut v =>
         // The far branches first, so thicker ones lie over them. A canvas holds a limited number of strokes,
         // so each takes a handful of branches.
@@ -189,7 +190,7 @@ priv fn vessels(s: State, mut v: ui.View<Msg>, put: u64, batch: Vec<Node>, cam: 
             } else { c.quad_bezier(a, b, e, ui.canvas.StrokeStyle { width: wide, s1: end, ..base }) }
             if end < 1.0 { continue }
             // Blood only moves while something is being counted, or along the branch you point at.
-            if n.folder && ((lit && s.rested != s.stir) || busy) {
+            if !reduced(s) && n.folder && ((lit && s.rested != s.stir) || busy) {
                 let period = 1_300_000_000 + (wobble(n.name) * 700_000_000.0).to_u64()
                 c.quad_bezier(a, b, e, ui.canvas.StrokeStyle { width: std.num.max(wide * 0.45, 1.2), ink: rgb(0xffb3bc).with_alpha(0.75), s1: 0.16, tail_feather_px: 16.0, caps: 1, drift: .Slide { period_ns: period }, ..base })
             }

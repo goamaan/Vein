@@ -95,7 +95,7 @@ priv fn edit_box(mut v: ui.View<Msg>) -> ui.StyleId {
 priv fn size_map(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
     let all = tiles(s, width, page)
     // Opening a folder zooms into it, and going up zooms back out.
-    let grown = v.spring("zoom-${s.path}", if s.blooming { 0.0 } else { 1.0 }, ui.motion.REFLOW)
+    let grown = if reduced(s) { 1.0 } else { v.spring("zoom-${s.path}", if s.blooming { 0.0 } else { 1.0 }, ui.motion.REFLOW) }
     if all.is_empty() { uncounted(s, mut v); return }
     let d = s.dive
     let kx = if d.rising { 1.0 / std.num.max(d.w, 0.08) } else { d.w }
@@ -238,7 +238,7 @@ priv fn rename_sheet(s: State, mut v: ui.View<Msg>) {
         v.col("frame", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: if compact { 8.0 } else { v.vp().h * 0.12 }, left: 16.0, right: 16.0 } }) { mut v =>
             let style = v.style(ui.Style {
                 overlay: true, bg: .Some(rgb(0x231e1f)), border: .Some(rgb(0x433a3b)), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(if compact { 12.0 } else { 20.0 })
-                shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: -8.0, transition: .Curve(ui.motion.SWIFT.enter)
+                shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: if reduced(s) { 0.0 } else { -8.0 }, transition: .Curve(ui.motion.SWIFT.enter)
             })
             v.col("card", ui.Box { max_w: 520.0, gap: if compact { 6.0 } else { 10.0 }, style }) { mut v =>
                 v.key(.Escape, ui.Mods {}, .Escape)

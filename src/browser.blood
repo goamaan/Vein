@@ -29,6 +29,7 @@ priv enum Job {
     Check { path: str, other: str = "" }
     Thumb { key: str, path: str, side: u64 }
     Save { text: str }
+    SaveOptions(str)
     /// Follows one folder down for the Veins view.
     Grow { gen: u64, dir: str, name: str }
     /// The first lines of a text file, for Peek.
@@ -65,6 +66,9 @@ priv enum Reply {
 
 priv struct State {
     home: str
+    options: Options = Options {}
+    preferences: bool = false
+    system_reduced: bool = false
     directory: str = ""
     other: Pane = Pane {}
     other_gen: u64 = 0
@@ -258,7 +262,7 @@ priv struct State {
 
 priv enum Msg {
     Split, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
-    Tags, Tag(str), Duplicates, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
+    Preferences, Option { key: str, value: str }, Tags, Tag(str), Duplicates, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
     Drag { x: f32, y: f32 }, Release
@@ -1262,12 +1266,14 @@ priv fn change(mut s: State, move msg: Msg) {
         .Terminal => { let dir = terminal_folder(s); s.outbox.push(.Launch { paths: [move dir], app: TERMINAL }) }
         .OpenWith => choose_app(mut s)
         .UseApp(p) => use_app(mut s, p)
+        .Preferences => { commit_edit(mut s); s.peek = false; s.finder = false; s.preferences = true }
+        .Option { key, value } => set_option(mut s, key, value)
         .Tags => show_tags(mut s)
         .Tag(value) => toggle_tag(mut s, value)
         .Duplicates => start_duplicates(mut s)
         .SearchMac => start_indexed(mut s, false)
         .SearchDocs => start_indexed(mut s, true)
-        .Finder => { s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
+        .Finder => { s.preferences = false; s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
         .Ask(q) => {
             if s.indexed.active && s.indexed.submitted {
                 let folder = s.indexed.folder.clone()
@@ -1291,10 +1297,11 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .Escape => {
             s.refocus = true
+            if s.preferences { s.preferences = false; return }
             if s.menu { s.menu = false }
             else if !s.doomed.is_empty() { s.doomed = []; s.doomed_ids = [] }
             else if !s.tangles.is_empty() { untangle(mut s) }
-            else if s.finder { s.finder = false; s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial } }
+            else if s.finder { s.finder = false; s.preferences = false; s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial } }
             else if s.many { s.many = false }
             else if s.renaming { s.renaming = false }
             else if s.peek { s.peek = false }
@@ -1359,14 +1366,14 @@ priv fn commands(s: State) -> Vec<Choice> {
         }
     }
     if any {
-        list.push(Choice { title: "Open", note: "Return", icon: "arrow.up.forward", msg: .Open })
+        list.push(Choice { title: "Open", note: if return_renames(s) { "⌘↓" } else { "Return" }, icon: "arrow.up.forward", msg: .Open })
         if can_tag(s) { list.push(Choice { title: "Tags…", note: "", icon: "tag", msg: .Tags }) }
         if can_choose_app(s) { list.push(Choice { title: "Open With…", note: "", icon: "app", msg: .OpenWith }) }
         list.push(Choice { title: "Peek", note: "Space", icon: "eye", msg: .Peek })
         list.push(Choice { title: "Quick Look", note: "⌥Space", icon: "play.rectangle", msg: .Preview })
         let one = s.items[s.rows[chosen(s)]].found
         if one { list.push(Choice { title: "Show in Its Folder", note: "", icon: "folder", msg: .Enclose }) }
-        list.push(Choice { title: if s.picks == 1 { "Rename" } else { "Rename ${count_of(s.picks)}…" }, note: "F2", icon: "pencil", msg: .Rename })
+        list.push(Choice { title: if s.picks == 1 { "Rename" } else { "Rename ${count_of(s.picks)}…" }, note: if return_renames(s) { "Return" } else { "F2" }, icon: "pencil", msg: .Rename })
         list.push(Choice { title: "Duplicate", note: "⌘D", icon: "plus.square.on.square", msg: .Duplicate })
         list.push(Choice { title: "Copy", note: "⌘C", icon: "doc.on.doc", msg: .Copy })
         list.push(Choice { title: "Cut", note: "⌘X", icon: "scissors", msg: .Cut })
@@ -1395,6 +1402,7 @@ priv fn commands(s: State) -> Vec<Choice> {
     list.push(Choice { title: "View as Veins", note: "⌥⌘4", icon: "point.3.connected.trianglepath.dotted", msg: .View("Veins") })
     if !s.loading && !s.path.is_empty() && !in_trash(s) { list.push(Choice { title: "Find Duplicates…", note: "", icon: "doc.on.doc", msg: .Duplicates }) }
     search_commands(s, mut list)
+    list.push(Choice { title: "Settings…", note: "⌘,", icon: "gearshape", msg: .Preferences })
     favorite_commands(s, mut list)
     for key in ["Name", "Date Modified", "Size", "Kind"] {
         list.push(Choice { title: "Sort by $key", note: "", icon: "arrow.up.arrow.down", msg: .Sort(key.clone()) })

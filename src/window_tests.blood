@@ -1011,3 +1011,36 @@ test "batch rename adds both ends and numbers without truncating names or extens
     change(mut s, .ManyGo)
     assert s.many && s.outbox.is_empty()
 }
+
+
+test "preferences keep defaults, honor system motion and round-trip keyboard choices" {
+    let s = sample(2)
+    assert !reduced(s) && !return_renames(s)
+    change(mut s, .Preferences)
+    assert s.preferences && !s.finder
+    change(mut s, .Option { key: "Motion", value: "Reduced" })
+    change(mut s, .Option { key: "Return key", value: "Renames" })
+    assert reduced(s) && return_renames(s)
+    let saved = parse_options(options_text(s.options))
+    assert saved.motion == "reduced" && saved.return_key == "rename"
+    change(mut s, .Option { key: "Reset", value: "" })
+    assert !return_renames(s) && !reduced(s)
+    s.system_reduced = true
+    assert reduced(s)
+    change(mut s, .Escape)
+    assert !s.preferences && !s.finder
+}
+
+test "preferences tolerate damaged files and preserve unknown keys" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-prefs")?
+        defer tmp.close_quiet()
+        let store = std.sys.Fs.resolve(tmp.path())?
+        assert read_options(store).return_key == "open"
+        assert save_options(store, "version=1\nappearance=light\nmotion=other\nfuture=keep\ndelete_key=none\n")
+        let settings = read_options(store)
+        assert settings.appearance == "light" && settings.motion == "system" && settings.delete_key == "none"
+        assert options_text(settings).contains("future=keep")
+        assert parse_options("broken").motion == "system"
+    }
+}

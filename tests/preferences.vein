@@ -1,0 +1,19 @@
+file note.txt demo
+settle
+key , c
+key Tab
+key Tab
+key Tab
+key Tab
+key Space
+key Enter
+key Down
+key Enter
+key a c
+type new.txt
+key Enter
+settle
+expect file new.txt demo
+key z c
+settle
+expect file note.txt demo

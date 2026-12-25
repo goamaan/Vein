@@ -1,0 +1,14 @@
+namespace vein
+
+// UX checks can extend this projection without changing event dispatch.
+priv fn dump(scene: ui.Scene<Msg>, s: State, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for row in s.rows { names.push(s.items[row].name.clone()) }
+    std.sys.write_text(path, "{\"nodes\":${scene.node_count()},\"rows\":${std.json.encode(names)}}\n")?
+}
+
+priv fn check(scene: ui.Scene<Msg>, s: State, name: str) -> Vec<str> {
+    if scene.node_count() == 0 { return ["$name drew no controls"] }
+    if s.picks > s.rows.len() { return ["$name selected more items than are visible"] }
+    []
+}

@@ -1,14 +1,14 @@
 namespace vein
 
 /// Reads folders, or counts their sizes, away from the window's thread. A newer request wins.
-priv fn reader(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, home: str, store: str) needs { Darwin, std.sys.Fs, std.sys.Clock } {
-    loop {
+priv fn reader(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, home: str, store: str, drain: bool) needs { Darwin, std.sys.Fs, std.sys.Clock } {
+    while !drain || jobs.len() > 0 {
         let .Ok(job) = try jobs.recv() else { break }
         match move job {
             .List { path, gen, hidden, sort, down, other } => {
                 // Work in the real folder. macOS refuses changes made through a link such as /tmp.
                 let real = std.sys.Fs.resolve(path) ?? path.clone()
-                let start = std.perf.now_ns()
+                let start = std.sys.Clock.now()
                 let stamp = folder_stamp(real)
                 // The Trash shows everything, because Empty Trash deletes everything.
                 let bin = real == trash_dir(home)
@@ -21,7 +21,7 @@ priv fn reader(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, ho
                 if locked { items = binned_items(store) }
                 set_zones(mut items)
                 items.sort_by(|a, b| compare(a, b, sort, down))
-                let _ = replies.send(.Listed { gen, other, directory: identity_of(real), path: if ok || locked { move real } else { path.clone() }, items: move items, ok: ok || locked, stamp, locked, took: std.perf.now_ns() - start })
+                let _ = replies.send(.Listed { gen, other, directory: identity_of(real), path: if ok || locked { move real } else { path.clone() }, items: move items, ok: ok || locked, stamp, locked, took: std.sys.Clock.now() - start })
             }
             .Size { gen, dir, names } => {
                 for name in names {
@@ -66,8 +66,8 @@ priv fn first_lines(path: str) -> Vec<str> needs { std.sys.Fs } {
 priv fn display_line(line: str) -> str { if line.trim().is_empty() { "" } else { let start = line.len() - line.trim_start().len(); "${line[0..start]}${plain_text(line.trim())}" } }
 
 /// Follows folders down for the Veins view. Several run at once, each on its own folder.
-priv fn grower(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, meter: u64) needs { Darwin } {
-    loop {
+priv fn grower(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, meter: u64, drain: bool) needs { Darwin } {
+    while !drain || jobs.len() > 0 {
         let .Ok(job) = try jobs.recv() else { break }
         if job is .Grow { gen, dir, name } {
             if gauge(meter, GAUGE_GROW) != gen { continue }
@@ -95,9 +95,9 @@ priv fn doing_name(op: Op) -> str {
 }
 
 /// Changes files one job at a time, so undo history always matches what happened.
-priv fn mover(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, home: str, store: str, meter: u64) needs { Darwin, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+priv fn mover(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, home: str, store: str, meter: u64, drain: bool) needs { Darwin, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let history = load_history(store)
-    loop {
+    while !drain || jobs.len() > 0 {
         let .Ok(job) = try jobs.recv() else { break }
         match move job {
             .Act { op } => {
@@ -178,8 +178,8 @@ priv fn feed(cmd: std.sys.Command, text: str) -> std.sys.Output needs { std.sys.
 }
 
 /// Searches below the open folder. A newer search stops the one before it.
-priv fn seeker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, home: str) needs { Darwin, std.sys.Fs, std.sys.Clock } {
-    loop {
+priv fn seeker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, home: str, drain: bool) needs { Darwin, std.sys.Fs, std.sys.Clock } {
+    while !drain || jobs.len() > 0 {
         let .Ok(job) = try jobs.recv() else { break }
         if job is .Seek { gen, dir, q, hidden } {
             if q.is_empty() || jobs.len() > 0 { continue }
@@ -341,6 +341,30 @@ priv struct Lines {
     grow: std.sync.Channel<Job>
     looks: std.sync.Channel<str>
     replies: std.sync.Channel<Reply>
+}
+
+/// The same queues drive native workers and synchronous scripted input.
+priv fn new_lines() -> Lines {
+    Lines {
+        read: std.sync.Channel.new<Job>(0), work: std.sync.Channel.new<Job>(0), find: std.sync.Channel.new<Job>(0)
+        paint: std.sync.Channel.new<Job>(0), enlarge: std.sync.Channel.new<Job>(0), info: std.sync.Channel.new<Job>(0), grow: std.sync.Channel.new<Job>(0), help: std.sync.Channel.new<Job>(0), count: std.sync.Channel.new<Job>(0), watch: std.sync.Channel.new<Job>(0), looks: std.sync.Channel.new<str>(1), replies: std.sync.Channel.new<Reply>(0)
+    }
+}
+
+priv fn release_lines(move on: Lines) {
+    let Lines { read, count, work, help, watch, find, paint, enlarge, info, grow, looks, replies } = on
+    std.sync.Channel.release(move looks)
+    std.sync.Channel.release(move read)
+    std.sync.Channel.release(move count)
+    std.sync.Channel.release(move work)
+    std.sync.Channel.release(move help)
+    std.sync.Channel.release(move watch)
+    std.sync.Channel.release(move find)
+    std.sync.Channel.release(move paint)
+    std.sync.Channel.release(move enlarge)
+    std.sync.Channel.release(move info)
+    std.sync.Channel.release(move grow)
+    std.sync.Channel.release(move replies)
 }
 
 /// Takes files copied in another app, and notices when the clipboard has moved on.
@@ -647,27 +671,24 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
     let meter = provide { Darwin } { Darwin.blank(8, 8) }
     state.meter = meter
     provide { ui.WindowHost, std.tasks.PoolTasks } {
-        let on = Lines {
-            read: std.sync.Channel.new<Job>(0), work: std.sync.Channel.new<Job>(0), find: std.sync.Channel.new<Job>(0)
-            paint: std.sync.Channel.new<Job>(0), enlarge: std.sync.Channel.new<Job>(0), info: std.sync.Channel.new<Job>(0), grow: std.sync.Channel.new<Job>(0), help: std.sync.Channel.new<Job>(0), count: std.sync.Channel.new<Job>(0), watch: std.sync.Channel.new<Job>(0), looks: std.sync.Channel.new<str>(1), replies: std.sync.Channel.new<Reply>(0)
-        }
+        let on = new_lines()
         let code: u8 = scope {
             let viewer = fork { provide { std.sys.SystemProcess } { previews(on.looks) } }
-            let one = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.read, on.replies, home, store) } }
+            let one = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.read, on.replies, home, store, false) } }
             // A second reader, so one server that stops answering doesn't stop every other folder from opening.
-            let spare = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.read, on.replies, home, store) } }
-            let sizes = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.count, on.replies, home, store) } }
-            let two = fork { provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Live, Darwin } { mover(on.work, on.replies, home, store, meter) } }
-            let three = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { seeker(on.find, on.replies, home) } }
+            let spare = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.read, on.replies, home, store, false) } }
+            let sizes = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.count, on.replies, home, store, false) } }
+            let two = fork { provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Live, Darwin } { mover(on.work, on.replies, home, store, meter, false) } }
+            let three = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { seeker(on.find, on.replies, home, false) } }
             let five = fork { provide { Mac, std.sys.SystemProcess, std.sys.SystemFs } { helper(on.help, on.replies, store) } }
             let six = fork { provide { std.sys.SystemFs, Darwin } { watcher(on.watch, on.replies, home) } }
             let four = fork { provide { Mac } { painter(on.paint, on.replies) } }
             let large = fork { provide { Mac } { painter(on.enlarge, on.replies) } }
             let metadata = fork { provide { std.sys.SystemFs } { inspector(on.info, on.replies) } }
-            let limb_a = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
-            let limb_b = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
-            let limb_c = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
-            let limb_d = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
+            let limb_a = fork { provide { Darwin } { grower(on.grow, on.replies, meter, false) } }
+            let limb_b = fork { provide { Darwin } { grower(on.grow, on.replies, meter, false) } }
+            let limb_c = fork { provide { Darwin } { grower(on.grow, on.replies, meter, false) } }
+            let limb_d = fork { provide { Darwin } { grower(on.grow, on.replies, meter, false) } }
             // The first folder is requested before the window exists, so it is usually ready first.
             request(mut state, Spot { path: start.clone() })
             for job in std.mem.replace(mut state.outbox, []) { if job is .List { .. } { let _ = on.read.try_send(job.clone()) } }
@@ -727,19 +748,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             else if smoke && (state.path != start || state.items.len() != 1 || state.items[0].name != "Welcome.txt") { 3u8 }
             else { 0u8 }
         }
-        let Lines { read, count, work, help, watch, find, paint, enlarge, info, grow, looks, replies } = on
-        std.sync.Channel.release(move looks)
-        std.sync.Channel.release(move read)
-        std.sync.Channel.release(move count)
-        std.sync.Channel.release(move work)
-        std.sync.Channel.release(move help)
-        std.sync.Channel.release(move watch)
-        std.sync.Channel.release(move find)
-        std.sync.Channel.release(move paint)
-        std.sync.Channel.release(move enlarge)
-        std.sync.Channel.release(move info)
-        std.sync.Channel.release(move grow)
-        std.sync.Channel.release(move replies)
+        release_lines(move on)
         code
     }
 }

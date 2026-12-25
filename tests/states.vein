@@ -1,0 +1,23 @@
+dir Empty
+settle
+size 480 320
+motion reduced
+stall Empty
+key Down
+key Enter
+frames 10
+expect loading
+release Empty
+settle
+expect path Empty
+expect rows 0
+key Up c
+settle
+expect path .
+expect selected Empty
+frames 3
+refuse Empty
+key Enter
+settle
+expect error
+expect path .

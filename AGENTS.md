@@ -1,6 +1,6 @@
-# Folio
+# Vein
 
-Folio is an AI-first native macOS file browser. Write application and test code in Blood. Use the Blood skill and the pinned toolchain. The UI uses Blood's ui package with its standard macOS host.
+Vein is an AI-first native macOS file browser. Write application and test code in Blood. Use the Blood skill and the pinned toolchain. The UI uses Blood's ui package with its standard macOS host.
 
 ## Council
 

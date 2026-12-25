@@ -3,7 +3,7 @@ namespace vein
 priv struct Spot { path: str, query: str = "", top: f32 = 0.0, name: str = "" }
 priv struct Tab { here: Spot, back: Vec<Spot> = [], forward: Vec<Spot> = [], sort: str = "Name", down: bool = false, went: bool = false, was_back: Vec<Spot> = [], was_forward: Vec<Spot> = [] }
 /// A folder asked for that has not been answered. `slow` once it has taken a while.
-priv struct Waiting { gen: u64, path: str, slow: bool = false }
+priv struct Waiting { gen: u64, path: str, hidden: bool, sort: str, down: bool }
 priv struct Place { title: str, path: str, icon: str, eject: bool = false, pin: bool = false }
 
 /// What Vein remembers between launches.
@@ -108,7 +108,8 @@ priv struct State {
     unread: Unread = .None
     /// The folder on its way has taken long enough to say so.
     slow: bool = false
-    /// Folders still being read, even ones no longer wanted. A server that has stopped answering is asked only once.
+    /// Folders still being read, even ones no longer wanted. None is read twice at once, or a single server that
+    /// has stopped answering could keep every other folder from opening.
     waiting: Vec<Waiting> = []
     /// The older reading that will answer for the folder on its way. Zero when it has its own.
     adopted: u64 = 0
@@ -120,6 +121,8 @@ priv struct State {
     shown: u64 = 0
     /// Waiting for a name to be saved before the window closes.
     closing: bool = false
+    /// Changes still to finish, up to and including the last rename. They finish in order.
+    saving: u64 = 0
     /// When this folder last changed on disk, to notice changes made elsewhere.
     stamp: i64 = 0
     /// Names to select once the folder has been read.
@@ -636,9 +639,9 @@ priv fn request(mut s: State, at: Spot) {
     s.going = at.clone()
     // Stop counting the last folder.
     s.outbox.push(.Size { gen: s.gen, dir: "", names: [] })
-    s.adopted = for w in s.waiting { if w.slow && w.path == at.path { break w.gen } } else { 0 }
+    s.adopted = for w in s.waiting { if w.path == at.path { break w.gen } } else { 0 }
     if s.adopted > 0 { return }
-    s.waiting.push(Waiting { gen: s.gen, path: at.path.clone() })
+    s.waiting.push(Waiting { gen: s.gen, path: at.path.clone(), hidden: s.hidden, sort: s.sort.clone(), down: s.down })
     s.outbox.push(.List { path: at.path.clone(), gen: s.gen, hidden: s.hidden, sort: s.sort.clone(), down: s.down })
 }
 
@@ -919,7 +922,7 @@ priv fn commit_edit(mut s: State) {
     let path = s.edit_path.clone()
     let id = s.edit_id.clone()
     let name = s.edit.value.clone()
-    if name != leaf(path) { act(mut s, .Rename { path: move path, id: move id, name: move name }) }
+    if name != leaf(path) { act(mut s, .Rename { path: move path, id: move id, name: move name }); s.saving = s.acting }
 }
 
 /// Where a drop would land: a sidebar place, the folder under the pointer, or the open folder.
@@ -1038,11 +1041,8 @@ priv fn open_picked(mut s: State) {
 /// Closing the last tab closes the window. False while a name just typed is still being saved, because the
 /// window has to stay open if that fails.
 priv fn close_window(mut s: State) -> bool {
-    // Asking twice must not skip the wait.
-    if s.closing { return false }
-    let before = s.acting
     commit_edit(mut s)
-    s.closing = s.acting > before
+    s.closing = s.saving > 0
     !s.closing
 }
 
@@ -1090,7 +1090,6 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .Refresh => { reload(mut s); s.retry = s.again && !(s.unread is .None) }
         .Slow(gen) => {
-            for w in mut s.waiting { if w.gen == gen { w.slow = true } }
             if gen != s.gen || !s.loading { return }
             s.slow = true
             // The old folder is in use for a while longer, so its search box matches its list again.

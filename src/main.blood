@@ -232,6 +232,12 @@ priv fn find_places(home: str, disks: bool) -> Vec<Place> needs { std.sys.Fs, Da
     list
 }
 
+/// One change finished.
+priv fn acted(mut s: State) {
+    if s.acting > 0 { s.acting -= 1 }
+    if s.saving > 0 { s.saving -= 1 }
+}
+
 priv fn hear(mut s: State, move reply: Reply) {
     match move reply {
         .Inspected { serial, mode } => {
@@ -253,7 +259,7 @@ priv fn hear(mut s: State, move reply: Reply) {
         }
         .Began { title } => { s.doing = move title; s.began = std.perf.now_ns(); s.flow = Flow {} }
         .Tangled { op, list } => {
-            if s.acting > 0 { s.acting -= 1 }
+            acted(mut s)
             s.peek = false
             s.finder = false
             s.many = false
@@ -270,17 +276,21 @@ priv fn hear(mut s: State, move reply: Reply) {
             s.twigs.insert(twig.name.clone(), move twig)
         }
         .Listed { gen, path, items, ok, stamp, locked, took, why } => {
-            s.waiting.retain(|w| w.gen != gen)
             let late = gen > 0 && gen == s.adopted
+            // It was read before the latest request, or before hidden files or the order changed.
+            let old = for w in s.waiting { if w.gen == gen { break late || w.hidden != s.hidden || w.sort != s.sort || w.down != s.down } } else { false }
+            s.waiting.retain(|w| w.gen != gen)
             if gen != s.gen && !late { return }
             s.adopted = 0
+            // The folder on screen only needs the newer reading, with everything it was asked to select.
+            if ok && old && path == s.path && s.unread is .None { reload(mut s); return }
             // Only a visit from the folder on screen can stay there. A tab that never opened has nowhere to stay.
             let gone = why is .Gone || why is .None
             let stays = !ok && gone && s.went && !s.path.is_empty() && (s.shown == s.tab || s.shown == UNKNOWN)
             // A search in the old folder doesn't follow into the new one.
             if s.slow && leaving(s) && !stays { s.query = s.going.query.clone() }
             let retry = std.mem.replace(mut s.retry, false)
-            if ok { let same = s.path == path; s.locked = locked; s.unread = .None; s.slow = false; arrive(mut s, path, move items, stamp); if !same { s.took = took }; if late { reload(mut s) }; return }
+            if ok { let same = s.path == path; s.locked = locked; s.unread = .None; s.slow = false; arrive(mut s, path, move items, stamp); if !same { s.took = took }; if old { reload(mut s) }; return }
             if stays {
                 say(mut s, "Couldn’t open “${display_name(leaf(path))}”. It may have moved, or it isn’t a folder.", true, false)
                 step_back(mut s)
@@ -308,7 +318,7 @@ priv fn hear(mut s: State, move reply: Reply) {
         .Drawn { .. } => {}
         .Note { text } => { if !text.is_empty() { say(mut s, text, text.starts_with("Couldn"), false) } }
         .Acted { out } => {
-            if s.acting > 0 { s.acting -= 1 }
+            acted(mut s)
             // Stay open to show what went wrong.
             if out.problem { s.closing = false }
             s.undo = out.undo.clone()
@@ -402,7 +412,8 @@ priv fn want_peek(mut s: State) {
     let path = std.path.join(s.path, e.name)
     if e.kind == "Text" || e.kind == "Code" {
         s.displayed = ""
-        if s.page_key != key {
+        // One at a time, or a disk that stops answering could keep folders from opening too.
+        if s.page_key != key && !s.reading {
             s.page_key = key.clone()
             s.reading = true
             s.page_lines = []

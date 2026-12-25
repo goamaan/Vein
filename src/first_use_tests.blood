@@ -218,6 +218,60 @@ test "a server that has stopped answering is only asked once" {
     assert asked(t, "/Volumes/Server") == 2
 }
 
+test "refreshing a folder that has stopped answering leaves room for others" {
+    let s = sample(3)
+    pick(mut s, 1, false, false)
+    // Quicker than Vein can notice that it is slow.
+    for _ in 0..4 { change(mut s, .Refresh) }
+    assert asked(s, "/demo/Work") == 1
+    let first = s.waiting[0].gen
+    change(mut s, .Go("/demo/Home"))
+    assert asked(s, "/demo/Home") == 1
+    change(mut s, .StopOpening)
+    assert asked(s, "/demo/Work") == 1
+    // A new item is chosen from the reading that has it, not from the one that began before it was made.
+    s.want = ["new.txt"]
+    s.touched = false
+    hear(mut s, .Listed { gen: first, path: "/demo/Work", items: one_file("old.txt"), ok: true, stamp: 2, locked: false, took: 1 })
+    assert s.loading && s.rows.len() > 1 && asked(s, "/demo/Work") == 2
+    answer_with(mut s, "/demo/Work", one_file("new.txt"), .None)
+    assert !s.loading && s.picks == 1 && s.items[0].name == "new.txt" && s.waiting.len() == 1 && asked(s, "/demo/Work") == 2
+}
+
+test "stepping through previews reads one file at a time" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        let s = sample(5)
+        pick(mut s, 1, false, false)
+        let _ = run_update(mut s, .Peek, on)
+        for _ in 0..4 { let _ = run_update(mut s, .Move { by: 1, extend: false }, on) }
+        assert s.peek && s.cursor == 5 && on.read.len() == 1
+        // The file in view now is next, and the ones passed over are never read.
+        let .Ok(.Read { key, .. }) = on.read.try_recv() else { assert false; return }
+        assert on.replies.try_send(.Page { key, lines: ["passed over"] }).is_ok()
+        let _ = run_update(mut s, .Poll, on)
+        let .Ok(.Read { key: next, path }) = on.read.try_recv() else { assert false; return }
+        assert path.ends_with("file 4.txt") && on.replies.try_send(.Page { key: next, lines: ["shown"] }).is_ok()
+        let _ = run_update(mut s, .Poll, on)
+        assert !s.reading && s.page_lines[0] == "shown" && on.read.len() == 0
+        release_lines(move on)
+    }
+}
+
+test "a slow folder opens the way things are shown now" {
+    for sort in [true, false] {
+        let s = sample(3)
+        change(mut s, .Go("/demo/Slow"))
+        let gen = s.gen
+        change(mut s, .Slow(gen))
+        change(mut s, if sort { .Sort("Size") } else { .Hidden })
+        answer_with(mut s, "/demo/Slow", one_file("a.txt"), .None)
+        assert s.path == "/demo/Slow" && asked(s, "/demo/Slow") == 2
+        answer_with(mut s, "/demo/Slow", one_file("a.txt"), .None)
+        assert !s.loading && asked(s, "/demo/Slow") == 2
+    }
+}
+
 test "leaving a tab while it goes Back keeps its history when the next one is cancelled" {
     let s = sample(3)
     s.back = [Spot { path: "/demo" }]
@@ -428,11 +482,16 @@ test "⌘W closes tabs, then the window" {
         change(mut kept, .SelectAll)
         assert !kept.closing
         assert !run_update(mut s, .TabClose(0), on) && s.closing
+        // Nor does pressing it again after carrying on for a while.
+        assert !run_update(mut s, .ScrollTo(10.0), on) && !s.closing && s.saving == 1
+        assert !run_update(mut s, .TabClose(0), on) && s.closing
         assert on.replies.try_send(.Acted { out: Outcome { notice: "Couldn’t rename it", problem: true } }).is_ok()
         assert !run_update(mut s, .Poll, on) && !s.closing && s.toast_bad
         s.loading = false
         begin_edit(mut s, 1)
         s.edit.set("free.txt")
+        // Return saves the name just before the window is asked to close.
+        assert !run_update(mut s, .CommitEdit, on) && !s.closing
         assert !run_update(mut s, .TabClose(0), on)
         assert on.replies.try_send(.Acted { out: Outcome { did: true } }).is_ok()
         assert run_update(mut s, .Poll, on)

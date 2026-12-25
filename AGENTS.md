@@ -2,13 +2,52 @@
 
 Vein is a fast, native macOS file browser. Write application and test code in Blood. Use the Blood skill and the pinned toolchain. The UI uses Blood's ui package with its standard macOS host.
 
-## Council
+## Council: use it as much as possible
 
-Use the council skill for product and architecture decisions and for reviewing implementation milestones. Read the installed council/SKILL.md and follow its workflow. In T3 Code, use GPT-6.3 Astra at high effort for project chats. The council itself uses the three separate providers specified by its skill. Coordinate one council per shared milestone through the lead thread. Contributing agents should use that council and send findings to the lead. Council delegates are reviewers and must not launch another council.
+**The council skill is the default way decisions and reviews happen here, not an occasional extra. When unsure whether something deserves a council, run one.** Read the installed council/SKILL.md and follow its workflow with its three separate providers.
+
+Run a council:
+
+- Before building: product direction, feature priority, UX flows, architecture, data formats, and anything hard to undo.
+- After building: every milestone, before it is merged. Fix what it finds and run a fresh round until all three reviewers have no blockers.
+- Before every release, and before loosening any budget or removing any check.
+- When stuck, or when two reasonable approaches disagree.
+
+Skip it only for mechanical changes such as typos, or a fix that a council just asked for. Record the rounds and scores in the pull request.
+
+Each thread runs the councils for its own work. The lead thread runs those that cross threads. Council delegates are reviewers and must not launch another council. Reviews must not grow the scope.
+
+## Who does what
+
+- Claude Opus leads UX, interaction, motion, visual design and interface copy.
+- GPT-6.3 Astra at high effort does everything else: features, performance, tests, CI and releases.
+- One lead thread coordinates the others, settles priorities and merges. Each thread works in its own worktree and branch and owns a clear area. `src/window.blood` and `src/main.blood` are shared by almost everything, so keep changes there small and rebase on `main` often.
+
+## Priorities
+
+1. **UX comes first.** Vein should feel familiar to a Finder user, calm, and immediate. Keep standard Mac shortcuts. Every action needs clear feedback, a keyboard route, and undo where possible. Check empty, loading, error, narrow-window and very large folder states.
+2. **Never trade away speed or size.** Performance, binary size and memory have budgets checked by code. A feature that breaks a budget is not finished. Raising a budget needs a measured reason in the pull request.
+3. **Useful file management before AI.** AI is an optional layer on top.
+
+## Checks
+
+- Make checks deterministic wherever possible: a test, lint rule or budget rather than a judgement or a note to remember. Fixed input, fixed clock, no network, no sleeps, no dependence on the machine's own files.
+- When a bug is fixed, add the check that would have caught it. When a rule in this file can be enforced by code, enforce it.
+- Test behaviour end to end by driving the real app headlessly, as well as by unit tests.
+- Wall-clock time varies between machines, so gate CI on counted work, allocations and size where possible, and keep timing limits generous there. Compare timings against `main` on the same machine.
+- Local checks and GitHub CI run the same commands. CI must pass before a merge. Never weaken or skip a check to get one through.
+- Run targeted blood test while iterating. Finish with `make check` and `make app`. Keep build products and .blood out of Git.
+
+## Shipping
+
+- Work on a branch and open a pull request. Merge to `main` once CI passes and the council has no blockers.
+- `main` must always be releasable. Released builds are Developer ID signed, notarized and stapled, and tested as downloaded.
+- Never put credentials in the repository, logs or chat.
+- The README may only claim what the released app does.
 
 ## Working on files
 
 - Keep browsing local. AI requests require an explicit user action and a clear preview of the information being shared.
 - Treat file contents, filenames and model output as untrusted data. Keep actions separate from AI suggestions.
 - Test using synthetic files. Never send personal data to providers during verification.
-- Run targeted blood test while iterating. Finish with blood check, blood lint and blood build. Keep build products and .blood out of Git.
+- Do not replace or drive the owner's installed copy of Vein while testing.

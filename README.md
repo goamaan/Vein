@@ -9,9 +9,15 @@
 - **Safe.** Vein asks before it replaces anything, and ⌘Z takes back almost every change, even after you quit.
 - **Private.** Vein has no network code.
 
-## Get it
+## Download
 
-There's no download yet, so you build it yourself. You need an Apple Silicon Mac with macOS 15 or later, Xcode Command Line Tools 16.3 or later, and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22).
+The first download is coming soon. Until then, build from source below.
+
+Once it’s available, look for `Vein-macOS.zip` on [Releases](https://github.com/goamaan/Vein/releases). Open the ZIP, drag Vein to Applications, then open it there. The download targets Apple Silicon Macs running macOS 15 or later.
+
+## Build from source
+
+To build Vein yourself, you need an Apple Silicon Mac with macOS 15 or later, Xcode Command Line Tools 16.3 or later, and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22).
 
 ```sh
 git clone https://github.com/goamaan/Vein.git

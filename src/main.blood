@@ -660,6 +660,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             // The first folder is requested before the window exists, so it is usually ready first.
             request(mut state, Spot { path: start.clone() })
             for job in std.mem.replace(mut state.outbox, []) { if job is .List { .. } { let _ = on.read.try_send(job.clone()) } }
+            // Bundle smoke tests must render the requested listing before the host's frame limit.
+            let smoke = args.len() == 6 && args[1] == "--smoke-test" && args[2] == "--headless-render"
+            if smoke {
+                if (try on.replies.recv()) is .Ok(reply) { hear(mut state, move reply) }
+            }
             let shell = ui.Window.open(1120.0, 720.0, "Vein", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { tabbed: true, min_w_pt: 480.0, min_h_pt: 320.0 })
             let opened = shell.is_open()
             if opened {
@@ -707,7 +712,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             std.tasks.Task.cancel(move limb_b)
             std.tasks.Task.cancel(move limb_c)
             std.tasks.Task.cancel(move limb_d)
-            if opened { 0u8 } else { 2u8 }
+            if !opened { 2u8 }
+            else if smoke && (state.path != start || state.items.len() != 1 || state.items[0].name != "Welcome.txt") { 3u8 }
+            else { 0u8 }
         }
         let Lines { read, count, work, help, watch, find, paint, enlarge, info, grow, looks, replies } = on
         std.sync.Channel.release(move looks)

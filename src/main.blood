@@ -534,6 +534,11 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             let list = suggestions(s)
             if !s.picker.files.is_empty() {
                 if i < list.len() && list[i].msg is .UseApp(p) { use_app(mut s, p) }
+            } else if i < list.len() && list[i].msg is .OpenWith {
+                // This command replaces the palette in place. Sending focus to
+                // the browser first would swallow the next filter keystrokes.
+                choose_app(mut s)
+                cmds.focus(ask_id())
             } else {
                 s.finder = false
                 s.refocus = true

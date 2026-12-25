@@ -54,13 +54,15 @@ test "indexed search rejects predicate syntax and out of scope results" {
     assert indexing_disabled("/demo:\n  Indexing disabled.")
     assert !indexing_disabled("/demo/Indexing disabled.:\n  Indexing enabled.")
     assert allowed_result("/demo/Archive/a.docx", "/demo", false)
+    assert allowed_result("/.hidden/Work/a.pdf", "/.hidden/Work", false)
+    assert !allowed_result("/.hidden/Work/.nested/a.pdf", "/.hidden/Work", false)
     assert !allowed_result("/demo/../a.pdf", "/demo", false)
     assert !allowed_result("/demo2/notes.pdf", "/demo", false)
     assert !allowed_result("/demo/.hidden/note.pdf", "/demo", false)
     assert !allowed_result("/demo/note.txt", "/demo", false)
     assert allowed_result("/demo/note\n2.txt", "", false)
     let cmd = index_command("/demo", "May's Notes")
-    assert cmd.program == "/usr/bin/mdfind" && cmd.args[2] == "/demo" && cmd.args[4] == "kMDItemTextContent == \"*May's Notes*\"cd"
+    assert cmd.program == "/usr/bin/mdfind" && cmd.args[2] == "/demo" && cmd.args[4] == "(kMDItemFSName == \"*.pdf\"cd || kMDItemFSName == \"*.doc\"cd || kMDItemFSName == \"*.docx\"cd || kMDItemFSName == \"*.ppt\"cd || kMDItemFSName == \"*.pptx\"cd || kMDItemFSName == \"*.xls\"cd || kMDItemFSName == \"*.xlsx\"cd) && kMDItemTextContent == \"*May's Notes*\"cd"
 }
 
 test "indexed search streams complete paths and stops at its limit or cancellation" {
@@ -75,6 +77,12 @@ test "indexed search streams complete paths and stops at its limit or cancellati
         assert many.paths.len() == INDEX_LIMIT && !many.note.is_empty()
         let cancelled = collect_indexed(cmd, "/demo", false, || false)
         assert cancelled.paths.is_empty()
+        let format = ""
+        for _ in 0..530 { format.push("/demo/.%01024d.txt\\0") }
+        format.push("/demo/found.pdf\\0")
+        cmd.args = [move format]
+        let filtered = collect_indexed(cmd, "/demo", false, || true)
+        assert filtered.paths == ["/demo/found.pdf"]
     }
 }
 

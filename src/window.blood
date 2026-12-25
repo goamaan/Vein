@@ -592,7 +592,7 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                     rule(mut v, "bottom")
                     v.row("location", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
                         let detail = if indexed {
-                            if !s.indexed.note.is_empty() { s.indexed.note.clone() } else { "Spotlight results · Return shows the item in its folder" }
+                            if !s.indexed.note.is_empty() && !list.is_empty() { s.indexed.note.clone() } else { "Spotlight results · Return shows the item in its folder" }
                         } else if list[s.ask_at].msg is .UseApp(path) { display_name(short_path(s, path)) } else { "" }
                         let label = fit(mut v, detail, std.num.min(v.vp().w - 214.0, 372.0), ui.Font.sized(DETAIL, ui.FACE_REGULAR))
                         v.text_box("path", label, .Fill, .Fixed(16.0), ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))

@@ -696,7 +696,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
     let store = open_store(home)
     let state = State { home: home.clone(), tabs: [Tab { here: Spot { path: start.clone() } }] }
     let saved = if store.is_empty() { Settings {} } else { std.json.decode<Settings>((std.sys.Fs.read_regular_bounded_nofollow(std.path.join(store, "settings.json"), 1_048_576) ?? std.bytes.Bytes.new()).to_str() ?? "") ?? Settings {} }
-    state.saved = saved.saved.clone()
+    for q in saved.saved {
+        if state.saved.len() >= 50 { break }
+        if q.path.starts_with("/") && q.path.len() <= 4096 && q.path == std.path.normalize(q.path) && q.query.len() <= 1024 && !q.query.trim().is_empty() { state.saved.push(q.clone()) }
+    }
     state.favorites = saved.favorites.clone()
     state.view = if saved.view == "Grid" || mapped(saved.view) { saved.view.clone() } else { "List" }
     state.details = saved.details

@@ -71,9 +71,10 @@ priv fn index_pick(mut s: State, i: u64) {
 
 priv fn allowed_result(path: str, folder: str, hidden: bool) -> bool {
     if !path.starts_with("/") || path == "/" || std.path.normalize(path) != path { return false }
-    if !hidden && path.contains("/.") { return false }
+    let scoped = !folder.is_empty() && folder != "/"
+    if scoped && !path.starts_with("$folder/") { return false }
+    if !hidden && path[if scoped { folder.len() } else { 0 }..].contains("/.") { return false }
     if folder.is_empty() { return true }
-    if folder != "/" && !path.starts_with("$folder/") { return false }
     let ext = std.text.lower(std.path.extension(path) ?? "")
     has_ext(["pdf","doc","docx","ppt","pptx","xls","xlsx"], ext)
 }
@@ -83,8 +84,13 @@ priv fn index_command(folder: str, query: str) -> std.sys.Command {
     cmd.args = ["-0"]
     if !folder.is_empty() { cmd.args.push("-onlyin"); cmd.args.push(folder.clone()) }
     cmd.args.push("-literal")
-    let field = if folder.is_empty() { "kMDItemFSName" } else { "kMDItemTextContent" }
-    cmd.args.push("$field == \"*$query*\"cd")
+    if folder.is_empty() { cmd.args.push("kMDItemFSName == \"*$query*\"cd") }
+    else {
+        let types: Vec<str> = []
+        for ext in ["pdf","doc","docx","ppt","pptx","xls","xlsx"] { types.push("kMDItemFSName == \"*.$ext\"cd") }
+        let allowed = std.text.join(types, " || ")
+        cmd.args.push("($allowed) && kMDItemTextContent == \"*$query*\"cd")
+    }
     cmd.timeout_ns = 5_000_000_000
     cmd
 }
@@ -122,11 +128,17 @@ priv fn collect_indexed(cmd: std.sys.Command, folder: str, hidden: bool, going: 
     let .Ok(child) = try std.sys.spawn_io(cmd, opts) else { return failed }
     let buffer = std.bytes.Bytes.new()
     let result = Indexed {}
-    let start: u64 = 0
+    let tail = std.bytes.Bytes.new()
+    let scanned: u64 = 0
     let began = std.perf.now_ns()
     loop {
-        if !going() || std.perf.now_ns() - began >= 5_000_000_000 { child.abort(); return failed }
-        let before = buffer.len()
+        if !going() { child.abort(); return failed }
+        if std.perf.now_ns() - began >= 5_000_000_000 {
+            child.abort()
+            result.note = if result.paths.is_empty() { "The search timed out. Try a more specific term." } else { "Search timed out. Showing partial results." }
+            return result
+        }
+        buffer.clear()
         match try child.read_stdout_within(mut buffer, 50_000_000) {
             .Err(e) => { if e.kind is .TimedOut { continue }; child.abort(); return failed }
             .Ok(0) => {
@@ -136,16 +148,21 @@ priv fn collect_indexed(cmd: std.sys.Command, folder: str, hidden: bool, going: 
             .Ok(_) => {}
         }
         let bytes = buffer.view_of()
-        for j in before..buffer.len() {
-            if bytes[j] != 0 { continue }
-            let path = std.text.from_utf8_slice(bytes[start..j]) ?? ""
-            start = j + 1
+        scanned += buffer.len()
+        for j in 0..buffer.len() {
+            if bytes[j] != 0 {
+                if tail.len() >= 4096 { child.abort(); return failed }
+                tail.push_byte(bytes[j])
+                continue
+            }
+            let path = tail.to_str() ?? ""
+            tail.clear()
             if allowed_result(path, folder, hidden) { result.paths.push(move path) }
             if result.paths.len() >= INDEX_LIMIT { break }
         }
-        if result.paths.len() >= INDEX_LIMIT || buffer.len() >= 524288 {
+        if result.paths.len() >= INDEX_LIMIT || scanned >= 2_097_152 {
             child.abort()
-            result.note = "Showing partial results. Narrow your search."
+            result.note = if result.paths.is_empty() { "Too many matches. Narrow your search." } else { "Showing partial results. Narrow your search." }
             return result
         }
     }

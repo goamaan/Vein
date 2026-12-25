@@ -2,7 +2,7 @@ namespace vein
 
 // The few AppKit calls the window toolkit does not offer: right-click, dragging files to and from
 // other apps, the file clipboard Finder uses, and system thumbnails. Everything here except
-// thumbnail and application discovery runs on the window's thread.
+// thumbnail, app_icon and application discovery runs on the window's thread.
 @derive(Copy) @repr(transparent) priv struct Obj { priv raw: u64 }
 @derive(Copy) @repr(C) priv struct Dot { x: f64, y: f64 }
 @derive(Copy) @repr(C) priv struct Area { x: f64, y: f64, w: f64, h: f64 }
@@ -65,6 +65,7 @@ priv shareable extern service Mac {
     @objc("URLsForApplicationsToOpenURL:") fn handlers(w: Obj, url: Obj) -> Obj
     @objc("URLForApplicationToOpenURL:") fn preferred(w: Obj, url: Obj) -> Option<Obj>
     @objc("path") fn path(url: Obj) -> Option<Obj>
+    @objc("CGImageForProposedRect:context:hints:") fn icon_image(icon: Obj, rect: u64, context: u64, hints: u64) -> Option<Obj>
     @objc("iconForFile:") fn icon(w: Obj, path: Obj) -> Obj
     @objc("beginDraggingSessionWithItems:event:source:") fn begin(v: Obj, items: Obj, event: Obj, source: Obj) -> Option<Obj>
 
@@ -277,8 +278,20 @@ priv fn thumbnail(path: str, side: u64) -> Painted needs { Mac } {
     defer Mac.drop(url)
     let .Some(image) = Mac.thumb(0, url, Dot { x: side.to_f64(), y: side.to_f64() }, 0) else { return Painted {} }
     defer Mac.drop(image)
-    let w = Mac.wide(image)
-    let h = Mac.high(image)
+    pixels_of(image, Mac.wide(image), Mac.high(image))
+}
+
+/// NSImage owns the borrowed CGImage. Copy the pixels before draining the pool.
+priv fn app_icon(path: str) -> Painted needs { Mac } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let .Some(bundle) = ns(path) else { return Painted {} }
+    let icon = Mac.icon(Mac.workspace(Mac.space_class()), bundle)
+    let .Some(image) = Mac.icon_image(icon, 0, 0, 0) else { return Painted {} }
+    pixels_of(image, 64, 64)
+}
+
+priv fn pixels_of(image: Obj, w: u64, h: u64) -> Painted needs { Mac } {
     if w == 0 || h == 0 || w > 4096 || h > 4096 { return Painted {} }
     let pixels: Vec<u8> = Vec.filled(w * h * 4, 0u8)
     let space = Mac.space()

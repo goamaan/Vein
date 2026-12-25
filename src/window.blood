@@ -559,7 +559,7 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                 v.key(.Char('k'), ui.Mods { cmd: true }, .Escape)
                 v.key(.Down, ui.Mods {}, .AskMove(1))
                 v.key(.Up, ui.Mods {}, .AskMove(-1))
-                v.key(.Enter, ui.Mods {}, .AskPick(s.ask_at))
+                v.key(.Enter, ui.Mods {}, if tagging && !s.tag_highlight { Msg.Escape } else { Msg.AskPick(s.ask_at) })
                 if indexed || tagging {
                     let scope = if tagging { "Tags for ${display_name(leaf(s.tag_path))}" } else if s.indexed.folder.is_empty() { "Search This Mac by name" } else { "Search inside documents in “${display_name(title_of(s, s.indexed.folder))}”" }
                     v.row("scope", ui.Box { h: .Fixed(32.0), align: .End, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
@@ -586,7 +586,7 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                         v.row("none", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", if tagging { if s.inspection.waiting { "Reading tags…" } else if !tags_ready(s) { "Tags are unavailable for this item." } else { "Enter a shorter tag name." } } else if indexed { index_message(s) } else if apps && s.picker.waiting { "Finding applications…" } else if apps && s.picker.apps.paths.is_empty() { "No registered app opens the selection" } else { "Nothing matches" }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
                     }
                     for i in first..std.num.min(first + room, list.len()) {
-                        let on = i == s.ask_at
+                        let on = i == s.ask_at && (!tagging || s.tag_highlight)
                         let look = v.style(ui.Style { radius: 7.0, bg: if on { .Some(rgb(PICKED)) } else { .None }, hover_bg: .Some(rgb(if on { PICKED } else { RAISED })) })
                         v.row_ix(i, ui.Box { h: .Fixed(34.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
                             v.on_click(.AskPick(i))
@@ -599,7 +599,7 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                 if (indexed && !s.indexed.paths.is_empty()) || tagging || (apps && s.ask_at < list.len()) {
                     rule(mut v, "bottom")
                     v.row("location", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-                        let detail = if tagging { "Return changes one tag · ⌘Z undoes it" } else if indexed {
+                        let detail = if tagging { "Return adds or removes the tag" } else if indexed {
                             if !s.indexed.note.is_empty() && !list.is_empty() { s.indexed.note.clone() } else { "Return shows it in its folder" }
                         } else if list[s.ask_at].msg is .UseApp(path) { display_name(short_path(s, path)) } else { "" }
                         let label = fit(mut v, detail, std.num.min(v.vp().w - 214.0, 372.0), ui.Font.sized(DETAIL, ui.FACE_REGULAR))

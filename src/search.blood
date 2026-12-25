@@ -37,6 +37,7 @@ priv const SEARCH_KINDS: [str; 17] = ["file","folder","image","photo","pdf","mov
 
 /// Don't flash an error while the last token can still become valid.
 priv fn partial_filter(word: str) -> str {
+    if word == "tag:" || (word.starts_with("tag:\"") && (word.len() == 5 || !word.ends_with("\""))) { return "Try tag:Blue" }
     if word.starts_with("kind:") {
         let prefix = word[5..].clone()
         if !has_ext(SEARCH_KINDS, prefix) {

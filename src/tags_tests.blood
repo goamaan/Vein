@@ -73,7 +73,7 @@ test "Finder tags filter both the open folder and deeper files by quoted names" 
             true
         })
         assert names == ["a.pdf", "Sub/b.pdf"]
-        assert read_filter("tag:\"Red", 0).problem != ""
+        assert read_filter("tag:\"Red", 0).hint != ""
     }
 }
 
@@ -85,7 +85,7 @@ test "Finder tags put exact and prefix choices ahead of accidental edits" {
     for q in ["Blue", "Blu"] {
         change(mut s, .Ask(q.clone()))
         let choices = tag_choices(s)
-        assert choices[0].title == "Blue" && choices[0].note == "Add"
+        assert choices[0].title == "Blue" && choices[0].note.is_empty()
     }
 }
 
@@ -124,5 +124,9 @@ test "Finder tags disclose the limit even when all matches are in the open folde
             true
         })
         assert s.rows.len() == SEEK_LIMIT && limited_tags(s)
+        s.other.path = "/demo"
+        let v = ui.View.new<Msg>(512, 480.0, 320.0)
+        draw(s, mut v)
+        assert tag_limit_text(480.0) == "First 1,000"
     }
 }

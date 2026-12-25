@@ -54,3 +54,14 @@ key f c
 type tag:Blueberry
 settle
 expect rows 1
+key Esc
+key k c
+type Tags
+key Enter
+settle
+key Enter
+settle
+key f c
+type tag:Blue
+settle
+expect rows 1

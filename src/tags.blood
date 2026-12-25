@@ -123,6 +123,7 @@ priv fn can_tag(s: State) -> bool {
 
 priv fn show_tags(mut s: State) {
     if !can_tag(s) || s.renaming { return }
+    s.tag_highlight = false
     s.tag_path = full(s, s.rows[chosen(s)])
     s.tag_id = s.items[s.rows[chosen(s)]].identity.clone()
     s.inspection = Inspection { serial: s.inspection.serial }
@@ -143,24 +144,30 @@ priv fn tag_choices(s: State) -> Vec<Choice> {
     let names = s.inspection.tags.names
     let text = s.ask.trim()
     let lower = std.text.lower(text)
-    let exact = tag_matches(names, lower) || tag_matches(LABELS, lower)
-    for value in names {
-        let name = tag_name(value)
-        if !lower.is_empty() && !std.text.lower(name).contains(lower) { continue }
-        result.push(Choice { title: name, note: "Remove", icon: "tag", msg: .Tag(value.clone()) })
+    let ordered: Vec<str> = []
+    for label in LABELS {
+        let existing = for value in names { if std.text.lower(tag_name(value)) == std.text.lower(tag_name(label)) { break value.clone() } } else { label.clone() }
+        ordered.push(move existing)
     }
-    for value in LABELS {
+    for value in names { if !ordered.contains(value) { ordered.push(value.clone()) } }
+    for value in ordered {
         let name = tag_name(value)
-        if !std.text.lower(name).contains(lower) || tag_matches(names, std.text.lower(name)) { continue }
-        result.push(Choice { title: name, note: "Add", icon: "tag", msg: .Tag(value.clone()) })
+        if !std.text.lower(name).contains(lower) { continue }
+        result.push(Choice { title: name, note: if names.contains(value) { "✓" } else { "" }, icon: "tag", msg: .Tag(value.clone()) })
     }
     if !lower.is_empty() {
-        result.sort_by(|a, b| score(b.title, lower).cmp(score(a.title, lower)))
-    }
-    if !exact && valid_tag(text) {
-        result.push(Choice { title: "Add “$text”", note: "New tag", icon: "tag", msg: .Tag(text.clone()) })
+        if !tag_matches(ordered, lower) && valid_tag(text) {
+            result.push(Choice { title: "Add “$text”", note: "New tag", icon: "tag", msg: .Tag(text.clone()) })
+        }
+        result.sort_by(|a, b| tag_rank(b, lower).cmp(tag_rank(a, lower)))
     }
     move result
+}
+
+priv fn tag_rank(c: Choice, lower: str) -> u64 {
+    if c.note == "New tag" { return 2 }
+    let name = std.text.lower(c.title)
+    if name == lower { 4 } else if name.starts_with(lower) { 3 } else { 1 }
 }
 
 priv fn toggle_tag(mut s: State, value: str) {
@@ -181,22 +188,26 @@ priv fn tag_dot(mut v: ui.View<Msg>, value: str) {
 }
 
 priv fn tag_info(s: State, mut v: ui.View<Msg>) {
-    if !can_tag(s) { return }
-    v.row("tags", ui.Box { h: .Fixed(26.0), align: .Center }) { mut v =>
+    if !can_tag(s) && !(s.again && s.picks == 1 && s.inspection.tags.available) { return }
+    let enabled = !s.loading && !s.inspection.waiting && s.inspection.tags.available
+    let style = v.style(ui.Style { radius: 4.0, hover_bg: if enabled { .Some(rgb(RAISED)) } else { .None } })
+    v.row("tags", ui.Box { h: .Fixed(26.0), align: .Center, style }) { mut v =>
         v.text("label", "Tags", ink(mut v, INK, BODY, ui.FACE_MEDIUM))
         v.space()
         let text = if s.inspection.waiting { "…" } else if !s.inspection.tags.available { "Unavailable" } else if s.inspection.tags.names.is_empty() { "Add Tag…" } else { "Edit Tags…" }
         v.text("edit", text, ink(mut v, SOFT, DETAIL, ui.FACE_MEDIUM))
     }
-    if s.inspection.tags.available { v.on_click(.Tags); v.describe(0, "Edit Tags") }
+    if enabled { v.on_click(.Tags); v.describe(0, "Edit Tags") }
     for i in 0..s.inspection.tags.names.len() {
         let value = s.inspection.tags.names[i]
         let name = tag_name(value)
-        v.row_ix(i, ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center }) { mut v =>
+        v.row_ix(i, ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center, style }) { mut v =>
             tag_dot(mut v, value)
             v.text("name", fit(mut v, display_name(name), INFO - 56.0, ui.Font.sized(DETAIL, ui.FACE_REGULAR)), ink(mut v, INK, DETAIL, ui.FACE_REGULAR))
         }
+        if !enabled { continue }
         v.on_click(.Query("tag:\"${name.replace("\"", "\"\"")}\""))
+        v.describe(0, "Show items tagged ${display_name(name)}")
     }
 }
 

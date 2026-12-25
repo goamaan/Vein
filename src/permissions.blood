@@ -12,6 +12,10 @@ priv struct Inspection {
 }
 
 priv fn inspect(mut s: State) {
+    if s.loading && s.again && s.details && s.picks == 1 {
+        let selected = s.rows[chosen(s)]
+        if s.inspection.id == s.items[selected].identity && s.inspection.path == full(s, selected) { return }
+    }
     if (!s.details && s.tag_path.is_empty()) || s.picks > 1 || s.path.is_empty() || s.loading {
         if !s.inspection.path.is_empty() { s.inspection = Inspection { serial: s.inspection.serial } }
         return
@@ -21,7 +25,8 @@ priv fn inspect(mut s: State) {
     let id = if one { s.items[s.rows[chosen(s)]].identity.clone() } else { "" }
     if s.inspection.path == path && s.inspection.id == id && s.inspection.gen == s.gen { return }
     let serial = s.inspection.serial + 1
-    s.inspection = Inspection { serial, gen: s.gen, path: path.clone(), id: id.clone(), waiting: true }
+    let tags = if s.inspection.id == id && s.inspection.path == path { s.inspection.tags.clone() } else { Tags {} }
+    s.inspection = Inspection { tags, serial, gen: s.gen, path: path.clone(), id: id.clone(), waiting: true }
     s.outbox.push(.Inspect { serial, path, id })
 }
 

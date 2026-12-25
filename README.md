@@ -11,7 +11,9 @@
 
 ## Download
 
-Look for `Vein-macOS.zip` on [Releases](https://github.com/goamaan/Vein/releases). Open the ZIP, drag Vein to Applications, then open it there. The download targets Apple Silicon Macs running macOS 15 or later.
+The first download is coming soon. Until then, build from source below.
+
+Once it’s available, look for `Vein-macOS.zip` on [Releases](https://github.com/goamaan/Vein/releases). Open the ZIP, drag Vein to Applications, then open it there. The download targets Apple Silicon Macs running macOS 15 or later.
 
 ## Build from source
 

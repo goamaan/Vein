@@ -458,12 +458,12 @@ priv fn unreadable(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
     let name = display_name(title_of(s, s.path))
     let private = s.unread is .Private
     let gone = s.unread is .Gone
-    let why = match s.unread {
+    let why = if private && width < 330.0 { "Allow Vein in Privacy & Security, then try again." } else { match s.unread {
         .Private => if asked_for(s) { "macOS hasn’t given Vein access. Allow it under Files & Folders in Privacy & Security, then try again. macOS may ask you to reopen Vein." } else { "macOS protects this folder. Give Vein Full Disk Access in Privacy & Security, then try again. macOS may ask you to reopen Vein." }
         .Denied => "Your account doesn’t have permission to see what’s inside."
         .Gone => "It may have been moved, renamed or deleted, or its disk disconnected."
         _ => "The disk or server didn’t respond properly. Check that it’s connected, then try again."
-    }
+    } }
     v.col("unread", ui.Box { h: .Fill, gap: 6.0, align: .Center, justify: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
         // In a short window the words and buttons matter more.
         if page > 240.0 {
@@ -480,7 +480,7 @@ priv fn unreadable(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
         v.spacer("gap-2", .Fixed(1.0), .Fixed(8.0))
         v.row("ways", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
             button(mut v, "again", "Try Again", !private, !s.loading, .Refresh)
-            if private { button(mut v, "allow", "Open Privacy & Security", true, true, .Privacy) }
+            if private { button(mut v, "allow", if width < 330.0 { "Settings…" } else { "Open Privacy & Security" }, true, true, .Privacy) }
         }
     }
 }

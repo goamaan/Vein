@@ -16,7 +16,7 @@ priv fn pane_header(s: State, mut v: ui.View<Msg>, width: f32, active: bool) {
     let style = v.style(ui.Style { bg: .Some(rgb(if active { CANVAS } else { SIDE })), hover_bg: if active { .None } else { .Some(rgb(RAISED)) } })
     v.row("pane-title", ui.Box { h: .Fixed(HEAD - 2.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(14.0, 0.0), style }) { mut v =>
         symbol(mut v, "folder", if query.is_empty() { "folder.fill" } else { "magnifyingglass" }, 13.0, if active { RED_TEXT } else { SOFT })
-        let suffix = if loading { "Loading…" } else if !active && s.other.failed { "Retry" } else if active { "" } else { "Tab" }
+        let suffix = if loading { "Loading…" } else if active { "" } else { "Tab" }
         v.text_box("title", fit(mut v, text, width - 64.0 - v.measure_text(suffix, font), font), .Fill, .Fixed(18.0), ink(mut v, if active { INK } else { SOFT }, BODY, ui.FACE_MEDIUM))
         if !suffix.is_empty() { v.text("switch", suffix, ink(mut v, SOFT, CAPTION, ui.FACE_MEDIUM)) }
     }
@@ -58,7 +58,7 @@ priv fn inactive(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
                 v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
                     if s.other.failed {
                         let name = fit(mut v, pane_title(s, s.other.path), width - 132.0, ui.Font.sized(BODY, ui.FACE_MEDIUM))
-                        v.text("issue", "Vein can’t open “$name”", ink(mut v, INK, BODY, ui.FACE_MEDIUM))
+                        v.text("issue", if s.other.still { "Still can’t open “$name”" } else { "Vein can’t open “$name”" }, ink(mut v, INK, BODY, ui.FACE_MEDIUM))
                         let why = match s.other.unread {
                             .Private => "macOS hasn’t given Vein access."
                             .Denied => "Your account doesn’t have permission."
@@ -66,7 +66,7 @@ priv fn inactive(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
                             _ => "Check that the disk is connected."
                         }
                         v.text_box("why", why, .Fixed(width - 32.0), .Hug, v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(rgb(SOFT)), text_align: .Some(.Center) }))
-                        button(mut v, "retry", "Try Again", false, !s.other.loading, .SwitchPane)
+                        button(mut v, "retry", "Try Again", false, !s.other.loading, .RetryOther)
                     } else if !s.other.loading {
                         v.text("title", if !s.other.query.is_empty() { "No matches" } else { "Empty folder" }, ink(mut v, SOFT, BODY, ui.FACE_MEDIUM))
                     }

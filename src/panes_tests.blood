@@ -49,8 +49,9 @@ test "split refuses unready targets and ignores old inactive replies" {
     change(mut s, .Split)
     hear(mut s, .Listed { gen: serial, path: "/stale", directory: "1:2", items: [], ok: true, stamp: 1, locked: false, took: 1, other: true })
     assert s.other.loading && s.other.path != "/stale"
+    say(mut s, "Copied 1 item", false, true)
     hear(mut s, .Listed { gen: s.other_gen, path: "/gone", items: [], ok: false, stamp: 1, locked: false, took: 1, other: true })
-    assert s.other.failed && !can_send_across(s)
+    assert s.other.failed && !can_send_across(s) && s.toast_undo && s.toast == "Copied 1 item"
 }
 
 test "split transfer keeps its destination through conflicts and refuses a replacement folder" {
@@ -265,12 +266,12 @@ test "split isolates refused, missing and working folders across Tab and retry" 
     assert s.unread is .Private && s.right && s.rows.is_empty()
     change(mut s, .SwitchPane)
     assert s.unread is .None && !s.right && s.other.unread is .Private && s.other.failed
-    change(mut s, .SwitchPane)
+    change(mut s, .RetryOther)
     let gen = s.other_gen
     hear(mut s, .Listed { gen, other: true, path: "/demo/Denied", items: [], ok: false, stamp: 0, locked: false, took: 0, why: .Gone })
     assert s.other.unread is .Gone && s.other.failed && s.path == "/demo/Work"
     assert !can_send_across(s)
-    change(mut s, .SwitchPane)
+    change(mut s, .RetryOther)
     hear(mut s, .Listed { gen: s.other_gen, other: true, path: "/demo/Denied", directory: "1:98", items: one_file("available"), ok: true, stamp: 2, locked: false, took: 1 })
     change(mut s, .SwitchPane)
     assert s.right && s.path == "/demo/Denied" && s.unread is .None && s.items[0].name == "available"
@@ -287,4 +288,26 @@ test "split keeps the tab on screen while another visit is cancelled" {
     assert s.tab == 0 && s.path == "/demo/Work/Archive"
     change(mut s, .SwitchPane)
     assert s.path == "/demo/Work" && s.shown == 0 && s.tabs.len() == 1 && s.other.tabs.len() == 2
+}
+
+test "split cancelled retry leaves refused tabs reachable and ignores its late answer" {
+    let s = split_sample()
+    change(mut s, .SwitchPane)
+    change(mut s, .GoTab("/demo/Denied"))
+    answer_with(mut s, "/demo/Denied", [], .Private)
+    assert s.unread is .Private && s.tab == 1 && s.shown == 1
+    change(mut s, .SwitchPane)
+    assert s.other.failed && s.other.tabs.len() == 2
+    change(mut s, .RetryOther)
+    let retry = s.other_gen
+    change(mut s, .OtherLoading(retry))
+    change(mut s, .Escape)
+    assert split(s) && !s.other.loading && s.other.failed && s.other.tabs.len() == 2
+    hear(mut s, .Listed { gen: retry, other: true, path: "/demo/Denied", directory: "1:77", items: one_file("late"), ok: true, stamp: 2, locked: false, took: 1 })
+    change(mut s, .SwitchPane)
+    assert s.right && s.unread is .Private && s.rows.is_empty() && s.tab == 1
+    change(mut s, .TabPick(0))
+    assert s.going.path == "/demo/Work/Archive"
+    answer_with(mut s, "/demo/Work/Archive", one_file("ok"), .None)
+    assert s.unread is .None && s.shown == 0 && s.rows.len() == 1
 }

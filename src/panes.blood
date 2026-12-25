@@ -73,7 +73,7 @@ priv fn resume_other(mut s: State, gen: u64) {
 
 priv fn cancel_other(mut s: State) {
     if !s.other.loading { return }
-    if s.other.directory.is_empty() { toggle_split(mut s); return }
+    if s.other.tabs.is_empty() && !s.other.failed { toggle_split(mut s); return }
     s.other_gen += 1
     s.other.loading = false
     s.other.slow = false
@@ -108,12 +108,26 @@ priv fn toggle_split(mut s: State) {
 priv fn other_arrived(mut s: State, path: str, directory: str, move items: Vec<Entry>, stamp: i64, locked: bool, ok: bool) {
     s.other.loading = false
     s.other.slow = false
+    let retrying = s.other.failed
     s.other.failed = !ok || directory.is_empty() || path != s.other.path
     if s.other.failed {
+        // Failure invalidates the rows but keeps the location, tabs and
+        // history available for Tab, Back and another navigation.
         s.other.directory = ""
-        say(mut s, "The other folder is unavailable. Press ⌘R to retry.", true, false)
+        s.other.items = []
+        s.other.rows = []
+        s.other.picked = []
+        s.other.cursor = 0
+        s.other.anchor = 0
+        s.other.picks = 0
+        s.other.top = 0.0
+        s.other.stamp = stamp
+        s.other.locked = false
+        s.other.still = retrying
+        if s.other.tabs.is_empty() { s.other.tabs.push(Tab { here: Spot { path: s.other.path.clone() } }) }
         return
     }
+    s.other.still = false
     let temp = State { home: s.home.clone(), page: s.page }
     exchange(mut temp, mut s.other)
     // Never implicitly select a replacement that took a parked file’s name.
@@ -138,7 +152,6 @@ priv fn other_arrived(mut s: State, path: str, directory: str, move items: Vec<E
 priv fn switch_pane(mut s: State) -> bool {
     if !split(s) || s.peek || s.lifting || s.dropping || s.band { return false }
     commit_edit(mut s)
-    if s.other.failed && !s.other.loading { refresh_other(mut s); return false }
     // Tab must take effect immediately during background refresh. Otherwise
     // the following keystroke could act on the side the user just left.
     if (s.loading && !s.again) || (s.other.loading && s.other.directory.is_empty()) {
@@ -167,7 +180,7 @@ priv fn switch_pane(mut s: State) -> bool {
     s.wish = Set.new()
     s.keep_top = false
     s.eager = false
-    s.stale = s.query.trim().len() > 1
+    s.stale = s.unread is .None && std.text.lower(s.query.trim()).len() > 1
     s.hover = UNKNOWN
     s.held = false
     s.narrow = false

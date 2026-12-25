@@ -30,6 +30,12 @@ key \ c
 settle
 expect other-refused
 expect path .
+key Tab
+settle
+expect path Shut
+expect refused
+key Tab
+expect path .
 key \ c
 key Down
 expect selected Workbench

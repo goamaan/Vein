@@ -244,7 +244,7 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
     let look = if new { looks[7] } else if on { looks[2 + (if above { 1 } else { 0 }) + (if below { 2 } else { 0 })] } else if s.hover == r { looks[if s.dropping && e.folder { 6 } else { 1 }] } else { looks[0] }
     v.row_ix(r, ui.Box { h: .Fixed(ROW), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
         v.row("cell", ui.Box { h: .Fixed(ROW), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
-            v.system_symbol("icon", icon_of(e.kind), 20.0, 14.0, 1, .Color { color: if e.folder { rgb(RED) } else { rgb(if on { 0xd9cccd } else { 0x978e8f }) }.with_alpha(if dim { 0.4 } else { 1.0 }) })
+            v.system_symbol("icon", icon_of(e.kind), 20.0, 14.0, 1, .Color { color: rgb(if dim { FAINT } else if e.folder { RED } else if on { 0xd9cccd } else { 0x978e8f }) })
             if s.renaming && is_edited(s, r) {
                 v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c))
             } else {
@@ -252,15 +252,17 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
                 let used: f32 = 16.0 + 16.0 + 28.0 + 8.0 + (if cols.date { DATE_W + 8.0 } else { 0.0 }) + (if cols.size { SIZE_W + 8.0 } else { 0.0 }) + (if cols.kind { KIND_W + 16.0 } else { 0.0 })
                 let room = width - used
                 let font = ui.Font.sized(BODY, ui.FACE_REGULAR)
+                // Cut items go quiet, but can still be read.
+                let named_as = if dim { ink(mut v, if on { 0xdcc6c9 } else { FAINT }, BODY, ui.FACE_REGULAR) } else if on { name_on } else { name_st }
                 if e.found {
                     // A result says where it is, or shows the words that matched.
                     let name = fit(mut v, display_name(title), room * 0.6, font)
                     let named = v.measure_text(name, font) + 2.0
                     v.row("found", ui.Box { h: .Fixed(18.0), align: .Center, gap: 10.0 }) { mut v =>
-                        v.text_box("name", name, .Fixed(named), .Fixed(17.0), if on { name_on } else { name_st })
+                        v.text_box("name", name, .Fixed(named), .Fixed(17.0), named_as)
                         v.text_box("where", fit(mut v, display_name(if e.note.is_empty() { folder_of(e.name) } else { e.note }), std.num.max(room - named - 12.0, 0.0), ui.Font.sized(DETAIL, ui.FACE_REGULAR)), .Fill, .Fixed(16.0), if on { date_on } else { ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR) })
                     }
-                } else { v.text_box("name", fit(mut v, display_name(title), room, font), .Fill, .Fixed(17.0), if on { name_on } else { name_st }) }
+                } else { v.text_box("name", fit(mut v, display_name(title), room, font), .Fill, .Fixed(17.0), named_as) }
             }
             let second = if on { date_on } else { date }
             if cols.date { v.text_box("date", date_text(e.modified, e.zone, s.today), .Fixed(DATE_W), .Fixed(16.0), second) }

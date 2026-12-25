@@ -7,17 +7,17 @@ priv fn pictured(e: Entry, large: bool) -> bool { !e.folder && e.kind != "Link" 
 priv fn picture_key(dir: str, e: Entry, large: bool) -> str { "${if large { "L" } else { "S" }}${e.identity}:${e.modified}:${std.path.join(dir, e.name)}" }
 
 /// A preview scaled to fit, or the item's symbol until one is ready.
-priv fn picture(s: State, mut v: ui.View<Msg>, e: Entry, w: f32, h: f32, large: bool, mark: f32, on: bool) {
+priv fn picture(s: State, mut v: ui.View<Msg>, e: Entry, w: f32, h: f32, large: bool, mark: f32, on: bool, cut: bool) {
     v.col("picture", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center }) { mut v =>
         let pic: Option<Pic> = if pictured(e, large) { s.pics.lookup(picture_key(s.path, e, large)) } else { .None }
         if pic is .Some(p) {
             if p.image != 0 {
                 let k = std.num.min(std.num.min(w / p.w, h / p.h), 1.0)
-                v.image_styled("image", ui.Size { w: p.w * k, h: p.h * k }, ui.ImageId { raw: p.image }, v.style(ui.Style { radius: 4.0, fade_enter: true, transition: .Curve(ui.motion.SWIFT.enter) }))
+                v.image_styled("image", ui.Size { w: p.w * k, h: p.h * k }, ui.ImageId { raw: p.image }, v.style(ui.Style { radius: 4.0, opacity: if cut { 0.4 } else { 1.0 }, fade_enter: true, transition: .Curve(ui.motion.SWIFT.enter) }))
                 return
             }
         }
-        v.system_symbol("icon", icon_of(e.kind), mark + 8.0, mark, 1, .Color { color: rgb(if e.folder { RED } else if on { 0xd9cccd } else { 0x857b7c }) })
+        v.system_symbol("icon", icon_of(e.kind), mark + 8.0, mark, 1, .Color { color: rgb(if cut { FAINT } else if e.folder { RED } else if on { 0xd9cccd } else { 0x857b7c }) })
     }
 }
 
@@ -66,11 +66,11 @@ priv fn grid(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32) {
                     let look = if on && s.fresh.contains(e.name) { bright } else if on { picked } else if s.hover == r { if s.dropping && e.folder { target } else { warm } } else { plain }
                     v.col_ix(r, ui.Box { w: .Fixed(cell_w(width)), h: .Fixed(CELL_H), align: .Center, pad: ui.Insets.all(4.0) }) { mut v =>
                         v.col("cell", ui.Box { h: .Fixed(CELL_H - 8.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 8.0), style: look }) { mut v =>
-                            v.col("dim", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { opacity: if dim { 0.4 } else { 1.0 } }) }) { mut v => picture(s, mut v, e, 108.0, 72.0, false, if e.folder { 46.0 } else { 38.0 }, on) }
+                            picture(s, mut v, e, 108.0, 72.0, false, if e.folder { 46.0 } else { 38.0 }, on, dim)
                             if s.renaming && is_edited(s, r) { v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c)) }
                             else {
                                 let (one, two) = two_lines(mut v, display_name(leaf(e.name)), cell_w(width) - 26.0, name_font)
-                                let look = centred(mut v, if on { 0xffffff } else { INK }, DETAIL)
+                                let look = centred(mut v, if dim { if on { 0xdcc6c9 } else { FAINT } } else if on { 0xffffff } else { INK }, DETAIL)
                                 v.text_box("name", one, .Fill, .Fixed(16.0), look)
                                 if !two.is_empty() { v.text_box("name-2", two, .Fill, .Fixed(16.0), look) }
                                 v.text_box("size", if e.bytes == UNKNOWN { e.kind.clone() } else { size_text(e.bytes) }, .Fill, .Fixed(14.0), centred(mut v, if on { 0xdcc6c9 } else { FAINT }, CAPTION))
@@ -151,7 +151,7 @@ priv fn details(s: State, mut v: ui.View<Msg>) {
             let one = s.rows[chosen(s)]
             let e = s.items[one]
             let height = std.num.clamp(v.vp().h - 410.0, 64.0, 168.0)
-            v.col("preview", ui.Box { h: .Fixed(height) }) { mut v => picture(s, mut v, e, INFO - 32.0, height, true, std.num.min(height - 14.0, 56.0), false) }
+            v.col("preview", ui.Box { h: .Fixed(height) }) { mut v => picture(s, mut v, e, INFO - 32.0, height, true, std.num.min(height - 14.0, 56.0), false, false) }
             v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
             v.text_box("title", fit(mut v, display_name(leaf(e.name)), INFO - 32.0, title), .Fill, .Fixed(20.0), ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
             v.spacer("gap2", .Fixed(1.0), .Fixed(4.0))

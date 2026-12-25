@@ -22,7 +22,7 @@ settle
 key i c
 key 2 co
 settle
-expect shows Projects
+expect view Grid
 key 3 co
 settle
 expect shows Largest first. Double-click a folder to look inside.
@@ -30,6 +30,26 @@ key 4 co
 settle
 expect shows The thicker the vein, the more space it takes. Double-click a folder to follow it.
 key 1 co
+settle
+expect view List
+# Files that have been cut, selected and not, in both views
+key a c
+key x c
+settle
+expect cut 7
+key Home
+settle
+expect cut 1
+key 2 co
+settle
+expect view Grid
+expect cut 1
+key a c
+settle
+expect cut 7
+key 1 co
+settle
+key Esc
 settle
 key End
 key Space

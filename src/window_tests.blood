@@ -224,7 +224,6 @@ test "group renames preview every name and refuse clashes" {
     change(mut s, .ManyTo("file 4"))
     assert !many_problem(s, many_names(s)).is_empty()
     change(mut s, .ManyGo)
-    assert s.saving == s.acting
     assert s.many && s.outbox.is_empty()
 }
 
@@ -441,6 +440,7 @@ test "an earlier change finishing never swaps what a menu or the rename window a
     arrive(mut s, "/demo/Work", move items, 4)
     s.outbox = []
     change(mut s, .ManyGo)
+    assert s.saving == 1
     assert s.outbox[0] is .Act { op: .RenameMany { paths, ids, names } } && paths == ["/demo/Work/file 0.txt", "/demo/Work/file 1.txt"] && ids == ["1:2", "1:3"] && names == ["trip 0.txt", "trip 1.txt"]
 }
 

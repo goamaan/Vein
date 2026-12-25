@@ -71,18 +71,20 @@ priv fn option_row(mut v: ui.View<Msg>, key: str, left: str, right: str, second:
 
 priv fn settings_sheet(s: State, mut v: ui.View<Msg>) {
     if !s.preferences { return }
-    sheet(s, mut v, "preferences", 464.0) { mut v =>
-        v.key(.Char(','), ui.Mods { cmd: true }, .Escape)
-        v.key(.Enter, ui.Mods {}, .Escape)
-        v.text("title", "Settings", ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
-        option_row(mut v, "Motion", "Match macOS", "Reduced", s.options.motion == "reduced")
-        option_row(mut v, "Return key", "Opens", "Renames", s.options.return_key == "rename")
-        option_row(mut v, "Delete key", "Goes Back", "Does Nothing", s.options.delete_key == "none")
-        v.row("foot", ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
-            let changed = s.options.motion != "system" || s.options.return_key != "open" || s.options.delete_key != "back" || s.options.appearance != "system"
-            button(mut v, "reset", "Reset to Defaults", false, changed, .Option { key: "Reset", value: "" })
-            v.space()
-            button(mut v, "done", "Done", true, true, .Escape)
-        }
+    sheet(s, mut v, "preferences", 464.0) { mut v => settings_body(s, mut v) }
+}
+
+priv fn settings_body(s: State, mut v: ui.View<Msg>) {
+    let changed = s.options.motion != "system" || s.options.return_key != "open" || s.options.delete_key != "back" || s.options.appearance != "system"
+    v.key(.Char(','), ui.Mods { cmd: true }, .Escape)
+    v.key(.Enter, ui.Mods {}, .Escape)
+    v.text("title", "Settings", ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
+    option_row(mut v, "Motion", "Match macOS", "Reduced", s.options.motion == "reduced")
+    option_row(mut v, "Return key", "Opens", "Renames", s.options.return_key == "rename")
+    option_row(mut v, "Delete key", "Goes Back", "Does Nothing", s.options.delete_key == "none")
+    v.row("foot", ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
+        button(mut v, "reset", "Reset to Defaults", false, changed, .Option { key: "Reset", value: "" })
+        v.space()
+        button(mut v, "done", "Done", true, true, .Escape)
     }
 }

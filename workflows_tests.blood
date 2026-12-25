@@ -1,0 +1,197 @@
+namespace vein
+
+test "labels persist across relaunch and updates preserve corrections" {
+    provide { std.sys.Host, BatchMac } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-profile")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let folder = "$root/Inbox"
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.write_text("$folder/a.txt", "invoice")?
+        std.sys.write_text("$folder/b.txt", "proposal")?
+        let s = State { home: root.clone(), path: folder.clone() }
+        load_library(mut s)
+        assert !s.store.is_empty()
+        assert browse(mut s, folder, false)
+        change(mut s, .Ask)
+        change(mut s, .Prompt("Client"))
+        change(mut s, .ScopeAll(false))
+        assert scope_count(s) == 0
+        change(mut s, .Toggle(1))
+        let job = prepare(mut s)
+        assert job.names.len() == 1 && job.names[0] == "b.txt"
+        complete(mut s, Reply { kind: "ai", answer: Answer { labels: ["Unknown"] } })
+        change(mut s, .EditLabel(1))
+        change(mut s, .Edit("Atlas"))
+        change(mut s, .Execute)
+        change(mut s, .Panel("settings"))
+        change(mut s, .Model("haiku"))
+        change(mut s, .Execute)
+        let next = State { home: root.clone(), path: folder.clone() }
+        load_library(mut next)
+        assert next.provider.model == "haiku"
+        assert browse(mut next, folder, false)
+        assert next.column == "Client"
+        assert next.items[next.visible[1]].label == "Atlas"
+        change(mut next, .Ask)
+        let _ = prepare(mut next)
+        complete(mut next, Reply { kind: "ai", answer: Answer { labels: ["River", "Unknown"] } })
+        assert next.items[next.visible[1]].label == "Atlas"
+        assert next.items[next.visible[0]].label == "River"
+        change(mut next, .Clear)
+        change(mut next, .Cancel)
+        assert next.column == "Client"
+        change(mut next, .Clear)
+        change(mut next, .Execute)
+        assert next.cache.len() == 0
+    }
+}
+
+test "filtered two-folder view and text search" {
+    provide { std.sys.Host, BatchMac } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-saved")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        std.sys.Fs.make_dir_all("$root/One")?
+        std.sys.Fs.make_dir_all("$root/Two")?
+        std.sys.write_text("$root/One/Atlas.txt", "ORCHID")?
+        std.sys.write_text("$root/Two/Atlas.txt", "Pepper")?
+        std.sys.write_text("$root/Two/Other.txt", "Other")?
+        let s = State { home: root.clone(), path: root.clone() }
+        load_library(mut s)
+        assert browse(mut s, "$root/One", true)
+        start_panel(mut s, "index")
+        let job = prepare(mut s)
+        complete(mut s, Reply { kind: job.kind.clone(), evidence: inspect_files(job.dir, job.names, false) })
+        change(mut s, .Query("orchid"))
+        assert s.visible.len() == 1
+        change(mut s, .Query("atlas"))
+        start_panel(mut s, "saved")
+        panel_event(mut s, .Extra("$root/Two"))
+        panel_event(mut s, .Execute)
+        assert s.saved.len() == 1
+        change(mut s, .View(0))
+        assert s.collection == "atlas" && s.visible.len() == 2
+        assert s.items[s.visible[0]].dir != s.items[s.visible[1]].dir
+        change(mut s, .RemoveView(0))
+        assert s.saved.is_empty() && s.collection.is_empty()
+    }
+}
+
+test "organize preview excludes rows and can undo from another session" {
+    provide { std.sys.Host, BatchMac } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-review")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let folder = "$root/Inbox"
+        std.sys.Fs.make_dir_all("$folder/Done")?
+        std.sys.write_text("$folder/A.txt", "a")?
+        std.sys.write_text("$folder/B.txt", "b")?
+        let s = State { home: root.clone(), path: folder.clone() }
+        load_library(mut s)
+        assert browse(mut s, folder, false)
+        start_panel(mut s, "organize")
+        assert scope_count(s) == 0
+        panel_event(mut s, .ScopeAll(true))
+        panel_event(mut s, .Edit("OK-"))
+        panel_event(mut s, .Extra("Done"))
+        panel_event(mut s, .Execute)
+        assert s.panel == "preview" && s.batch.rows.len() == 2
+        assert std.sys.Fs.exists("$folder/A.txt")?
+        panel_event(mut s, .Toggle(1))
+        panel_event(mut s, .Execute)
+        assert std.sys.Fs.exists("$folder/Done/OK-A.txt")?
+        assert std.sys.Fs.exists("$folder/B.txt")?
+        let next = State { home: root.clone(), path: folder.clone() }
+        load_library(mut next)
+        start_panel(mut next, "undo")
+        assert next.batch.rows.len() == 1
+        panel_event(mut next, .Execute)
+        assert std.sys.Fs.read_text("$folder/A.txt")? == "a"
+    }
+}
+
+test "column replacement cannot revive excluded old labels" {
+    provide { std.sys.Host, BatchMac } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-replace")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let folder = "$root/Inbox"
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.write_text("$folder/first", "a")?
+        std.sys.write_text("$folder/second", "b")?
+        let s = State { home: root.clone(), path: folder.clone() }
+        load_library(mut s)
+        assert browse(mut s, folder, false)
+        let _ = prepare(mut s)
+        complete(mut s, Reply { kind: "ai", answer: Answer { labels: ["Blue", "Sky"] } })
+        s.prompt = "Version"
+        s.excluded = [0]
+        let _ = prepare(mut s)
+        complete(mut s, Reply { kind: "ai", answer: Answer { labels: ["v2"] } })
+        assert browse(mut s, folder, false)
+        assert s.column == "Version" && s.items[s.visible[0]].label.is_empty()
+        assert s.items[s.visible[1]].label == "v2"
+    }
+}
+
+test "single folder view, selection and paging survive back and reload" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, BatchMac } {
+        for n in 0..38 { std.sys.Fs.make_dir_all("/root/studio-$n")? }
+        let s = State { home: "/root", path: "/root" }
+        s.saved.push(Saved { title: "Studios", path: "/root", query: "studio" })
+        open_view(mut s, 0)
+        choose(mut s, 34)
+        let previous = location(s)
+        change(mut s, .Refresh)
+        assert s.selected == 34 && s.active_view == "Studios" && s.query == "studio"
+        change(mut s, .Open)
+        assert s.path == previous.selected_file
+        change(mut s, .Back)
+        assert s.page == 1 && s.selected == 34 && s.active_view == "Studios" && s.query == "studio"
+        change(mut s, .Cancel)
+        change(mut s, .Cancel)
+        assert s.selected == 34
+        change(mut s, .Open)
+        change(mut s, .Up)
+        assert s.selected == 34
+    }
+}
+
+test "different names for one inode retain separate corrections" {
+    provide { std.sys.MemFs } {
+        let s = fixture()
+        s.items[0].identity = "1/2/3/4"
+        s.items[1].identity = "1/2/3/4"
+        s.items[0].label = "First"
+        s.items[1].label = "Other"
+        s.column = "Client"
+        remember_labels(mut s)
+        assert s.cache.len() == 2
+        for item in mut s.items { item.label = "" }
+        restore_labels(mut s)
+        assert s.items[0].label == "First" && s.items[1].label == "Other"
+    }
+}
+
+test "malformed preferences cannot orphan a valid undo journal" {
+    provide { std.sys.Host, BatchMac } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-history")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let s = State { home: root.clone(), path: root.clone() }
+        load_library(mut s)
+        std.sys.write_text("$root/input", "contents")?
+        let b = plan_changes(root, ["input"], "new-", "")
+        assert apply_changes(mut b, journal(s)) == "Changed 1. Undo available."
+        std.sys.write_text("${s.store}/library.json", "broken")?
+        let other = State { home: root.clone(), path: root.clone() }
+        load_library(mut other)
+        assert other.library_error
+        start_panel(mut other, "undo")
+        assert other.batch.rows.len() == 1
+        panel_event(mut other, .Execute)
+        assert std.sys.Fs.read_text("$root/input")? == "contents"
+        assert std.sys.Fs.read_text("${s.store}/library.json")? == "broken"
+    }
+}

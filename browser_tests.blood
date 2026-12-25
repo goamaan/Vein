@@ -68,7 +68,7 @@ test "only the filtered page enters the request" {
 }
 
 test "review locks the page and requires explicit confirmation" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed } {
+    provide { BatchMac, std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed } {
         let s = fixture()
         change(mut s, .Select(0))
         assert s.path == "/demo" && s.notice.is_empty()
@@ -91,6 +91,7 @@ test "review locks the page and requires explicit confirmation" {
         assert s.items[1].label.is_empty()
         assert s.column == "Client"
         change(mut s, .Clear)
+        change(mut s, .Execute)
         assert s.column.is_empty() && s.items[0].label.is_empty()
     }
 }

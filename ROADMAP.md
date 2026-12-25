@@ -1,20 +1,16 @@
-# Vein launch priorities
+# Vein field test
 
-Lead with a short demo. Show a Downloads folder mixing three clients, ask for “Client”, sort by the inferred labels, then reveal one original in Finder. Include an ambiguous filename to show how Vein handles uncertainty.
+| Workflow | In this build | Next feedback question |
+| --- | --- | --- |
+| Native browsing | Keyboard navigation, page mix, filtering, sort and reveal | Where do you miss Finder gestures? |
+| AI columns | One sortable question with Codex or Claude Code | Which other column belongs beside it? |
+| Review before sharing | Explicit provider, prompt and selectable basenames | Is the online boundary clear? |
+| Saved views | One or two folders with a reusable query | Would nested folders help? |
+| Corrected labels | Per-file corrections survive relaunch | How should different questions coexist? |
+| Quick Look | System preview and local indexed excerpts | Would you keep an inspector open? |
+| Search by memory | Opt-in, in-memory OCR and text search | Would you want a persistent index? |
+| Compare | Exact copies and possible revisions | Do you need a content diff? |
+| Bulk preview | Prefix and move with exclusions | Which rename rule is missing? |
+| Undo | One journaled batch | How far back do you need to go? |
 
-| Rank | Feature | User benefit | Status |
-| --- | --- | --- | --- |
-| 1 | Describe a column | Turn names into sortable client, topic or version labels | Prototype, one column per session |
-| 2 | Fast native browsing | Navigate, filter, sort, open and reveal without needing AI | Prototype, paged |
-| 3 | Review before sharing | See the exact set of names before sending a request | Prototype, 32 per page |
-| 4 | Saved views | Reopen a project across folders without moving originals | Planned |
-| 5 | Editable labels | Correct guesses and reuse verified labels | Planned |
-| 6 | Quick Look with evidence | Check a label against a document or image from the keyboard | Planned |
-| 7 | Search by memory | Find a screenshot from a description using local OCR and indexing | Planned |
-| 8 | Compare versions | Identify duplicates and tell revisions apart | Planned |
-| 9 | Preview bulk changes | Inspect and exclude proposed renames or moves before applying | Planned |
-| 10 | Undo a batch | Recover from a bad change with a journal and conflict checks | Planned |
-
-## Why Blood first
-
-The same language covers the UI, directory model, simulated filesystem tests and worker. Native rendering and the small local binary are useful for a daily utility. The Mac host still uses Apple's frameworks. Swift and AppKit would give more direct access to Quick Look, drag and drop, accessibility and system integration. Measure large-directory responsiveness and test VoiceOver and keyboard behavior before committing to wider distribution. Revisit the host if these features require maintaining a custom bridge.
+Prioritize smooth navigation through very large folders, keyboard and VoiceOver testing, and additional release hardening before distribution.

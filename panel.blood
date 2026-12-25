@@ -1,0 +1,208 @@
+namespace vein
+
+priv fn model_name(p: Provider) -> str {
+    if p.model == "haiku" { return "Claude Code  ·  Haiku  ·  Low" }
+    let name = if p.model == "gpt-6.1-terra" { "6.1 Terra" } else { "6.2 Sol" }
+    let speed = if p.fast { "  ·  Fast" } else { "" }
+    "Codex  ·  GPT-$name  ·  Low$speed"
+}
+
+priv fn caption(mut v: ui.View<Msg>, key: str, text: str) {
+    v.text_box(key, text, .Fill, .Hug, type_style(mut v, MUTED, 13.0, ui.FACE_REGULAR))
+}
+
+priv fn settings_panel(s: State, mut v: ui.View<Msg>) {
+    let claude = s.draft.model == "haiku"
+    caption(mut v, "lead", "Choose a signed-in CLI for AI columns. Browsing, comparisons and text recognition run locally.")
+    let models = ["gpt-6.2-sol", "gpt-6.1-terra", "haiku"]
+    let titles = ["Codex    /    GPT-6.2 Sol", "Codex    /    GPT-6.1 Terra", "Claude Code    /    Haiku"]
+    v.col("models", ui.Box { gap: 4.0 }) { mut v =>
+        for i in 0..3u64 {
+            let active = models[i] == s.draft.model
+            let style = ui.Style { radius: 8.0, bg: .Some(rgb(if active { SELECTED } else { SIDE })), hover_bg: .Some(rgb(0x30272e)) }
+            v.row_ix(i, ui.Box { style: v.style(style), align: .Center, gap: 10.0, pad: ui.Insets.xy(13.0, 12.0) }) { mut v =>
+                symbol(mut v, if active { "checkmark.circle.fill" } else { "circle" }, if active { LILAC } else { MUTED })
+                v.text("model", titles[i], type_style(mut v, INK, 13.5, ui.FACE_MEDIUM))
+                v.space()
+                v.text("effort", "Low effort", type_style(mut v, MUTED, 12.0, ui.FACE_REGULAR))
+            }
+            if !s.busy { v.on_click(.Model(models[i].clone())) }
+        }
+    }
+    if !claude {
+        v.row("speed", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            control(mut v, "speed", if s.draft.fast { "checkmark.square.fill" } else { "square" }, "Fast mode", !s.busy, .Fast)
+            caption(mut v, "usage", "Priority processing can use more of your plan.")
+        }
+    }
+    rule(mut v, "divider")
+    caption(mut v, "pathinfo", "CLI location   ·   Leave blank for automatic detection. Only use a trusted executable.")
+    let field = field_spec(mut v, .Fill, s.draft.custom.is_empty())
+    if s.busy { caption(mut v, "binary-busy", if s.draft.custom.is_empty() { "Automatic" } else { s.draft.custom }) }
+    else { v.field("binary", "Automatic", s.draft.custom, field, |move t| .Binary(move t)) }
+    v.row("probe", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+        control(mut v, "check", "bolt", "Check connection", !s.busy, .Probe)
+        caption(mut v, "login", if claude { "Sign in from Terminal with claude auth login." } else { "Sign in from Terminal with codex login." })
+    }
+}
+
+priv fn scope_rows(s: State, mut v: ui.View<Msg>) {
+    let count = scope_count(s)
+    v.row("scope", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+        caption(mut v, "included", "$count selected on this page")
+        control(mut v, "all", "", "Select all", true, .ScopeAll(true))
+        control(mut v, "none", "", "Deselect all", true, .ScopeAll(false))
+    }
+    let hover = v.style(ui.Style { hover_bg: .Some(rgb(SIDE)), radius: 5.0 })
+    v.scroll("names", ui.Box { h: .Fill }) { mut v =>
+        for pos in s.page * PAGE..scope_end(s) {
+            let item = s.items[s.visible[pos]]
+            let active = !s.excluded.contains(pos)
+            let allowed = s.review || (!item.folder && item.kind != "Link")
+            v.row_ix(pos, ui.Box { style: hover, min_h: 32.0, align: .Center, gap: 10.0, pad: ui.Insets.xy(8.0, 5.0) }) { mut v =>
+                symbol(mut v, if active { "checkmark.square.fill" } else if allowed { "square" } else { "minus" }, if active { LILAC } else { MUTED })
+                v.text_box("file", display_name(item.name), .Fill, .Hug, type_style(mut v, if active { INK } else { MUTED }, 13.0, ui.FACE_REGULAR))
+                v.text("type", item.kind, type_style(mut v, MUTED, 12.0, ui.FACE_REGULAR))
+            }
+            if allowed { v.on_click(.Toggle(pos)) }
+        }
+    }
+}
+
+priv fn changes_panel(s: State, mut v: ui.View<Msg>) {
+    let undo = s.panel == "undo"
+    if !s.batch.note.is_empty() { caption(mut v, "issues", s.batch.note) }
+    if !s.batch.rows.is_empty() {
+        caption(mut v, "from", "From   ${s.batch.dir}")
+        caption(mut v, "to", "To        ${s.batch.target}")
+        if !undo { caption(mut v, "warning", "Applying a batch replaces the previous undo history. Existing files are never overwritten.") }
+    }
+    rule(mut v, "divider")
+    v.scroll("diff", ui.Box { h: .Fill }) { mut v =>
+        for i in 0..s.batch.rows.len() {
+            let item = s.batch.rows[i]
+            let ink = if item.enabled { INK } else { MUTED }
+            v.row_ix(i, ui.Box { gap: 10.0, pad: ui.Insets.xy(5.0, 8.0), align: .Center }) { mut v =>
+                if !undo { symbol(mut v, if item.enabled { "checkmark.square.fill" } else { "square" }, if item.enabled { LILAC } else { MUTED }) }
+                v.text_box("before", display_name(item.before), .Fill, .Hug, type_style(mut v, MUTED, 13.0, ui.FACE_REGULAR))
+                v.system_symbol("arrow", "arrow.right", 16.0, 12.0, 1, .Color { color: rgb(MUTED) })
+                v.text_box("after", display_name(item.after), .Fill, .Hug, type_style(mut v, ink, 13.0, ui.FACE_MEDIUM))
+                if !item.issue.is_empty() { v.text("issue", item.issue, type_style(mut v, 0xffbb79, 12.0, ui.FACE_MEDIUM)) }
+            }
+            if !undo && item.issue.is_empty() { v.on_click(.Toggle(i)) }
+        }
+    }
+}
+
+priv fn panel(s: State, mut v: ui.View<Msg>) {
+    let mode = if s.review { "ai" } else { s.panel.clone() }
+    let title = match mode {
+        "clear" => "Clear this column?"
+        "ai" => "Describe a column"
+        "label" => "Verify label"
+        "settings" => "AI settings"
+        "index" => "Index text locally"
+        "compare" => "Compare files"
+        "saved" => "Save view"
+        "organize" => "Organize files"
+        "preview" => "Review changes"
+        "undo" => "Undo last batch"
+        _ => "Go to folder"
+    }
+    let remote = mode == "ai"
+    let submit = remote || mode == "index" || mode == "compare"
+    let batch = mode == "preview" || mode == "undo"
+    let total: u64 = 0
+    for row in s.batch.rows { if row.enabled { total += 1 } }
+    let ready = if batch { total > 0 && s.batch.note.is_empty() }
+        else if remote { !s.prompt.trim().is_empty() && s.prompt.len() <= 4096 && scope_count(s) > 0 }
+        else if submit { scope_count(s) > 0 }
+        else if mode == "settings" { !s.busy }
+        else { true }
+    let action = match mode {
+        "ai" => if s.provider.model == "haiku" { "Send to Claude" } else { "Send to Codex" }
+        "clear" => "Clear labels"
+        "index" => "Index text"
+        "compare" => "Compare"
+        "organize" => "Preview changes"
+        "preview" => "Apply ($total)"
+        "undo" => "Restore ($total)"
+        "path" => "Go"
+        _ => "Save"
+    }
+    v.key(.Escape, ui.Mods {}, .Cancel)
+    if ready && !batch && mode != "clear" {
+        v.key(.Enter, ui.Mods { cmd: true }, if submit { .Submit } else { .Execute })
+        if mode == "label" || mode == "path" { v.key(.Enter, ui.Mods {}, .Execute) }
+    }
+    v.col("panel-$mode", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.xy(28.0, 20.0) }) { mut v =>
+        v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            symbol(mut v, if remote { "sparkles" } else { "drop.fill" }, LILAC)
+            v.text("title", title, type_style(mut v, INK, 20.0, ui.FACE_SEMIBOLD))
+            v.space()
+            if remote { v.text("provider", model_name(s.provider), type_style(mut v, MUTED, 12.5, ui.FACE_MEDIUM)) }
+        }
+        if mode == "clear" {
+            caption(mut v, "explain", "Remove all labels and corrections for this column in the current folders, including filtered-out items. Files stay in place.")
+            v.spacer("rest", .Fill, .Fill)
+        }
+        else if batch { changes_panel(s, mut v) }
+        else if mode == "settings" {
+            v.scroll("options", ui.Box { h: .Fill, gap: 16.0 }) { mut v => settings_panel(s, mut v) }
+        } else {
+            if remote {
+                caption(mut v, "privacy", "Only the question and checked names go to the online model. Paths and contents stay local.")
+                let field = field_spec(mut v, .Fill, s.prompt.is_empty())
+                v.field("prompt", "What should the column show?", s.prompt, field, |move t| .Prompt(move t))
+                v.row("ideas", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    for idea in ["Client", "Project", "Document type", "Version"] {
+                        control(mut v, idea, "", idea, true, .Prompt(idea.clone()))
+                    }
+                }
+                if s.prompt.len() > 4096 { caption(mut v, "limit", "Shorten the question to 4,096 bytes or fewer.") }
+                if !s.column.is_empty() && s.column != s.prompt {
+                    caption(mut v, "replace", "A new question replaces the current column and its corrections in this view.")
+                }
+            } else if mode == "compare" {
+                caption(mut v, "help", "Check selected files for identical contents and related revision names. Originals stay in place.")
+            } else if mode == "index" {
+                caption(mut v, "help", "Search inside screenshots, PDFs and text documents. Extracted text stays in memory until you leave or refresh.")
+            } else {
+                if mode == "label" {
+                    let item = s.items[s.visible[s.selected]]
+                    caption(mut v, "name", display_name(item.name))
+                    if !item.text.is_empty() {
+                        let q = std.text.lower(s.query.trim())
+                        let hit = item.text.find(q) ?? 0
+                        let start = if hit > 50 { item.text.floor_char_boundary(hit - 50) } else { 0 }
+                        let end = item.text.floor_char_boundary(std.num.min(start + 240, item.text.len()))
+                        let quote = item.text[start..end].clone().replace("\n", " ")
+                        caption(mut v, "quote", "Indexed text    “$quote”")
+                    }
+                    caption(mut v, "note", "Your correction is saved on this Mac and takes priority over the same AI question.")
+                }
+                if mode == "saved" {
+                    caption(mut v, "folder", s.path)
+                    caption(mut v, "filter", if s.query.is_empty() { "All items, sorted by ${s.sort}." } else { "Matching “${s.query}”, sorted by ${s.sort}." })
+                }
+                if mode == "organize" { caption(mut v, "tip", "Add a prefix, move to an existing subfolder, or do both. Review each change before applying.") }
+                let field = field_spec(mut v, .Fill, s.edit.is_empty())
+                let hint = match mode { "label" => "Label", "organize" => "Filename prefix", "saved" => "View name", _ => "Folder path" }
+                v.field("edit", hint, s.edit, field, |move t| .Edit(move t))
+                if mode == "saved" || mode == "organize" {
+                    let more = field_spec(mut v, .Fill, s.extra.is_empty())
+                    v.field("extra", if mode == "saved" { "Second folder path (optional)" } else { "Existing subfolder name (optional)" }, s.extra, more, |move t| .Extra(move t))
+                }
+            }
+            if submit || mode == "organize" { scope_rows(s, mut v) } else { v.spacer("gap", .Fill, .Fill) }
+        }
+        if !s.status.is_empty() { v.text_box("status", s.status, .Fill, .Hug, type_style(mut v, INK, 13.0, ui.FACE_MEDIUM)) }
+        rule(mut v, "end")
+        v.row("footer", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+            control(mut v, "cancel", "", "Cancel   Esc", true, .Cancel)
+            v.space()
+            if !batch && mode != "clear" { v.text("shortcut", "⌘ Return", type_style(mut v, MUTED, 12.0, ui.FACE_MEDIUM)) }
+            control(mut v, "send", "", action, ready, if submit { .Submit } else { .Execute })
+        }
+    }
+}

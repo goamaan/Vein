@@ -15,15 +15,26 @@ priv fn file_kind(name: str, kind: std.sys.FileKind) -> str {
     "File"
 }
 
+priv fn fingerprint(meta: std.sys.Stat) -> str {
+    "${meta.dev}/${meta.inode}/${meta.modified.ns}/${meta.len}"
+}
+
+priv fn entry_identity(path: str) -> str needs { std.sys.Fs } {
+    let .Ok(meta) = try std.sys.Fs.lstat(path) else { return "" }
+    fingerprint(meta)
+}
+
 priv fn scan(dir: str) -> Vec<Entry> needs { std.sys.Fs } fails { std.sys.IoError } {
     let entries: Vec<Entry> = []
     for d in std.sys.Fs.list(dir)? {
         if d.hidden || d.name.starts_with(".") { continue }
         let bytes: u64 = 0
-        if d.kind is .File {
-            if (try std.sys.Fs.lstat(std.path.join(dir, d.name))) is .Ok(meta) { bytes = meta.len }
+        let identity = ""
+        if (try std.sys.Fs.lstat(std.path.join(dir, d.name))) is .Ok(meta) {
+            bytes = meta.len
+            identity = fingerprint(meta)
         }
-        entries.push(Entry { name: d.name.clone(), kind: file_kind(d.name, d.kind), bytes, folder: d.kind is .Dir })
+        entries.push(Entry { name: d.name.clone(), search: std.text.lower(d.name), dir: dir.clone(), identity: move identity, kind: file_kind(d.name, d.kind), bytes, folder: d.kind is .Dir })
     }
     move entries
 }
@@ -41,8 +52,8 @@ priv fn filter_rows(mut s: State) {
     let q = std.text.lower(s.query.trim())
     for i in 0..s.items.len() {
         let row = s.items[i]
-        if q.is_empty() || std.text.lower(row.name).contains(q) ||
-            std.text.lower(row.kind).contains(q) || std.text.lower(row.label).contains(q) {
+        if q.is_empty() || row.search.contains(q) || (row.search.is_empty() && std.text.lower(row.name).contains(q)) ||
+            std.text.lower(row.kind).contains(q) || std.text.lower(row.label).contains(q) || std.text.lower(row.version).contains(q) || row.text.contains(q) {
             ids.push(i)
         }
     }
@@ -56,17 +67,31 @@ priv fn filter_rows(mut s: State) {
     s.page = 0
 }
 
+priv fn refilter(mut s: State) {
+    let prev = s.visible.get(s.selected) ?? s.items.len()
+    filter_rows(mut s)
+    for i in 0..s.visible.len() {
+        if s.visible[i] == prev { choose(mut s, i); return }
+    }
+}
+
 priv fn browse(mut s: State, dir: str, remember: bool) -> bool needs { std.sys.Fs } {
     let .Ok(items) = try scan(dir) else {
         s.notice = "Could not read this folder. Check its permissions."
         return false
     }
-    if remember && !s.path.is_empty() && s.path != dir { s.back.push(s.path.clone()) }
+    if remember && !s.path.is_empty() && (s.path != dir || !s.active_view.is_empty()) {
+        let previous = location(s)
+        s.back.push(move previous)
+    }
     s.path = dir.clone()
     s.items = move items
     s.query = ""
     s.notice = ""
     s.column = ""
+    s.collection = ""
+    s.active_view = ""
+    restore_labels(mut s)
     s.pending = []
     s.review = false
     if s.sort == "AI" { s.sort = "Name"; s.descending = false }
@@ -83,7 +108,7 @@ priv fn choose(mut s: State, pos: u64) {
 priv fn open_item(mut s: State, reveal: bool) needs { std.sys.Fs, std.sys.Process } {
     if s.selected >= s.visible.len() { return }
     let index = s.visible[s.selected]
-    let path = std.path.join(s.path, s.items[index].name)
+    let path = std.path.join(s.items[index].dir, s.items[index].name)
     if !reveal && s.items[index].folder {
         let _ = browse(mut s, path, true)
         return
@@ -95,32 +120,47 @@ priv fn open_item(mut s: State, reveal: bool) needs { std.sys.Fs, std.sys.Proces
     if result is .None { s.notice = "Could not open this item." }
 }
 
-priv fn change(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    if s.review {
-        match move msg {
-            .Cancel => s.review = false
-            .Prompt(t) => s.prompt = move t
-            _ => {}
-        }
+priv fn change(mut s: State, move msg: Msg) needs { BatchMac, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if s.review || !s.panel.is_empty() {
+        panel_event(mut s, move msg)
         return
     }
     match move msg {
+        .Rail => s.rail = !s.rail
+        .Panel(kind) => start_panel(mut s, kind)
+        .FocusPath => start_panel(mut s, "path")
+        .EditLabel(pos) => { choose(mut s, pos); start_panel(mut s, "label") }
+        .View(i) => open_view(mut s, i)
+        .RemoveView(i) => {
+            if i < s.saved.len() {
+                if s.active_view == s.saved[i].title {
+                    s.active_view = ""
+                    if !s.collection.is_empty() {
+                        let dir = s.path.clone()
+                        let _ = browse(mut s, dir, false)
+                    }
+                }
+                if (try s.saved.remove(i)).is_err() { return }
+                persist(mut s)
+            }
+        }
         .Home(suffix) => {
             let target = if suffix.is_empty() { s.home.clone() } else { std.path.join(s.home, suffix) }
             let _ = browse(mut s, target, true)
         }
         .Back => {
             if (try s.back.pop()) is .Ok(prev) {
-                if !browse(mut s, prev, false) { s.back.push(prev.clone()) }
+                if !revisit(mut s, prev) { s.back.push(prev.clone()) }
             }
         }
         .Up => {
-            let target = std.path.parent(s.path) ?? "/"
-            let _ = browse(mut s, target, true)
+            let previous = s.path.clone()
+            let target = std.path.parent(previous) ?? "/"
+            if browse(mut s, target, true) { find_selection(mut s, previous) }
         }
         .Refresh => {
-            let target = s.path.clone()
-            let _ = browse(mut s, target, false)
+            let current = location(s)
+            let _ = revisit(mut s, current)
         }
         .Query(t) => { s.query = move t; filter_rows(mut s) }
         .Select(i) => {
@@ -138,7 +178,7 @@ priv fn change(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process,
         .Sort(k) => {
             s.descending = if k == s.sort { !s.descending } else { k == "Size" }
             s.sort = move k
-            filter_rows(mut s)
+            refilter(mut s)
         }
         .Next => { let pos = (s.page + 1) * PAGE; choose(mut s, pos) }
         .Previous => { if s.page > 0 { let pos = (s.page - 1) * PAGE; choose(mut s, pos) } }
@@ -147,19 +187,22 @@ priv fn change(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process,
             if pos >= 0 { choose(mut s, pos.to_u64()) }
         }
         .Ask => {
-            if !s.busy && !s.visible.is_empty() { s.notice = ""; s.review = true }
+            if !s.busy && !s.visible.is_empty() { s.notice = ""; s.review = true; s.excluded = [] }
         }
-        .Clear => {
-            for row in mut s.items { row.label = "" }
-            s.column = ""
-            s.pending = []
-            s.notice = ""
-            if s.sort == "AI" { s.sort = "Name"; s.descending = false }
-            filter_rows(mut s)
-        }
-        .Cancel => { s.query = ""; s.notice = ""; filter_rows(mut s) }
+        .Clear => start_panel(mut s, "clear")
+        .Cancel => { s.notice = ""; if !s.query.is_empty() { s.query = ""; refilter(mut s) } }
         _ => {}
     }
+}
+
+priv fn clear_labels(mut s: State) needs { std.sys.Fs } {
+    for row in mut s.items { row.label = ""; row.verified = false }
+    remember_labels(mut s)
+    s.column = ""
+    s.pending = []
+    s.notice = ""
+    if s.sort == "AI" { s.sort = "Name"; s.descending = false }
+    filter_rows(mut s)
 }
 
 priv fn has_ext(values: [str], ext: str) -> bool {

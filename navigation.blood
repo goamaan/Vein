@@ -1,0 +1,62 @@
+namespace vein
+
+priv struct Location {
+    path: str, view_name: str, query: str, sort: str, descending: bool, selected_file: str
+}
+
+priv fn location(s: State) -> Location {
+    let file = ""
+    if s.selected < s.visible.len() {
+        let item = s.items[s.visible[s.selected]]
+        file = std.path.join(item.dir, item.name)
+    }
+    Location { path: s.path.clone(), view_name: s.active_view.clone(), query: s.query.clone(),
+        sort: s.sort.clone(), descending: s.descending, selected_file: move file }
+}
+
+priv fn find_selection(mut s: State, path: str) {
+    if path.is_empty() { return }
+    for i in 0..s.visible.len() {
+        let item = s.items[s.visible[i]]
+        if std.path.join(item.dir, item.name) == path { choose(mut s, i); return }
+    }
+}
+
+priv fn revisit(mut s: State, loc: Location) -> bool needs { std.sys.Fs } {
+    let loaded = for i in 0..s.saved.len() {
+        if loc.view_name == s.saved[i].title {
+            if !load_view(mut s, i, false) { return false }
+            break true
+        }
+    } else { false }
+    if !loaded && !browse(mut s, loc.path, false) { return false }
+    s.query = loc.query.clone()
+    s.sort = loc.sort.clone()
+    s.descending = loc.descending
+    filter_rows(mut s)
+    find_selection(mut s, loc.selected_file)
+    true
+}
+
+// Quick Look has a dedicated worker. Closing its preview window reaps the child.
+// Closing Vein interrupts the short polling loop even if the preview stays open.
+priv fn previews(paths: std.sync.Channel<str>) needs { std.sys.Process } {
+    loop {
+        let .Ok(path) = try paths.recv() else { break }
+        let cmd = std.sys.command("/usr/bin/qlmanage")
+        cmd.args = ["-p", path.clone()]
+        let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
+        let .Ok(child) = try std.sys.spawn_io(cmd, opts) else { continue }
+        loop {
+            if paths.is_closed() || paths.len() > 0 || std.tasks.scope_cancelled() {
+                child.abort()
+                break
+            }
+            match try child.wait_within(100_000_000) {
+                .Ok(.None) => {}
+                .Ok(.Some(_)) => { if (try child.close_exit()).is_err() { break }; break }
+                .Err(_) => { child.abort(); break }
+            }
+        }
+    }
+}

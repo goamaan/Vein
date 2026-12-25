@@ -7,8 +7,29 @@ priv struct Entry {
     bytes: u64 = 0
     folder: bool = false
     label: str = ""
+    dir: str = ""
+    identity: str = ""
+    text: str = ""
+    search: str = ""
+    verified: bool = false
+    version: str = ""
 }
 priv struct State {
+    rail: bool = true
+    panel: str = ""
+    saved: Vec<Saved> = []
+    collection: str = ""
+    active_view: str = ""
+    working: str = ""
+    provider: Provider = Provider {}
+    draft: Provider = Provider {}
+    status: str = ""
+    edit: str = ""
+    extra: str = ""
+    store: str = ""
+    cache: Map<str, Annotation> = Map.new()
+    batch: Batch = Batch {}
+    excluded: Vec<u64> = []
     home: str
     path: str
     items: Vec<Entry> = []
@@ -25,20 +46,36 @@ priv struct State {
     column: str = ""
     busy: bool = false
     pending: Vec<u64> = []
-    back: Vec<str> = []
+    back: Vec<Location> = []
+    library_error: bool = false
 }
 priv enum Msg {
+    ScopeAll(bool), Find, FocusPath, EditLabel(u64), RemoveView(u64), Panel(str), View(u64), Rail, Look,
+    Edit(str), Extra(str), Model(str), Fast, Binary(str), Probe, Toggle(u64), Execute,
     Home(str), Back, Up, Refresh, Query(str), Select(u64), Open, Reveal,
     Sort(str), Next, Previous, Step(i64), Ask, Prompt(str), Submit, Cancel, Clear, Poll
 }
 
 
-priv struct Job { question: str, names: Vec<str> }
+priv struct Job {
+    kind: str = "ai", question: str = "", names: Vec<str> = [], dir: str = "", provider: Provider = Provider {}
+}
+priv struct Reply {
+    kind: str, answer: Answer = Answer {}, status: str = "", evidence: Vec<Evidence> = []
+}
 
-priv fn worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Vec<str>>) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+priv fn worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     loop {
         let .Ok(job) = try jobs.recv() else { break }
-        let _ = replies.send(ask_codex(job.question, job.names))
+        let reply = Reply { kind: job.kind.clone() }
+        if job.kind == "probe" { reply.status = provider_status(job.provider) }
+        else if job.kind == "ai" {
+            reply.answer = classify(job.provider, job.question, job.names)
+        } else {
+            reply.evidence = inspect_files(job.dir, job.names, job.kind == "compare")
+        }
+        if std.tasks.scope_cancelled() { break }
+        let _ = replies.send(move reply)
     }
 }
 
@@ -51,15 +88,18 @@ priv fn prepare(mut s: State) -> Job {
     let end = std.num.min(start + PAGE, s.visible.len())
     for pos in start..end {
         let index = s.visible[pos]
+        if s.excluded.contains(pos) { continue }
         names.push(s.items[index].name.clone())
         s.pending.push(index)
     }
-    s.review = false
+    let kind = if s.review { "ai" } else if s.panel.is_empty() { "ai" } else { s.panel.clone() }
+    close_panel(mut s)
     s.busy = true
-    Job { question: s.prompt.clone(), names: move names }
+    Job { kind, provider: s.provider.clone(), dir: s.path.clone(), question: s.prompt.clone(), names: move names }
 }
 
 priv fn accept(mut s: State, labels: Vec<str>) {
+    s.working = ""
     s.busy = false
     if s.pending.is_empty() { return }
     if s.pending.len() != labels.len() {
@@ -68,34 +108,126 @@ priv fn accept(mut s: State, labels: Vec<str>) {
         return
     }
     if s.column != s.prompt {
-        for row in mut s.items { row.label = "" }
+        for row in mut s.items { row.label = ""; row.verified = false }
     }
     s.column = s.prompt.clone()
     for i in 0..labels.len() {
         let id = s.pending[i]
-        s.items[id].label = labels[i].clone()
+        if !s.items[id].verified { s.items[id].label = labels[i].clone() }
     }
     s.pending = []
     s.notice = "Inferred from names. Verify before relying on these labels."
-    if s.sort == "AI" || !s.query.is_empty() { filter_rows(mut s) }
+    if s.sort == "AI" || !s.query.is_empty() { refilter(mut s) }
 }
 
-priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Vec<str>>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    if !(msg is .Select(_)) { s.last_click = 0 }
+priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, paths: std.sync.Channel<str>) needs { BatchMac, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if !(msg is .Select(_)) && !(msg is .Poll) { s.last_click = 0 }
+    let focus_row = (msg is .Back) || (msg is .Refresh) || (msg is .Up) || (msg is .Sort(_)) || (msg is .Step(_)) || (msg is .Next) || (msg is .Previous)
+    let focus_form = (msg is .Ask) || (msg is .FocusPath) || (msg is .Panel(_)) || (msg is .EditLabel(_))
     match move msg {
+        .Find => cmds.focus(search_id())
         .Submit => {
-            if !s.review || s.busy || s.prompt.trim().is_empty() || s.visible.is_empty() { return }
+            if s.busy || (!s.review && s.panel != "index" && s.panel != "compare") { return }
+            if s.review && (s.prompt.trim().is_empty() || s.prompt.len() > 4096) { return }
+            if scope_count(s) == 0 { return }
             let job = prepare(mut s)
-            if jobs.try_send(move job) is .Ok(_) {
-                cmds.after(std.time.millis(160), .Poll)
-            } else { accept(mut s, []) }
+            enqueue(mut s, move job, mut cmds, jobs)
+        }
+        .Probe => {
+            if s.busy { return }
+            let job = Job { kind: "probe", provider: s.draft.clone() }
+            s.status = "Checking local CLI…"
+            enqueue(mut s, move job, mut cmds, jobs)
+        }
+        .Look => {
+            if s.selected >= s.visible.len() { return }
+            let row = s.items[s.visible[s.selected]]
+            if paths.try_send(std.path.join(row.dir, row.name)) is .Err(_) { s.notice = "Quick Look is opening. Try again shortly." }
         }
         .Poll => {
-            if replies.try_recv() is .Ok(labels) { accept(mut s, labels) }
-            else if s.busy { cmds.after(std.time.millis(160), .Poll) }
+            if replies.try_recv() is .Ok(reply) { complete(mut s, reply) }
+            else if s.busy { cmds.after(std.time.millis(100), .Poll) }
         }
         other => change(mut s, move other)
     }
+    let browser = ui.key("vein").child("browser")
+    if focus_row && !s.visible.is_empty() {
+        let first = s.page * PAGE
+        cmds.focus(browser.child("rows-$first").index(s.selected))
+    }
+    if focus_form {
+        if s.review { cmds.focus(browser.child("panel-ai").child("prompt")) }
+        else if has_ext(["saved", "label", "organize", "path"], s.panel) {
+            cmds.focus(browser.child("panel-${s.panel}").child("edit"))
+        }
+    }
+}
+
+priv fn enqueue(mut s: State, move job: Job, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Job>) {
+    s.working = match job.kind {
+        "index" => "Reading text…"
+        "compare" => "Comparing…"
+        "probe" => "Checking…"
+        _ => "Labeling…"
+    }
+    s.busy = true
+    if jobs.try_send(move job) is .Ok(_) { cmds.after(std.time.millis(100), .Poll) }
+    else { s.notice = "Worker unavailable"; s.busy = false; s.working = ""; s.pending = [] }
+}
+
+priv fn complete(mut s: State, reply: Reply) needs { std.sys.Fs } {
+    s.working = ""
+    s.busy = false
+    if reply.kind == "probe" {
+        if s.panel == "settings" { s.status = reply.status.clone() }
+        return
+    }
+    if s.pending.is_empty() { s.notice = "Folder changed. Results discarded."; return }
+    for id in s.pending {
+        let row = s.items[id]
+        if !row.identity.is_empty() && row.identity != entry_identity(std.path.join(row.dir, row.name)) {
+            s.pending = []
+            s.notice = "Files changed while working. Refresh the folder and try again."
+            return
+        }
+    }
+    if reply.kind == "ai" {
+        if s.pending.len() == reply.answer.labels.len() && s.column != s.prompt {
+            // Explicit column replacement also drops stale labels outside this page.
+            for row in s.items {
+                if s.cache.get_view(annotation_key(row)) is .Some(tag) {
+                    if tag.question == s.column { let _ = s.cache.remove(annotation_key(row)) }
+                }
+            }
+        }
+        accept(mut s, reply.answer.labels)
+        if !reply.answer.error.is_empty() { s.notice = reply.answer.error.clone() }
+        else { remember_labels(mut s) }
+        return
+    }
+    if reply.evidence.len() != s.pending.len() {
+        s.notice = "No results available."
+        s.pending = []
+        return
+    }
+    let found: u64 = 0
+    let compare_only = reply.kind == "compare"
+    if compare_only { for row in mut s.items { row.version = "" } }
+    for i in 0..s.pending.len() {
+        let id = s.pending[i]
+        if compare_only {
+            s.items[id].version = reply.evidence[i].version.clone()
+            if !s.items[id].version.is_empty() { found += 1 }
+        } else {
+            s.items[id].text = std.text.lower(reply.evidence[i].text)
+            if !s.items[id].text.is_empty() { found += 1 }
+        }
+    }
+    let total = s.pending.len()
+    s.pending = []
+    s.notice = if compare_only { "$found of $total items grouped. Filter by group to compare." }
+        else { "Found text in $found of $total items. Filter to search it until you leave this folder." }
+    refilter(mut s)
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
@@ -103,25 +235,32 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
     let args = std.os.args()
     let start = if args.len() > 0 && args[0].starts_with("/") { args[0].clone() } else { home.clone() }
     let state = State { home: home.clone(), path: home.clone() }
+    load_library(mut state)
     let _ = browse(mut state, start, false)
+    if state.store.is_empty() || state.library_error { state.notice = "Local library unavailable. Settings and labels will not be saved." }
     provide { ui.WindowHost, std.tasks.PoolTasks } {
         let jobs = std.sync.Channel.new<Job>(1)
-        let replies = std.sync.Channel.new<Vec<str>>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        let paths = std.sync.Channel.new<str>(1)
         let code = scope {
+            let viewer = fork { provide { std.sys.SystemProcess } { previews(paths) } }
             let task = fork {
                 let env = std.sys.EnvMap.from([("HOME", home.clone())]) ?? std.sys.EnvMap.empty()
                 provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Env.Fixed(move env) } { worker(jobs, replies) }
             }
-            let result = ui.run("Vein", 1090.0, 700.0, move state, draw, |mut s, move msg, move cmds| {
-                provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
-                    update(mut s, move msg, mut cmds, jobs, replies)
+            let result = ui.run("Vein", 1180.0, 760.0, move state, draw, |mut s, move msg, move cmds| {
+                provide { BatchMac, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+                    update(mut s, move msg, mut cmds, jobs, replies, paths)
                 }
                 move cmds
             })
+            paths.close()
+            std.tasks.Task.cancel(move viewer)
             jobs.close()
-            std.tasks.Task.join_ok(move task)
+            std.tasks.Task.cancel(move task)
             result
         }
+        std.sync.Channel.release(move paths)
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move replies)
         code

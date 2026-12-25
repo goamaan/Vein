@@ -1,0 +1,154 @@
+namespace vein
+
+priv fn scope_end(s: State) -> u64 { std.num.min((s.page + 1) * PAGE, s.visible.len()) }
+priv fn scope_count(s: State) -> u64 {
+    let n: u64 = 0
+    for i in s.page * PAGE..scope_end(s) { if !s.excluded.contains(i) { n += 1 } }
+    n
+}
+priv fn journal(s: State) -> str { std.path.join(s.store, "changes.json") }
+
+priv fn close_panel(mut s: State) {
+    s.panel = ""
+    s.review = false
+    s.edit = ""
+    s.extra = ""
+    s.status = ""
+    s.excluded = []
+    s.batch = Batch {}
+}
+
+priv fn start_panel(mut s: State, name: str) needs { std.sys.Fs } {
+    if s.busy && name != "path" && name != "saved" { s.notice = "Wait for the current task to finish."; return }
+    if name == "label" && s.selected >= s.visible.len() { return }
+    if !s.collection.is_empty() && has_ext(["compare", "index", "organize"], name) {
+        s.notice = "Open a single folder to work with files on disk."
+        return
+    }
+    if (name == "organize" || name == "undo") && s.store.is_empty() {
+        s.notice = "Changes require a writable local history folder."
+        return
+    }
+    close_panel(mut s)
+    s.notice = ""
+    s.panel = name.clone()
+    match name {
+        "label" => s.edit = s.items[s.visible[s.selected]].label.clone()
+        "settings" => s.draft = s.provider.clone()
+        "path" => s.edit = s.path.clone()
+        "saved" => s.edit = if s.query.is_empty() { std.path.file_name(s.path) ?? "My files" } else { s.query.clone() }
+        "undo" => s.batch = undo_preview(journal(s))
+        "index" | "compare" | "organize" => {
+            for pos in s.page * PAGE..scope_end(s) {
+                let row = s.items[s.visible[pos]]
+                if row.folder || row.kind == "Link" || (name == "organize" && pos != s.selected) { s.excluded.push(pos) }
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn toggle_row(mut s: State, pos: u64) {
+    if s.panel == "preview" {
+        if pos < s.batch.rows.len() && s.batch.rows[pos].issue.is_empty() {
+            let yes = !s.batch.rows[pos].enabled
+            s.batch.rows[pos].enabled = yes
+        }
+        return
+    }
+    if pos < s.page * PAGE || pos >= scope_end(s) { return }
+    for i in 0..s.excluded.len() {
+        if s.excluded[i] == pos { if (try s.excluded.remove(i)).is_err() { s.status = "Selection changed. Review again." }; return }
+    }
+    s.excluded.push(pos)
+}
+
+priv fn execute_panel(mut s: State) needs { BatchMac, std.sys.Fs } {
+    let input = s.edit.trim()
+    match s.panel {
+        "clear" => clear_labels(mut s)
+        "path" => {
+            let target = resolve_folder(s.home, input)
+            if target.is_empty() || !browse(mut s, target, true) { s.status = "Enter a readable absolute folder path."; return }
+        }
+        "label" => {
+            if !codex_label_valid(input) { s.status = "Use a label of 1–40 printable characters."; return }
+            let idx = s.visible[s.selected]
+            s.items[idx].label = input.clone()
+            s.items[idx].verified = true
+            if s.column.is_empty() { s.column = "Label"; s.prompt = "Label" }
+            remember_labels(mut s)
+            filter_rows(mut s)
+            for pos in 0..s.visible.len() { if s.visible[pos] == idx { choose(mut s, pos); break } }
+        }
+        "settings" => {
+            if !s.draft.custom.is_empty() && !s.draft.custom.starts_with("/") {
+                s.status = "Use an absolute path, or leave it empty for automatic discovery."
+                return
+            }
+            s.provider = s.draft.clone()
+            persist(mut s)
+        }
+        "saved" => {
+            if !codex_label_valid(input) { s.status = "Choose a name of 1–40 printable characters."; return }
+            for v in s.saved { if v.title == input { s.status = "That name is already in use."; return } }
+            let other = resolve_folder(s.home, s.extra)
+            if !s.extra.trim().is_empty() && (other.is_empty() || other == s.path || (try std.sys.Fs.list(other)).is_err()) {
+                s.status = "Choose a different readable folder, or leave the second path empty."
+                return
+            }
+            s.saved.push(Saved { title: input.clone(), path: s.path.clone(), query: s.query.clone(), other, sort: s.sort.clone(), descending: s.descending })
+            s.rail = true
+            persist(mut s)
+        }
+        "organize" => {
+            let names: Vec<str> = []
+            for pos in s.page * PAGE..scope_end(s) {
+                if !s.excluded.contains(pos) { names.push(s.items[s.visible[pos]].name.clone()) }
+            }
+            if names.is_empty() { s.status = "Choose at least one file."; return }
+            s.batch = plan_changes(s.path, names, s.edit, s.extra)
+            if s.batch.rows.is_empty() { s.status = s.batch.note.clone(); return }
+            s.panel = "preview"
+            s.status = ""
+            return
+        }
+        "preview" | "undo" => {
+            if s.store.is_empty() || s.batch.rows.is_empty() { return }
+            let file = journal(s)
+            let result = if s.panel == "preview" { apply_changes(mut s.batch, file) } else { undo_reviewed(s.batch, file) }
+            migrate_labels(mut s)
+            let here = location(s)
+            let _ = revisit(mut s, here)
+            s.notice = result.clone()
+        }
+        _ => {}
+    }
+    close_panel(mut s)
+}
+
+priv fn panel_event(mut s: State, move msg: Msg) needs { BatchMac, std.sys.Fs } {
+    match move msg {
+        .Cancel => close_panel(mut s)
+        .Prompt(t) => s.prompt = move t
+        .Edit(t) => s.edit = move t
+        .Extra(t) => s.extra = move t
+        .Model(model) => {
+            if (s.draft.model == "haiku") != (model == "haiku") { s.draft.custom = "" }
+            s.draft.model = move model
+            s.status = ""
+        }
+        .Fast => s.draft.fast = !s.draft.fast
+        .Binary(t) => { s.draft.custom = move t; s.status = "" }
+        .ScopeAll(include) => {
+            s.excluded = []
+            for pos in s.page * PAGE..scope_end(s) {
+                let item = s.items[s.visible[pos]]
+                if !include || (!s.review && (item.folder || item.kind == "Link")) { s.excluded.push(pos) }
+            }
+        }
+        .Toggle(pos) => toggle_row(mut s, pos)
+        .Execute => execute_panel(mut s)
+        _ => {}
+    }
+}

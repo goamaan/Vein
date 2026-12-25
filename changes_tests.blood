@@ -1,0 +1,127 @@
+namespace vein
+
+test "batch prefix and subfolder honor exclusions and survive reload" {
+    provide { std.sys.Host, BatchMac } {
+        let t = std.r#test.TempDir.with_prefix("vein-batch")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.sys.Fs.resolve(t.path())?
+        let journal = "$dir/undo"
+        std.sys.Fs.make_dir_all("$dir/Done")?
+        std.sys.write_text("$dir/a", "first")?
+        std.sys.write_text("$dir/b", "second")?
+        let b = plan_changes(dir, ["a", "b"], "旅行 ", "Done")
+        assert b.rows.len() == 2 && b.rows[0].enabled
+        b.rows[1].enabled = false
+        assert apply_changes(mut b, journal) == "Changed 1. Undo available."
+        assert std.sys.Fs.read_text("$dir/Done/旅行 a")? == "first"
+        assert std.sys.Fs.read_text("$dir/b")? == "second"
+        let preview = undo_preview(journal)
+        assert preview.rows.len() == 1 && preview.rows[0].after == "a"
+        assert undo_changes(journal) == "Restored 1."
+        assert std.sys.Fs.read_text("$dir/a")? == "first"
+        assert undo_preview(journal).rows.is_empty()
+    }
+}
+
+test "batch rejects bad components, symlinks, folders and occupied names" {
+    provide { std.sys.Host, BatchMac } {
+        let t = std.r#test.TempDir.with_prefix("vein-links")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.sys.Fs.resolve(t.path())?
+        std.sys.write_text("$dir/a", "text")?
+        std.sys.Fs.make_dir_all("$dir/Real")?
+        std.sys.Fs.symlink("$dir/Real", "$dir/Link")?
+        std.sys.Fs.symlink("$dir/a", "$dir/s")?
+        std.sys.Fs.symlink("$dir/missing", "$dir/p-a")?
+        let b = plan_changes(dir, ["../a", "s", "Real", "a", "a", "a\0z"], "p-", "")
+        assert b.rows.len() == 6
+        for row in b.rows { assert !row.enabled && !row.issue.is_empty() }
+        assert plan_changes(dir, ["a"], "", "Link").rows.is_empty()
+        assert plan_changes(dir, ["a"], "", "../Real").rows.is_empty()
+        assert plan_changes(dir, ["a"], "", "Missing").rows.is_empty()
+        assert plan_changes(dir, ["a"], "", "").rows.is_empty()
+        assert !plan_changes(dir, ["a"], "../", "").rows[0].enabled
+        assert apply_changes(mut b, "$dir/undo") == "No files selected."
+        assert std.sys.Fs.read_text("$dir/a")? == "text"
+    }
+}
+
+test "batch preflights every selected row before changing anything" {
+    provide { std.sys.Host, BatchMac } {
+        let t = std.r#test.TempDir.with_prefix("vein-conflict")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.sys.Fs.resolve(t.path())?
+        std.sys.write_text("$dir/a", "a")?
+        std.sys.write_text("$dir/b", "b")?
+        let b = plan_changes(dir, ["a", "b"], "p-", "")
+        std.sys.write_text("$dir/b", "B")?
+        assert apply_changes(mut b, "$dir/undo").contains("Review again")
+        assert !std.sys.Fs.exists("$dir/p-a")?
+        let retry = plan_changes(dir, ["a", "b"], "p-", "")
+        std.sys.write_text("$dir/p-b", "occupied")?
+        assert apply_changes(mut retry, "$dir/undo").contains("Review again")
+        assert std.sys.Fs.read_text("$dir/p-b")? == "occupied"
+        assert !std.sys.Fs.exists("$dir/p-a")?
+        assert !std.sys.Fs.exists("$dir/undo")?
+    }
+}
+
+test "undo refuses a new original or replaced destination" {
+    provide { std.sys.Host, BatchMac } {
+        let t = std.r#test.TempDir.with_prefix("vein-undo")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.sys.Fs.resolve(t.path())?
+        let journal = "$dir/undo"
+        std.sys.Fs.make_dir_all("$dir/Done")?
+        std.sys.write_text("$dir/a", "a")?
+        let b = plan_changes(dir, ["a"], "", "Done")
+        assert apply_changes(mut b, journal).starts_with("Changed")
+        std.sys.write_text("$dir/a", "occupied")?
+        assert undo_changes(journal).starts_with("Undo blocked")
+        assert std.sys.Fs.read_text("$dir/a")? == "occupied"
+        std.sys.Fs.remove("$dir/a")?
+        std.sys.write_text("$dir/Done/a", "different")?
+        assert undo_changes(journal).starts_with("Undo blocked")
+        assert std.sys.Fs.read_text("$dir/Done/a")? == "different"
+        assert !std.sys.Fs.exists("$dir/a")?
+    }
+}
+
+test "interrupted batch restores only completed renames" {
+    provide { std.sys.Host, BatchMac } {
+        let t = std.r#test.TempDir.with_prefix("vein-interrupt")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.sys.Fs.resolve(t.path())?
+        let journal = "$dir/undo"
+        std.sys.write_text("$dir/a", "a")?
+        std.sys.write_text("$dir/b", "b")?
+        let b = plan_changes(dir, ["a", "b"], "p-", "")
+        assert save_batch(journal, b)
+        assert move_change(b, b.rows[0])
+        assert undo_preview(journal).rows.len() == 1
+        assert undo_changes(journal) == "Restored 1."
+        assert std.sys.Fs.read_text("$dir/a")? == "a"
+        assert std.sys.Fs.read_text("$dir/b")? == "b"
+        assert !std.sys.Fs.exists("$dir/p-a")?
+    }
+}
+
+test "undo confirmation is bound to the reviewed batch" {
+    provide { std.sys.Host, BatchMac } {
+        let t = std.r#test.TempDir.with_prefix("vein-review")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.sys.Fs.resolve(t.path())?
+        let journal = "$dir/undo"
+        std.sys.write_text("$dir/a", "a")?
+        std.sys.write_text("$dir/b", "b")?
+        let first = plan_changes(dir, ["a"], "p-", "")
+        let second = plan_changes(dir, ["b"], "p-", "")
+        assert apply_changes(mut first, journal).starts_with("Changed")
+        let review = undo_preview(journal)
+        assert apply_changes(mut second, journal).starts_with("Changed")
+        assert undo_reviewed(review, journal).contains("Review again")
+        assert std.sys.Fs.exists("$dir/p-b")?
+        assert undo_changes(journal) == "Restored 1."
+        assert std.sys.Fs.exists("$dir/p-a")?
+    }
+}

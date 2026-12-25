@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs>
+ <linearGradient id="panel" x2="0" y2="1"><stop stop-color="#393841"/><stop offset="1" stop-color="#111014"/></linearGradient>
+ <linearGradient id="red" x1=".2" x2=".68" y2="1"><stop stop-color="#ff8090"/><stop offset=".42" stop-color="#f73858"/><stop offset=".84" stop-color="#bf093b"/><stop offset="1" stop-color="#880a31"/></linearGradient>
+ <linearGradient id="fold" x2=".35" y2="1"><stop stop-color="#ff9c9d"/><stop offset="1" stop-color="#fa2147"/></linearGradient>
+</defs>
+<rect x="92" y="104" width="840" height="840" rx="197" fill="#000" opacity=".17"/>
+<rect x="94" y="94" width="836" height="836" rx="195" fill="url(#panel)" stroke="#56535b" stroke-width="4"/>
+<path d="M512 197 C550 259 741 476 741 605 A229 229 0 1 1 283 605 C283 476 474 259 512 197" fill="#04020a" opacity=".38"/>
+<path d="M512 177 C572 276 754 473 754 585 A242 242 0 1 1 270 585 C270 473 452 276 512 177" fill="url(#red)"/>
+<path d="M512 177 C530 370 329 451 270 585 C270 473 452 276 512 177" fill="url(#fold)"/>
+<path d="M270 585 Q361 573 411 633 L514 747 Q529 578 711 418 L665 348 Q536 468 481 598 Q402 508 293 491 Q270 541 270 585" fill="#201621"/>
+<path d="M754 585 Q737 706 538 826 Q754 800 754 585" fill="#ff6176" opacity=".7"/>
+</svg>

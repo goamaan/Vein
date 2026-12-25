@@ -1,7 +1,8 @@
 .PHONY: app check run
 
 app:
-	mkdir -p dist/Vein.app/Contents/MacOS
+	mkdir -p dist/Vein.app/Contents/MacOS dist/Vein.app/Contents/Resources
+	cp assets/Vein.icns dist/Vein.app/Contents/Resources/
 	plutil -lint Info.plist
 	cp Info.plist dist/Vein.app/Contents/
 	blood build -o dist/Vein.app/Contents/MacOS/Vein

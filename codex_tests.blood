@@ -37,7 +37,7 @@ test "Codex encodes reviewed names as JSON data and refuses paths and extra rows
 }
 
 test "Codex transport uses bounded direct stdin and checks exit status" {
-    let cmd = codex_command("/bin/cat", "/fake")
+    let cmd = inference_command(Provider {}, "/bin/cat", "/fake")
     assert cmd.cwd == "/"
     assert cmd.args.contains("--ignore-user-config")
     assert cmd.args.contains("--no-read-memories")
@@ -48,29 +48,32 @@ test "Codex transport uses bounded direct stdin and checks exit status" {
     assert flags.contains("--web-search disabled")
     assert flags.contains("-s read-only")
     assert flags.ends_with(" -")
-    assert cmd.stderr is .Null
+    assert flags.contains("--model gpt-6.2-sol --effort low")
+    assert flags.contains("--service-tier fast")
     assert cmd.timeout_ns > 0
     cmd.args = []
     provide { std.sys.SystemProcess } {
-        assert codex_pipe(cmd, "synthetic\n")? == "synthetic\n"
+        assert provider_pipe(cmd, "synthetic\n")?.stdout == "synthetic\n"
         cmd.program = "/usr/bin/false"
-        assert codex_pipe(cmd, "synthetic")?.is_empty()
+        assert provider_pipe(cmd, "")?.status is .Code { code: 1 }
     }
 }
 
 test "Codex fails closed without an installed executable" {
     provide { std.sys.MemFs, std.sys.SystemEnv, std.sys.Process.Test } {
-        assert ask_codex("type?", ["synthetic.txt"]).is_empty()
+        let answer = classify(Provider {}, "type?", ["synthetic.txt"])
+        assert answer.labels.is_empty()
+        assert answer.error.contains("not found")
     }
 }
 
 test "Codex transport reaps an unresponsive child" {
-    let cmd = codex_command("/bin/sleep", "/fake")
+    let cmd = inference_command(Provider {}, "/bin/sleep", "/fake")
     cmd.args = ["2"]
     cmd.timeout_ns = 100_000_000
     provide { std.sys.SystemProcess } {
         let timed_out = try {
-            let _ = codex_pipe(cmd, "synthetic")?
+            let _ = provider_pipe(cmd, "synthetic")?
             false
         } catch {
             std.sys.IoError { kind, .. } => kind == .TimedOut
@@ -78,4 +81,52 @@ test "Codex transport reaps an unresponsive child" {
         }
         assert timed_out
     }
+}
+
+test "Claude uses Haiku without built-in tools or session persistence" {
+    let cmd = inference_command(Provider { model: "haiku" }, "/fake/claude", "/Users/test")
+    let flags = std.text.join(cmd.args, " ")
+    assert flags.contains("--model haiku --effort low")
+    assert flags.contains("--tools  --disable-slash-commands")
+    assert cmd.args.contains("--no-session-persistence")
+    assert cmd.args.contains("--strict-mcp-config")
+    assert cmd.args.contains("--restricted")
+    assert cmd.args.contains("--safe-mode")
+    assert !cmd.args.contains("--bare")
+    assert cmd.cwd == "/"
+    let .Some(env) = cmd.env else { assert false; return }
+    assert env.contains("USER=test")
+}
+
+test "Provider settings round trip and honor Terra without fast tier" {
+    let p = Provider { model: "gpt-6.1-terra", fast: false, custom: "/path with spaces/codex" }
+    let saved = std.json.decode<Provider>(std.json.encode(p))?
+    let cmd = inference_command(saved, saved.custom, "/Users/test")
+    assert cmd.program == p.custom
+    assert cmd.args.contains(p.model)
+    assert !cmd.args.contains("--service-tier")
+}
+
+test "Custom CLI paths must be absolute and never fall back to auto-detection" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/Users/test/.local/bin")?
+        std.sys.Fs.symlink("/missing", "/Users/test/.local/bin/codex")?
+        std.sys.Fs.make_dir_all("/opt/homebrew/bin")?
+        std.sys.write_text("/opt/homebrew/bin/codex", "")?
+        assert provider_path(Provider {}, "/Users/test") == "/opt/homebrew/bin/codex"
+        assert provider_path(Provider { custom: "codex" }, "/Users/test").is_empty()
+        assert provider_path(Provider { custom: "/missing" }, "/Users/test").is_empty()
+    }
+}
+
+test "Provider diagnostics exclude account details and reject API-key logins" {
+    let out = std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "Logged in using ChatGPT\n" }
+    assert login_result(Provider {}, out).is_empty()
+    out.stderr = "Logged in using an API key: synthetic-key"
+    assert login_result(Provider {}, out) == "Sign in with ChatGPT using codex login."
+    let claude = Provider { model: "haiku" }
+    out.stdout = "{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"email\":\"example@example.invalid\"}"
+    assert login_result(claude, out).is_empty()
+    out.stdout = "{\"loggedIn\":true,\"authMethod\":\"api_key\"}"
+    assert login_result(claude, out) == "Sign in with Claude using claude auth login."
 }

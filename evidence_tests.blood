@@ -1,0 +1,94 @@
+namespace vein
+
+test "local evidence distinguishes revisions from verified copies" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/demo")?
+        std.sys.write_text("/demo/Atlas v1.md", "one")?
+        std.sys.write_text("/demo/Atlas v2.md", "two")?
+        std.sys.write_text("/demo/Atlas final.md", "last")?
+        std.sys.write_text("/demo/unrelated.txt", "one")?
+        let rows = inspect_files("/demo", ["Atlas v1.md", "Atlas v2.md", "Atlas final.md", "unrelated.txt"], true)
+        assert rows[0].version == "Exact copy · 1"
+        assert rows[3].version == rows[0].version
+        assert rows[1].version == "Revision · Atlas"
+        assert rows[2].version == rows[1].version
+        assert rows[1].text.is_empty()
+    }
+}
+
+test "local evidence reads only selected text and keeps results aligned" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/demo/folder.txt")?
+        std.sys.write_text("/outside.md", "hidden")?
+        std.sys.Fs.symlink("/outside.md", "/demo/link.md")?
+        std.sys.write_text("/demo/draft.MD", "旅行 notes")?
+        std.sys.write_text("/demo/test.txt", "local only")?
+        std.sys.write_text("/demo/data.bin", "binary")?
+        let names: Vec<str> = ["draft.MD", "test.txt", "../outside.md", "folder.txt", "missing", "data.bin", "test.txt\0", "link.md"]
+        let rows = inspect_files("/demo", names, false)
+        assert rows.len() == names.len()
+        assert rows[0].text == "旅行 notes" && rows[0].version.is_empty()
+        assert rows[1].text == "local only"
+        for i in 2..rows.len() { assert rows[i].text.is_empty() }
+        let many = Vec.filled<str>(33, "test.txt")
+        let limited = inspect_files("/demo", many, false)
+        assert limited[31].text == "local only" && limited[32].text.is_empty()
+    }
+}
+
+test "local evidence checks bytes after the first block and truncates on a UTF-8 boundary" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/demo")?
+        let prefix = std.text.from_utf8(Vec.filled<u8>(65535, 97))?
+        std.sys.write_text("/demo/a.txt", "${prefix}旅行a")?
+        std.sys.write_text("/demo/b.txt", "${prefix}旅行b")?
+        let rows = inspect_files("/demo", ["a.txt", "b.txt"], true)
+        assert rows[0].version.is_empty() && rows[1].version.is_empty()
+        let text = inspect_files("/demo", ["a.txt"], false)
+        assert text[0].text == prefix
+    }
+}
+
+test "local evidence recognizes synthetic screenshot and PDF text on macOS" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in(std.sys.Fs.resolve(".blood")?, "vein-ocr")?
+        defer dir.close_quiet()
+        let cmd = std.sys.command("/usr/bin/osascript")
+        let draw = """
+            ObjC.import("AppKit")
+            function run(args) {
+                const label = "ATLAS PROJECT 4826"
+                const font = $.NSFont.systemFontOfSize(64)
+                const frame = $.NSMakeRect(0, 0, 960, 160)
+                const image = $.NSImage.alloc.initWithSize(frame.size)
+                image.lockFocus
+                $.NSColor.whiteColor.set
+                $.NSRectFill(frame)
+                const attrs = $.NSMutableDictionary.dictionary
+                attrs.setObjectForKey(font, $.NSFontAttributeName)
+                $(label).drawAtPointWithAttributes($.NSMakePoint(40, 48), attrs)
+                image.unlockFocus
+                const bitmap = $.NSBitmapImageRep.imageRepWithData(image.TIFFRepresentation)
+                bitmap.representationUsingTypeProperties(4, $.NSDictionary.dictionary).writeToFileAtomically(args[0], true)
+                const view = $.NSTextView.alloc.initWithFrame(frame)
+                view.string = label
+                view.font = font
+                view.dataWithPDFInsideRect(frame).writeToFileAtomically(args[1], true)
+            }
+            """
+        cmd.args = ["-l", "JavaScript", "-e", draw, dir.join("screen 'shot'.png")?, dir.join("letter.pdf")?]
+        cmd.timeout_ns = 8_000_000_000
+        let out = std.sys.Process.run(cmd)?
+        assert out.status is .Code { code: 0 }
+        let rows = inspect_files(dir.path(), ["screen 'shot'.png", "letter.pdf"], false)
+        assert rows[0].text.contains("ATLAS")
+        assert rows[1].text.contains("PROJECT 4826")
+    }
+}
+
+test "revision patterns preserve dates and remove explicit version suffixes" {
+    assert revision_base("Atlas - FINAL copy 2.pdf") == "Atlas"
+    assert revision_base("Atlas_rev3.pdf") == "Atlas"
+    assert revision_base("Atlas (1).pdf") == "Atlas"
+    assert revision_base("Report 2026.pdf") == "Report 2026"
+}

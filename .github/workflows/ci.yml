@@ -16,7 +16,8 @@ concurrency:
 
 jobs:
   check:
-    # A conversion back to draft cancels the previous run without booking a Mac.
+    # A skipped draft must never report success under the protected job name.
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'draft' || 'check' }}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-15
     timeout-minutes: 30

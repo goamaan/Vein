@@ -3,7 +3,7 @@
 # Keep the driver, instrumentation and fixtures out of the shipped executable.
 set -euo pipefail
 name=$1
-[[ "$name" == replay ]] || exit 1
+[[ "$name" == replay || "$name" == budgets ]] || exit 1
 mkdir -p "dist/$name/.blood"
 dir=$(cd "dist/$name" && pwd -P)
 [[ "$dir" == "$(pwd -P)/dist/$name" ]] || exit 1

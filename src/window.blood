@@ -652,8 +652,9 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 toolbar(s, mut v, whole, rail)
                 tab_strip(s, mut v, whole)
                 vein_line(s, mut v, whole)
+                trash_strip(s, mut v, whole)
                 v.row("body", ui.Box { h: .Fill }) { mut v =>
-                    v.col("main", ui.Box { w: .Fixed(width), h: .Fill }) { mut v => trash_strip(s, mut v, width); table(s, mut v, width, page) }
+                    v.col("main", ui.Box { w: .Fixed(width), h: .Fill }) { mut v => table(s, mut v, width, page) }
                     if side { details(s, mut v) }
                 }
                 status(s, mut v)

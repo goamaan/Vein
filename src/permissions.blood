@@ -71,6 +71,7 @@ priv fn permission_rows(s: State, mut v: ui.View<Msg>) {
     }
     if mode == 0 {
         for role in ["Owner", "Group", "Others"] { fact(mut v, role, "—") }
+        v.spacer("note-space", .Fixed(1.0), .Fixed(14.0))
         return
     }
     let folder = (mode & 0xf000) == 0x4000
@@ -78,5 +79,5 @@ priv fn permission_rows(s: State, mut v: ui.View<Msg>) {
     fact(mut v, "Group", rights(mode >> 3, folder))
     fact(mut v, "Others", rights(mode, folder))
     let note = if (mode & 0xf000) == 0xa000 { "These permissions describe the link." } else { "Access lists and macOS can change access." }
-    v.text("note", note, ink(mut v, SOFT, CAPTION, ui.FACE_REGULAR))
+    v.text_box("note", note, .Fill, .Fixed(14.0), ink(mut v, SOFT, CAPTION, ui.FACE_REGULAR))
 }

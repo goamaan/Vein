@@ -97,7 +97,10 @@ priv fn delete_sheet(s: State, mut v: ui.View<Msg>) {
 priv fn trash_strip(s: State, mut v: ui.View<Msg>, width: f32) {
     if !in_trash(s) { return }
     v.row("trash-strip", ui.Box { h: .Fixed(TRASH_H), align: .Center, gap: 8.0, pad: ui.Insets { left: 16.0, right: 12.0 }, style: v.style(ui.Style { bg: .Some(rgb(0x1d181a)) }) }) { mut v =>
-        let text = if s.locked { if width > 700.0 { "Showing what Vein put here. macOS hides the rest until Vein has Full Disk Access." } else { "Showing what Vein put here." } } else { "Things here still take up space until you delete them." }
+        let text = if s.locked {
+            if width > 800.0 { "Showing what Vein put here. macOS hides the rest until Vein has Full Disk Access." }
+            else if width >= 500.0 { "Showing what Vein put here." } else { "Partial Trash" }
+        } else if width >= 560.0 { "Things here still take up space until you delete them." } else { "Items still use disk space." }
         v.text("text", text, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
         v.space()
         if s.locked {

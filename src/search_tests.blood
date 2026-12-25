@@ -109,3 +109,20 @@ test "search removal does not require opening the old folder and failed writes a
         assert !write_preferences("/missing", "{}")
     }
 }
+
+test "unfinished search filters preserve matching rows without an error" {
+    let s = sample(3)
+    for value in ["kind:", "kind:p", "kind:pd", "size:>", "size:>5m", "after:2026-01-", "modified:to"] {
+        change(mut s, .Query(value.clone()))
+        assert s.rows.len() == 4 && !s.seeking && !read_filter(value, s.today).hint.is_empty()
+    }
+    change(mut s, .Query("file 1 kind:p"))
+    assert s.rows.len() == 1
+    assert !read_filter("kind:p ", 0).problem.is_empty()
+    assert !read_filter("size:>3zm", 0).problem.is_empty()
+    for term in ["filter", "search"] {
+        s.ask = term.clone()
+        let preset = for c in suggestions(s) { if c.msg is .Query(_) { break true } } else { false }
+        assert preset
+    }
+}

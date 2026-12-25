@@ -39,7 +39,7 @@ priv fn valid_index_text(q: str) -> bool {
 priv fn indexed_choices(s: State) -> Vec<Choice> {
     let list: Vec<Choice> = []
     if !s.indexed.submitted && valid_index_text(s.ask.trim()) {
-        let label = if s.indexed.folder.is_empty() { "Find names on this Mac" } else { "Find text in PDF and Office documents" }
+        let label = "Search for “${display_name(s.ask.trim())}”"
         list.push(Choice { title: label, note: "Return", icon: "magnifyingglass", msg: .RunIndex })
     }
     for path in s.indexed.paths {
@@ -183,6 +183,9 @@ priv fn index_message(s: State) -> str {
     if s.indexed.waiting { return "Searching Spotlight…" }
     if !s.indexed.note.is_empty() { return s.indexed.note.clone() }
     if s.indexed.submitted { return "No indexed matches. Some folders may be excluded." }
-    if s.ask.trim().len() <= 1 { return "Enter at least two characters." }
+    if s.ask.trim().is_empty() { return "" }
+    let count: u64 = 0
+    for _ in s.ask.trim().chars() { count += 1 }
+    if count < 2 { return "Enter at least two characters." }
     "Use a short phrase without wildcards, quotes or backslashes."
 }

@@ -532,8 +532,8 @@ priv fn drop_found(mut s: State) {
 
 /// Searches below this folder too. Asking again stops the search before it.
 priv fn look_deeper(mut s: State) {
-    let q = std.text.lower(s.query.trim())
-    let wanted = q.len() > 1 && read_filter(q, s.today).problem.is_empty()
+    let q = std.text.lower(s.query)
+    let wanted = q.trim().len() > 1 && complete_query(s)
     if !wanted { s.stale = false; if !s.seeking { return } }
     s.seek += 1
     s.seeking = wanted
@@ -1379,7 +1379,10 @@ priv fn suggestions(s: State) -> Vec<Choice> {
     let typed = resolve(s, s.ask)
     if !typed.is_empty() { return [Choice { title: "Go to ${s.ask.trim()}", note: "Folder", icon: "arrow.right", msg: .Go(move typed) }] }
     let ranked: Vec<(u64, Choice)> = []
-    for c in commands(s) { if q.is_empty() || score(c.title, q) > 0 { ranked.push((if q.is_empty() { 1 } else { score(c.title, q) }, c.clone())) } }
+    for c in commands(s) {
+        let rank = if q.is_empty() { 1 } else if c.msg is .Query(_) && (q == "filter" || q == "search") { 2800 } else { score(c.title, q) }
+        if rank > 0 { ranked.push((rank, c.clone())) }
+    }
     if !q.is_empty() {
         for p in sidebar_places(s) { if score(p.title, q) > 0 { ranked.push((score(p.title, q) + 50, Choice { title: p.title.clone(), note: "Sidebar", icon: p.icon.clone(), msg: .Go(p.path.clone()) })) } }
         let seen: Set<str> = Set.new()

@@ -173,7 +173,7 @@ priv fn toolbar(s: State, mut v: ui.View<Msg>, width: f32, rail: bool) {
                 font: ui.Font.sized(BODY, ui.FACE_REGULAR), color: .Some(rgb(if empty { FAINT } else { INK }))
             })
             v.field("filter", "Search", s.query, ui.FieldSpec { h: .Fixed(24.0), style: field }, |move q| .Query(move q))
-            if search >= 220.0 && !empty && !s.loading && !s.query.trim().is_empty() && read_filter(s.query, s.today).problem.is_empty() {
+            if search >= 220.0 && !empty && !s.loading && !s.query.trim().is_empty() && complete_query(s) {
                 let saved = saved_index(s) != UNKNOWN
                 tool(mut v, if saved { "Remove Saved Search" } else { "Save Search" }, if saved { "bookmark.fill" } else { "bookmark" }, true, .RememberSearch)
             }
@@ -447,8 +447,10 @@ priv fn nothing(s: State, mut v: ui.View<Msg>) {
         let searched = !s.query.is_empty()
         v.system_symbol("drop", if searched { "magnifyingglass" } else { "drop" }, 40.0, 28.0, 1, .Color { color: rgb(0x7c2835) })
         v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
-        let problem = read_filter(s.query, s.today).problem
-        v.text("title", if !problem.is_empty() { problem.clone() } else if searched { "No matches" } else { if in_trash(s) && !s.locked { "The Trash is empty" } else if s.locked { "Nothing to show" } else { "This folder is empty" } }, ink(mut v, INK, TITLE, ui.FACE_MEDIUM))
+        let filter = read_filter(s.query, s.today)
+        let problem = filter.problem
+        let no_match = if !filter.hint.is_empty() { filter.hint.clone() } else if !s.query.contains(":") { "Nothing named “${display_name(s.query.trim())}”" } else { "No matches" }
+        v.text("title", if !problem.is_empty() { problem.clone() } else if searched { no_match.clone() } else { if in_trash(s) && !s.locked { "The Trash is empty" } else if s.locked { "Nothing to show" } else { "This folder is empty" } }, ink(mut v, INK, TITLE, ui.FACE_MEDIUM))
         v.text("hint", if !problem.is_empty() { "Use name: to search for literal text." } else if searched { "Press Esc to clear the search." } else { if s.locked { "Vein hasn’t put anything here yet." } else if in_trash(s) { "" } else { "Paste files here with ⌘V, or press ⇧⌘N for a new folder." } }, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
     }
 }
@@ -466,6 +468,10 @@ priv fn status(s: State, mut v: ui.View<Msg>) {
             else { "${grouped(total)} ${if total == 1 { "item" } else { "items" }}$size" }
         v.text("count", text, ink(mut v, if s.picks > 0 { INK } else { SOFT }, DETAIL, ui.FACE_REGULAR))
         v.space()
+        if !s.query.is_empty() {
+            let hint = read_filter(s.query, s.today).hint
+            if !hint.is_empty() { v.text("filter-hint", hint, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR)) }
+        }
         if s.seeking { v.text("seeking", "Searching inside folders…", ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR)) }
         if s.hidden { v.text("hidden", "Showing hidden files", ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR)) }
         if s.cut && !s.clip.is_empty() { v.text("cut", "${count_of(s.clip.len())} ready to move", ink(mut v, RED_TEXT, DETAIL, ui.FACE_MEDIUM)) }
@@ -553,7 +559,7 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                 v.key(.Up, ui.Mods {}, .AskMove(-1))
                 v.key(.Enter, ui.Mods {}, .AskPick(s.ask_at))
                 if indexed {
-                    let scope = if s.indexed.folder.is_empty() { "Search This Mac by name" } else { "PDF & Office · ${display_name(short_path(s, s.indexed.folder))}" }
+                    let scope = if s.indexed.folder.is_empty() { "Search This Mac by name" } else { "Search inside documents in “${display_name(title_of(s, s.indexed.folder))}”" }
                     v.row("scope", ui.Box { h: .Fixed(32.0), align: .End, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
                         v.text("title", fit(mut v, scope, std.num.min(v.vp().w - 70.0, 520.0), ui.Font.sized(BODY, ui.FACE_MEDIUM)), ink(mut v, INK, BODY, ui.FACE_MEDIUM))
                     }
@@ -588,11 +594,11 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                         }
                     }
                 }
-                if indexed || (apps && s.ask_at < list.len()) {
+                if (indexed && !s.indexed.paths.is_empty()) || (apps && s.ask_at < list.len()) {
                     rule(mut v, "bottom")
                     v.row("location", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
                         let detail = if indexed {
-                            if !s.indexed.note.is_empty() && !list.is_empty() { s.indexed.note.clone() } else { "Spotlight results · Return shows the item in its folder" }
+                            if !s.indexed.note.is_empty() && !list.is_empty() { s.indexed.note.clone() } else { "Return shows it in its folder" }
                         } else if list[s.ask_at].msg is .UseApp(path) { display_name(short_path(s, path)) } else { "" }
                         let label = fit(mut v, detail, std.num.min(v.vp().w - 214.0, 372.0), ui.Font.sized(DETAIL, ui.FACE_REGULAR))
                         v.text_box("path", label, .Fill, .Fixed(16.0), ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))

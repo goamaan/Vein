@@ -1,0 +1,238 @@
+namespace vein
+
+// No native window handle on State. File and text clipboards stay in State and
+// Scene. The process layer also denies native spawns (including system Trash).
+priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: Vec<str>) needs { Darwin, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    if on.read.len() > 0 {
+        let queue = std.sync.Channel.new<Job>(0)
+        defer std.sync.Channel.release(move queue)
+        for _ in 0..on.read.len() {
+            let .Ok(job) = on.read.try_recv() else { break }
+            if job is .List { path, gen, .. } {
+                let here = std.path.normalize(path)
+                assert here == s.home || here.starts_with("${s.home}/")
+                if here == stall { assert on.read.try_send(job.clone()).is_ok(); continue }
+                if here == refuse {
+                    assert on.replies.try_send(.Listed { gen, path: here.clone(), items: [], ok: false, stamp: 0, locked: false, took: 0 }).is_ok()
+                    continue
+                }
+            }
+            assert queue.try_send(move job).is_ok()
+        }
+        reader(queue, on.replies, s.home, store, true)
+    }
+    reader(on.count, on.replies, s.home, store, true)
+    if on.work.len() > 0 { mover(on.work, on.replies, s.home, store, s.meter, true) }
+    seeker(on.find, on.replies, s.home, true)
+    grower(on.grow, on.replies, s.meter, true)
+    while on.info.len() > 0 {
+        if (on.info.try_recv()) is .Ok(.Inspect { serial, path, id }) {
+            assert on.replies.try_send(.Inspected { serial, mode: read_mode(path, id) }).is_ok()
+        }
+    }
+    blank_thumbs(on.paint, on.replies)
+    blank_thumbs(on.enlarge, on.replies)
+    while on.watch.len() > 0 { let _ = on.watch.try_recv() }
+    while on.looks.len() > 0 {
+        if (on.looks.try_recv()) is .Ok(path) { log.push("qlmanage ${leaf(path)}") }
+    }
+    while on.help.len() > 0 {
+        let .Ok(job) = on.help.try_recv() else { break }
+        match job {
+            .CopyText { text } => log.push("pbcopy $text")
+            .Eject { path } => log.push("diskutil $path")
+            .Launch { app, paths, .. } => log.push("open $app ${leaf(paths[0])}")
+            .Save { .. } => {}
+            _ => assert false
+        }
+    }
+}
+
+priv fn press(words: Vec<str>) -> ui.Input {
+    let mods = if words.len() > 2 { words[2] } else { "" }
+    let name = words[1]
+    let key: ui.KeyIn = match name {
+        "Enter" => .Enter, "Space" => .Space, "Tab" => .Tab, "Esc" => .Escape, "F2" => .F { n: 2 }, "F5" => .F { n: 5 }, "F6" => .F { n: 6 }
+        "Up" => .Up, "Down" => .Down, "Right" => .Right, "Left" => .Left, "Back" => .Backspace
+        "Delete" => .Delete, "Home" => .Home, "End" => .End
+        _ => { assert name.len() == 1; .Char(name.byte(0).to_u32()) }
+    }
+    .Key { key, mods: ui.Mods { cmd: mods.contains("c"), opt: mods.contains("o"), shift: mods.contains("s") } }
+}
+
+priv fn event(line: str, p: Vec<str>) -> ui.Input {
+    if p[0] == "key" { return press(p) }
+    if p[0] == "type" { return .Commit { text: line[5..].clone() } }
+    if p[0] == "button" { return .Activate { id: ui.key("vein").child("clash").child("frame").child("card").child("foot").child(p[1]) } }
+    let x = std.num.parse_f32(p[1]) ?? -1.0
+    let y = std.num.parse_f32(p[2]) ?? -1.0
+    assert x >= 0.0 && y >= 0.0
+    match p[0] {
+        "size" => .Resize { width: x, height: y }
+        "move" => .Move { x, y }
+        "down" => .Down { x, y }
+        "up" => .Up { x, y }
+        "wheel" => .Wheel { x, y, dy: std.num.parse_f32(p[3]) ?? 0.0, precise: true }
+        _ => { assert false; .Cancel }
+    }
+}
+
+priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Process, ui.WindowHost, Darwin, Mac } fails { std.sys.IoError, std.Malformed } {
+    let start = "$home/Work"
+    std.sys.Fs.make_dir_all(start)?
+    std.sys.Fs.make_dir_all("$home/.Trash")?
+    let store = open_store(home)
+    let on = new_lines()
+    defer release_lines(move on)
+    let s = State { home: home.clone(), tabs: [Tab { here: Spot { path: start.clone() } }] }
+    s.places = find_places(home, false)
+    s.meter = Darwin.blank(8, 8)
+    defer Darwin.give_up(s.meter)
+    let scene = ui.Scene.new<Msg>(1120.0, 720.0)
+    let shell = ui.FakeShell {}
+    let width = 1120.0f32
+    let height = 720.0f32
+    let log: Vec<str> = []
+    let stamp = std.time.Timestamp { ns: 1_700_000_000_000_000_000 }
+    std.sys.Clock.Test.advance(std.time.nanos(1_700_086_400_000_000_000))
+    let paths: Vec<str> = []
+    scene.rebase_clock(std.sys.Clock.Test.reading())
+    let stall = ""
+    let refuse = ""
+    let begun = false
+    for raw in script.lines() {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let p = line.split(" ")
+        let op = p[0]
+        if op == "file" || op == "dir" {
+            assert !begun && !p[1].contains("..") && !p[1].starts_with("/")
+            let path = "$start/${p[1]}"
+            if op == "dir" { std.sys.Fs.make_dir_all(path)? }
+            else { std.sys.write_text(path, p[2])? }
+            paths.push(path)
+            continue
+        }
+        if !begun {
+            for path in paths { std.sys.Fs.set_times(path, .Omit, .At(stamp))? }
+            request(mut s, Spot { path: start.clone() })
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+            scene.input_with(mut s, .Key { key: .Char(KEY_START) }, draw, |mut state, move msg, move cmds| {
+                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { update(mut state, move msg, mut cmds, on) }
+                move cmds
+            })
+            begun = true
+        }
+        std.sys.Stdio.eprintln(line)
+        if op == "stall" || op == "refuse" || op == "release" {
+            let target = std.path.normalize("$start/${p[1]}")
+            if op == "stall" { stall = target.clone() }
+            else if op == "refuse" { refuse = target.clone() }
+            else { assert stall == target; stall = "" }
+            continue
+        }
+        if op == "dump" {
+            assert !out.is_empty() && !p[1].contains("/")
+            dump(scene, s, "$out/${p[1]}.json")?
+            continue
+        }
+        if op == "expect" {
+            let target = if p.len() > 2 { std.path.normalize("$start/${p[2].replace("%20", " ")}") } else { start.clone() }
+            assert target == start || target.starts_with("$start/")
+            match p[1] {
+                "path" => assert s.path == target
+                "selected" => assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == p[2]
+                "loading" => assert s.loading
+                "error" => assert s.toast_bad
+                "rows" => assert "${s.rows.len()}" == p[2]
+                "peek" => assert s.peek && s.page_lines[0] == p[2]
+                "clash" => assert !s.tangles.is_empty()
+                "file" => assert std.sys.Fs.read_text(target)? == p[3]
+                "absent" => assert !std.sys.Fs.exists(target)?
+                "log" => assert log.contains(line[11..].clone())
+                _ => assert false
+            }
+            continue
+        }
+        if op == "size" {
+            width = std.num.parse_f32(p[1]) ?? 0.0
+            height = std.num.parse_f32(p[2]) ?? 0.0
+        }
+        if op == "shot" {
+            assert !p[1].contains("/") && !out.is_empty()
+            let surface = ui.Window.open(width, height, "Replay", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+            assert surface.is_open()
+            defer surface.close()
+            scene.invalidate()
+            let kind = scene.step_host_with(s, mut surface, draw)
+            let _ = surface.present_offscreen(mut scene, kind, true)
+            verify_scene(scene, s, line)
+            assert surface.screenshot("$out/${p[1]}.png")
+            continue
+        }
+        if op == "motion" {
+            scene.prefer(match p[1] { "reduced" => .Reduced, "instant" => .Instant, "full" => .Full, _ => { assert false; .Full } })
+            continue
+        }
+        let settle = op == "settle"
+        let frames = if settle { 240u64 } else if op == "frames" { std.num.parse_u64(p[1]) ?? 0 } else { 1 }
+        assert frames > 0
+        if !settle && op != "frames" {
+            scene.input_with(mut s, event(line, p), draw, |mut state, move msg, move cmds| {
+                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { update(mut state, move msg, mut cmds, on) }
+                move cmds
+            })
+        }
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        for n in 0..frames {
+            pump(on, s, store, stall, refuse, mut log)
+            std.sys.Clock.Test.advance(std.time.nanos(16_666_667))
+            scene.input_with(mut s, .Tick { now_ns: std.sys.Clock.Test.reading() }, draw, |mut state, move msg, move cmds| {
+                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { update(mut state, move msg, mut cmds, on) }
+                move cmds
+            })
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+            if settle {
+                if !scene.wants_frame_now() && !s.loading && !s.polling && !s.seeking && !s.sizing && s.acting == 0 && on.replies.len() == 0 { break }
+                assert n + 1 < frames
+            }
+        }
+        if settle { verify_scene(scene, s, line) }
+    }
+    assert begun
+    if !out.is_empty() { std.sys.write_text("$out/helpers.log", std.text.join(log, "\n"))? }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    let tmp = try std.r#test.TempDir.with_prefix("vein-journey")
+    let .Ok(root) = move tmp else { return 1 }
+    defer root.close_quiet()
+    let home = std.sys.Fs.resolve(root.path()) ?? ""
+    assert !home.is_empty() && args.len() > 0
+    let out = std.sys.Env.var("VEIN_OUTPUT") ?? ""
+    for index in 0..args.len() {
+        let path = args[index]
+        std.sys.Stdio.eprintln(path)
+        let script = std.sys.Fs.read_text(path) ?? ""
+        provide { std.sys.Process.Test, std.sys.Clock.Test, ui.WindowHost, Mac, Darwin } {
+            let ok: Option<()> = try play(script, "$home/$index", out)
+            if ok.is_none() { return 1 }
+        }
+    }
+    0
+}
+
+priv fn blank_thumbs(q: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) {
+    while q.len() > 0 {
+        if q.try_recv() is .Ok(.Thumb { key, .. }) {
+            assert replies.try_send(.Drawn { key: key.clone(), pic: Painted {} }).is_ok()
+        }
+    }
+}
+
+priv fn verify_scene(scene: ui.Scene<Msg>, s: State, name: str) needs { std.sys.Stdio } {
+    let problems = check(scene, s, name)
+    for problem in problems { std.sys.Stdio.eprintln(problem) }
+    assert problems.is_empty()
+}

@@ -1,0 +1,33 @@
+namespace folio
+
+priv const PAGE: u64 = 32
+priv struct Entry {
+    name: str
+    kind: str
+    bytes: u64 = 0
+    folder: bool = false
+    label: str = ""
+}
+priv struct State {
+    home: str
+    path: str
+    items: Vec<Entry> = []
+    visible: Vec<u64> = []
+    page: u64 = 0
+    selected: u64 = 0
+    query: str = ""
+    sort: str = "Name"
+    descending: bool = false
+    notice: str = ""
+    review: bool = false
+    prompt: str = "Which project or topic does this belong to?"
+    column: str = ""
+    busy: bool = false
+    back: Vec<str> = []
+}
+priv enum Msg {
+    Home(str), Back, Up, Refresh, Query(str), Select(u64), Open, Reveal,
+    Sort(str), Next, Previous, Step(i64), Ask, Prompt(str), Submit, Cancel, Clear, Poll
+}
+
+pub fn main() -> u8 { 0 }

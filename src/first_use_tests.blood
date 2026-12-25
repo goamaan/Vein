@@ -63,6 +63,8 @@ test "a folder macOS keeps from Vein says so, and never looks empty" {
     activate(mut s, way("allow"))
     assert s.outbox[0] is .Launch { paths, .. } && paths[0].ends_with("?Privacy_FilesAndFolders")
     // Other protected places need Full Disk Access instead.
+    s.path = "/demo/Library/Mobile Documents/com~apple~CloudDocs"
+    assert asked_for(s)
     s.path = "/demo/Library/Mail"
     s.outbox = []
     change(mut s, .Privacy)
@@ -238,6 +240,30 @@ test "refreshing a folder that has stopped answering leaves room for others" {
     assert !s.loading && s.picks == 1 && s.items[0].name == "new.txt" && s.waiting.len() == 1 && asked(s, "/demo/Work") == 2
 }
 
+test "a folder reached by another name always finishes opening" {
+    for change_view in [true, false] {
+        let s = sample(3)
+        // Like /tmp, which is really /private/tmp.
+        change(mut s, .Go("/demo/Alias"))
+        if change_view { change(mut s, .Sort("Size")) }
+        // Only folders really being read can answer.
+        for _ in 0..2 { if !s.waiting.is_empty() { answer_with(mut s, "/demo/Work", one_file("a.txt"), .None) } }
+        assert !s.loading && s.path == "/demo/Work" && s.rows.len() == 1 && s.waiting.is_empty()
+    }
+}
+
+test "⌘W works while the next preview is loading" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        let s = sample(3)
+        s.tabs = [Tab { here: Spot { path: "/demo/Work" } }]
+        s.holding = true
+        assert !run_update(mut s, .Trash, on) && s.acting == 0
+        assert run_update(mut s, .TabClose(0), on)
+        release_lines(move on)
+    }
+}
+
 test "stepping through previews reads one file at a time" {
     provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
         let on = new_lines()
@@ -364,6 +390,10 @@ test "choosing the folder on screen stays there" {
     change(mut s, .Go("/demo/Slow"))
     change(mut s, .Go("/demo/Work"))
     assert !leaving(s) && s.back.is_empty() && s.path == "/demo/Work"
+    // Nor does choosing it while it refreshes make a way back to itself.
+    change(mut s, .Refresh)
+    change(mut s, .Go("/demo/Work"))
+    assert s.back.is_empty()
 }
 
 test "going on from a tab that never opened keeps that tab's own way back" {

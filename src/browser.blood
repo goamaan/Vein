@@ -2,7 +2,7 @@ namespace vein
 
 priv struct Spot { path: str, query: str = "", top: f32 = 0.0, name: str = "" }
 priv struct Tab { here: Spot, back: Vec<Spot> = [], forward: Vec<Spot> = [], sort: str = "Name", down: bool = false, went: bool = false, was_back: Vec<Spot> = [], was_forward: Vec<Spot> = [] }
-/// A folder asked for that has not been answered. `slow` once it has taken a while.
+/// A folder still being read, and how it was asked for.
 priv struct Waiting { gen: u64, path: str, hidden: bool, sort: str, down: bool }
 priv struct Place { title: str, path: str, icon: str, eject: bool = false, pin: bool = false }
 
@@ -654,7 +654,7 @@ priv fn depart(mut s: State) {
 
 priv fn go(mut s: State, path: str) {
     commit_edit(mut s)
-    if path == s.path && !s.loading { reload(mut s); return }
+    if path == s.path && !leaving(s) { reload(mut s); return }
     // Clicking again on a folder that is on its way doesn't start over.
     if s.loading && path == s.going.path && path != s.path { s.refocus = true; return }
     // Choosing the folder on screen while another one opens means staying here.
@@ -1058,7 +1058,7 @@ priv fn clear_search(mut s: State) {
 
 /// Places macOS asks about one at a time, under Files & Folders. Everything else needs Full Disk Access.
 priv fn asked_for(s: State) -> bool {
-    for name in ["Desktop", "Documents", "Downloads"] { let at = std.path.join(s.home, name); if s.path == at || s.path.starts_with("$at/") { return true } }
+    for name in ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"] { let at = std.path.join(s.home, name); if s.path == at || s.path.starts_with("$at/") { return true } }
     s.path.starts_with("/Volumes/")
 }
 

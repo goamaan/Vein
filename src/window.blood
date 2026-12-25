@@ -561,7 +561,7 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                 v.key(.Up, ui.Mods {}, .AskMove(-1))
                 v.key(.Enter, ui.Mods {}, if tagging && !s.tag_highlight { Msg.Escape } else { Msg.AskPick(s.ask_at) })
                 if indexed || tagging {
-                    let scope = if tagging { "Tags for ${display_name(leaf(s.tag_path))}" } else if s.indexed.folder.is_empty() { "Search This Mac by name" } else { "Search inside documents in “${display_name(title_of(s, s.indexed.folder))}”" }
+                    let scope = if s.indexed.duplicates { "Duplicates in “${display_name(title_of(s, s.indexed.folder))}”" } else if tagging { "Tags for ${display_name(leaf(s.tag_path))}" } else if s.indexed.folder.is_empty() { "Search This Mac by name" } else { "Search inside documents in “${display_name(title_of(s, s.indexed.folder))}”" }
                     v.row("scope", ui.Box { h: .Fixed(32.0), align: .End, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
                         v.text("title", fit(mut v, scope, std.num.min(v.vp().w - 70.0, 520.0), ui.Font.sized(BODY, ui.FACE_MEDIUM)), ink(mut v, INK, BODY, ui.FACE_MEDIUM))
                     }
@@ -573,6 +573,10 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                     }
                 }
                 v.row("top", ui.Box { h: .Fixed(48.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                    if s.indexed.duplicates {
+                        v.text("info", "Compares nonempty local files by content. Metadata may differ.", ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+                        return
+                    }
                     symbol(mut v, "glass", "magnifyingglass", 15.0, FAINT)
                     let field = v.style(ui.Style {
                         bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), caret_ink: .Some(rgb(RED))

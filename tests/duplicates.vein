@@ -1,0 +1,16 @@
+dir Archive
+file Archive/copy.txt identical
+file report.txt identical
+file separate.txt different
+settle
+key k c
+type Find Duplicates
+key Enter
+settle
+key Enter
+settle
+expect path Archive
+expect selected copy.txt
+expect file Archive/copy.txt identical
+expect file report.txt identical
+expect file separate.txt different

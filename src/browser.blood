@@ -23,6 +23,7 @@ priv enum Job {
     Launch { paths: Vec<str>, app: str, ids: Vec<str> = [] }
     Eject { path: str }
     CopyText { text: str }
+    Duplicates { serial: u64, folder: str, home: str, hidden: bool }
     Index { serial: u64, folder: str, query: str, hidden: bool }
     Seek { gen: u64, dir: str, q: str, hidden: bool, today: i64 = 0 }
     Check { path: str, other: str = "" }
@@ -56,7 +57,7 @@ priv enum Reply {
     Inspected { serial: u64, mode: u64, tags: Tags = Tags {} }
     Handlers { serial: u64, apps: Applications }
     Note { text: str }
-    Indexed { serial: u64, paths: Vec<str>, note: str }
+    Indexed { serial: u64, paths: Vec<str>, note: str, groups: Vec<str> = [] }
     Found { gen: u64, items: Vec<Entry> }
     Sought { gen: u64 }
     Drawn { key: str, pic: Painted }
@@ -254,7 +255,7 @@ priv struct State {
 
 priv enum Msg {
     Split, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
-    Tags, Tag(str), SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
+    Tags, Tag(str), Duplicates, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
     Drag { x: f32, y: f32 }, Release
@@ -1231,6 +1232,7 @@ priv fn change(mut s: State, move msg: Msg) {
         .UseApp(p) => use_app(mut s, p)
         .Tags => show_tags(mut s)
         .Tag(value) => toggle_tag(mut s, value)
+        .Duplicates => start_duplicates(mut s)
         .SearchMac => start_indexed(mut s, false)
         .SearchDocs => start_indexed(mut s, true)
         .Finder => { s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
@@ -1359,6 +1361,7 @@ priv fn commands(s: State) -> Vec<Choice> {
     list.push(Choice { title: "View as Grid", note: "⌥⌘2", icon: "square.grid.2x2", msg: .View("Grid") })
     list.push(Choice { title: "View by Size", note: "⌥⌘3", icon: "square.split.2x2", msg: .View("Sizes") })
     list.push(Choice { title: "View as Veins", note: "⌥⌘4", icon: "point.3.connected.trianglepath.dotted", msg: .View("Veins") })
+    if !s.loading && !s.path.is_empty() && !in_trash(s) { list.push(Choice { title: "Find Duplicates…", note: "", icon: "doc.on.doc", msg: .Duplicates }) }
     search_commands(s, mut list)
     favorite_commands(s, mut list)
     for key in ["Name", "Date Modified", "Size", "Kind"] {

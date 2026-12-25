@@ -1,0 +1,55 @@
+namespace vein
+
+test "duplicate finder verifies bytes between matching samples and skips links" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-duplicates")?
+        defer tmp.close_quiet()
+        let dir = std.sys.Fs.resolve(tmp.path())?
+        std.sys.Fs.make_dir_all("$dir/deep")?
+        let bytes = Vec.filled(160000, 33u8)
+        std.sys.Fs.write("$dir/one", bytes)?
+        std.sys.Fs.write("$dir/deep/two", bytes)?
+        bytes[80000] = 0
+        std.sys.Fs.write("$dir/three", bytes)?
+        std.sys.Fs.symlink("$dir/one", "$dir/link")?
+        let jobs = std.sync.Channel.new<Job>(0)
+        defer std.sync.Channel.release(move jobs)
+        let matches = duplicate_files(dir, dir, false, jobs)
+        assert matches.paths.len() == 2 && matches.paths.contains("$dir/one") && matches.paths.contains("$dir/deep/two")
+        assert matches.groups[0] == matches.groups[1]
+        jobs.close()
+        assert duplicate_files(dir, dir, false, jobs).paths.is_empty()
+    }
+}
+
+test "duplicate groups skip hard links, hidden files, bundles and empty files" {
+    provide { std.sys.Host, Darwin, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-dupe-groups")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        std.sys.Fs.make_dir_all("$root/Sample.app")?
+        for name in ["a", "b", "c", ".hidden", "Sample.app/d"] { std.sys.write_text("$root/$name", "same")? }
+        std.sys.write_text("$root/x", "")?
+        std.sys.write_text("$root/y", "")?
+        std.os.link("$root/a", "$root/alias")?
+        let jobs = std.sync.Channel.new<Job>(0)
+        defer std.sync.Channel.release(move jobs)
+        let plain = duplicate_files(root, root, false, jobs)
+        assert plain.paths.len() == 3 && plain.groups[0] == plain.groups[2]
+        let hidden = duplicate_files(root, root, true, jobs)
+        assert hidden.paths.len() == 4 && hidden.paths.contains("$root/.hidden")
+    }
+}
+
+test "duplicate finder reports partial groups at its cap" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-dupe-limit")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        for i in 0..(INDEX_LIMIT + 1) { std.sys.write_text("$root/file-$i", "same")? }
+        let jobs = std.sync.Channel.new<Job>(0)
+        defer std.sync.Channel.release(move jobs)
+        let result = duplicate_files(root, root, false, jobs)
+        assert result.paths.len() == INDEX_LIMIT && result.note.contains("limit")
+    }
+}

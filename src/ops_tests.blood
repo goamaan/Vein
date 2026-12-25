@@ -1,0 +1,637 @@
+namespace vein
+
+priv struct Box1 { root: str, store: str }
+
+priv fn bed(root: str) -> Box1 needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$root/.Trash")?
+    std.sys.Fs.make_dir_all("$root/store")?
+    std.sys.Fs.make_dir_all("$root/A")?
+    std.sys.Fs.make_dir_all("$root/B")?
+    Box1 { root: root.clone(), store: "$root/store" }
+}
+
+test "rename, move, copy and trash each undo and redo, and survive a restart" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-ops")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        std.sys.write_text("$r/A/one.txt", "one")?
+        std.sys.write_text("$r/A/two.txt", "two")?
+        let h = History {}
+        assert !perform(.Rename { path: "$r/A/one.txt", id: "", name: "One.txt" }, mut h, r, b.store).problem
+        assert std.sys.Fs.list("$r/A")?[0].name == "One.txt"
+        assert perform(.Rename { path: "$r/A/One.txt", id: "", name: "two.txt" }, mut h, r, b.store).problem
+        assert std.sys.Fs.read_text("$r/A/two.txt")? == "two"
+        let moved = perform(.Transfer { paths: ["$r/A/One.txt", "$r/A/two.txt"], ids: [], dir: "$r/B", copy: false, cut: false, ask: false, plan: [] }, mut h, r, b.store)
+        assert !moved.problem && moved.undo == "Move"
+        assert std.sys.Fs.list("$r/A")?.is_empty()
+        // A new session reads the same history.
+        let next = load_history(b.store)
+        assert next.done.len() == 2
+        assert !perform(.Undo, mut next, r, b.store).problem
+        assert std.sys.Fs.read_text("$r/A/One.txt")? == "one"
+        assert !perform(.Redo, mut next, r, b.store).problem
+        assert std.sys.Fs.read_text("$r/B/One.txt")? == "one"
+        let binned = perform(.Trash { paths: ["$r/B/One.txt"], ids: [] }, mut next, r, b.store)
+        assert !binned.problem && std.sys.Fs.exists("$r/.Trash/One.txt")?
+        assert !perform(.Undo, mut next, r, b.store).problem
+        assert std.sys.Fs.read_text("$r/B/One.txt")? == "one"
+    }
+}
+
+/// Adds to a file, making it if needed. Unlike write_text it doesn't wait for the disk each time.
+priv fn append_to(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, text)?
+}
+
+test "copying keeps both files and folders keep their contents" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-copy")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        std.sys.write_text("$r/A/n.txt", "new")?
+        std.sys.write_text("$r/B/n.txt", "old")?
+        std.sys.Fs.make_dir_all("$r/A/Deep/In")?
+        std.sys.write_text("$r/A/Deep/In/x", "x")?
+        let h = History {}
+        let out = perform(.Transfer { paths: ["$r/A/n.txt", "$r/A/Deep"], ids: [], dir: "$r/B", copy: true, cut: false, ask: false, plan: [] }, mut h, r, b.store)
+        assert !out.problem
+        assert std.sys.Fs.read_text("$r/B/n.txt")? == "old"
+        assert std.sys.Fs.read_text("$r/B/n 2.txt")? == "new"
+        assert std.sys.Fs.read_text("$r/B/Deep/In/x")? == "x"
+        let twin = perform(.Transfer { paths: ["$r/A/n.txt"], ids: [], dir: "$r/A", copy: true, cut: false, ask: false, plan: [] }, mut h, r, b.store)
+        assert leaf(twin.select[0]) == "n copy.txt"
+        assert perform(.Transfer { paths: ["$r/A"], ids: [], dir: "$r/A/Deep", copy: false, cut: false, ask: false, plan: [] }, mut h, r, b.store).problem
+        assert !perform(.Undo, mut h, r, b.store).problem
+        assert !perform(.Undo, mut h, r, b.store).problem
+        assert !std.sys.Fs.exists("$r/B/Deep")? && std.sys.Fs.read_text("$r/B/n.txt")? == "old"
+        assert !perform(.Redo, mut h, r, b.store).problem
+        assert std.sys.Fs.read_text("$r/B/Deep/In/x")? == "x"
+    }
+}
+
+test "undo follows an edited file but refuses a replaced one or a taken name" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-undo")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        for n in ["a", "b", "c"] { std.sys.write_text("$r/A/$n", n)? }
+        let h = History {}
+        let _ = perform(.Transfer { paths: ["$r/A/a", "$r/A/b", "$r/A/c"], ids: [], dir: "$r/B", copy: false, cut: false, ask: false, plan: [] }, mut h, r, b.store)
+        append_to("$r/B/a", "+edit")?
+        std.sys.write_text("$r/B/b", "replaced")?
+        std.sys.write_text("$r/A/c", "taken")?
+        assert perform(.Undo, mut h, r, b.store).problem
+        assert std.sys.Fs.read_text("$r/A/a")? == "a+edit"
+        assert std.sys.Fs.read_text("$r/B/b")? == "replaced"
+        assert std.sys.Fs.read_text("$r/A/c")? == "taken" && std.sys.Fs.read_text("$r/B/c")? == "c"
+        // What couldn't be undone is dropped, so it never blocks older changes.
+        assert h.done.is_empty() && h.undone[0].steps.len() == 1
+    }
+}
+
+test "bulk listing agrees with the portable one, and sizes add up" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-scan")?
+        defer tmp.close_quiet()
+        let r = std.sys.Fs.resolve(tmp.path())?
+        std.sys.Fs.make_dir_all("$r/dir/sub")?
+        std.sys.write_text("$r/dir/sub/five", "12345")?
+        std.sys.write_text("$r/旅行.PDF", "abc")?
+        std.sys.write_text("$r/.hidden", "x")?
+        std.sys.Fs.symlink("$r/dir", "$r/link")?
+        let old = std.sys.FileTime.At { value: std.time.Timestamp { ns: -300_000_000_500_000_000 } }
+        std.sys.Fs.set_times("$r/.hidden", old, old)?
+        for i in 0..900 { append_to("$r/file $i.txt", "$i")? }
+        let slow = scan(r, false)?
+        let fast = scan_fast(r, false)?
+        slow.sort_by(|a, b| compare(a, b, "Name", false))
+        fast.sort_by(|a, b| compare(a, b, "Name", false))
+        assert slow.len() == 903 && fast.len() == 903
+        for i in 0..slow.len() {
+            assert slow[i].name == fast[i].name && slow[i].bytes == fast[i].bytes && slow[i].kind == fast[i].kind
+            assert slow[i].modified == fast[i].modified && slow[i].identity == fast[i].identity
+        }
+        assert fast[0].folder && fast[1].name == "file 0.txt" && fast[3].name == "file 2.txt" && fast[11].name == "file 10.txt"
+        let hidden = scan_fast(r, true)?
+        assert hidden.len() == 904
+        let aged = for e in hidden { if e.name == ".hidden" { break e.modified } } else { 0 }
+        assert aged == -300_000_000_500_000_000
+        assert folder_bytes("$r/dir", || true) == .Some(5)
+        assert folder_bytes("$r/dir", || false) == .None
+    }
+}
+
+test "a group renames as one change, even when names swap" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-many")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        for n in ["1", "2", "3"] { std.sys.write_text("$r/A/$n.txt", n)? }
+        std.sys.write_text("$r/A/keep.txt", "keep")?
+        let h = History {}
+        let paths: Vec<str> = ["$r/A/1.txt", "$r/A/2.txt", "$r/A/3.txt"]
+        let out = perform(.RenameMany { paths: paths.clone(), ids: [], names: ["2.txt", "3.txt", "4.txt"] }, mut h, r, b.store)
+        assert !out.problem && out.select.len() == 3
+        assert std.sys.Fs.read_text("$r/A/2.txt")? == "1" && std.sys.Fs.read_text("$r/A/3.txt")? == "2" && std.sys.Fs.read_text("$r/A/4.txt")? == "3"
+        assert std.sys.Fs.list("$r/A")?.len() == 4
+        assert !perform(.Undo, mut h, r, b.store).problem
+        for n in ["1", "2", "3"] { assert std.sys.Fs.read_text("$r/A/$n.txt")? == n }
+        assert !perform(.Redo, mut h, r, b.store).problem
+        assert std.sys.Fs.read_text("$r/A/4.txt")? == "3"
+        assert !perform(.Undo, mut h, r, b.store).problem
+        // A clash with a file outside the group changes nothing at all.
+        assert perform(.RenameMany { paths: paths.clone(), ids: [], names: ["2.txt", "x.txt", "keep.txt"] }, mut h, r, b.store).problem
+        for n in ["1", "2", "3"] { assert std.sys.Fs.read_text("$r/A/$n.txt")? == n }
+        assert std.sys.Fs.read_text("$r/A/keep.txt")? == "keep"
+    }
+}
+
+test "compress makes one archive and undo removes it" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-zip")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        std.sys.write_text("$r/A/-rf.txt", "dash")?
+        std.sys.write_text("$r/A/b.txt", "b")?
+        let h = History {}
+        let out = perform(.Compress { paths: ["$r/A/-rf.txt", "$r/A/b.txt"], ids: [], dir: "$r/A" }, mut h, r, b.store)
+        assert !out.problem && std.sys.Fs.exists("$r/A/Archive.zip")?
+        assert std.sys.Fs.list("$r/A")?.len() == 3
+        assert !perform(.Undo, mut h, r, b.store).problem
+        assert !std.sys.Fs.exists("$r/A/Archive.zip")?
+    }
+}
+
+test "search finds names below the folder, then words inside files" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-seek")?
+        defer tmp.close_quiet()
+        let r = std.sys.Fs.resolve(tmp.path())?
+        std.sys.Fs.make_dir_all("$r/Deep/In")?
+        std.sys.Fs.make_dir_all("$r/Library")?
+        std.sys.write_text("$r/Deep/In/Harbor plan.txt", "nothing here")?
+        std.sys.write_text("$r/Deep/notes.md", "We meet at the HARBOR gate at nine, then walk.")?
+        std.sys.write_text("$r/Library/harbor.txt", "private to apps")?
+        std.sys.write_text("$r/harbor here.txt", "in the open folder")?
+        let got: Vec<Entry> = []
+        seek(r, "harbor", false, r, || true, |move items| { for e in items { got.push(e.clone()) }; true })
+        assert got.len() == 2
+        assert got[0].name == "Deep/In/Harbor plan.txt" && got[0].note.is_empty()
+        assert got[1].name == "Deep/notes.md" && got[1].note.contains("HARBOR gate")
+        let none: u64 = 0
+        seek(r, "harbor", false, r, || false, |move items| { none += items.len(); true })
+        assert none == 0
+    }
+}
+
+test "files put on a pasteboard come back unchanged" {
+    provide { Mac } {
+        let name = "dev.vein.tests"
+        let paths: Vec<str> = ["/tmp/héllo one.txt", "/tmp/two"]
+        let version = board_put(name, paths)
+        assert version > 0 && board_version(name) == version && board_files(name) == paths
+        assert board_put(name, []) > version && board_files(name).is_empty()
+    }
+}
+
+test "a file that took another's place is never renamed, moved or trashed" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-swap")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        std.sys.write_text("$r/A/a", "meant")?
+        let id = identity_of("$r/A/a")
+        std.sys.Fs.rename("$r/A/a", "$r/A/elsewhere")?
+        std.sys.write_text("$r/A/a", "other")?
+        let h = History {}
+        assert perform(.Rename { path: "$r/A/a", id: id.clone(), name: "z" }, mut h, r, b.store).problem
+        assert perform(.Transfer { paths: ["$r/A/a"], ids: [id.clone()], dir: "$r/B", copy: false, cut: false, ask: false, plan: [] }, mut h, r, b.store).problem
+        assert perform(.Trash { paths: ["$r/A/a"], ids: [id.clone()] }, mut h, r, b.store).problem
+        let many = perform(.RenameMany { paths: ["$r/A/a"], ids: [id.clone()], names: ["q"] }, mut h, r, b.store)
+        assert many.problem && !many.did
+        assert std.sys.Fs.read_text("$r/A/a")? == "other" && h.done.is_empty()
+    }
+}
+
+test "undo leaves a new folder or a copy alone once someone has used it" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-used")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        let h = History {}
+        std.sys.write_text("$r/A/n", "n")?
+        let _ = perform(.Rename { path: "$r/A/n", id: "", name: "m" }, mut h, r, b.store)
+        let made = perform(.MakeFolder { dir: "$r/A" }, mut h, r, b.store)
+        assert made.did && made.folder == "$r/A/New Folder"
+        std.sys.write_text("$r/A/New Folder/work.txt", "precious")?
+        assert perform(.Undo, mut h, r, b.store).problem
+        assert std.sys.Fs.read_text("$r/A/New Folder/work.txt")? == "precious"
+        // The change before it can still be undone.
+        assert !perform(.Undo, mut h, r, b.store).problem && std.sys.Fs.exists("$r/A/n")?
+        std.sys.Fs.make_dir_all("$r/A/Deep/In")?
+        std.sys.write_text("$r/A/Deep/In/x", "x")?
+        let _ = perform(.Transfer { paths: ["$r/A/Deep"], ids: [], dir: "$r/B", copy: true, cut: false, ask: false, plan: [] }, mut h, r, b.store)
+        append_to("$r/B/Deep/In/x", "+edit")?
+        assert perform(.Undo, mut h, r, b.store).problem && std.sys.Fs.read_text("$r/B/Deep/In/x")? == "x+edit"
+        assert !perform(.MakeFolder { dir: "$r/B" }, mut h, r, b.store).problem
+        assert !perform(.Undo, mut h, r, b.store).problem && !std.sys.Fs.exists("$r/B/New Folder")?
+    }
+}
+
+test "a blocked group undo changes nothing" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-block")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        for n in ["1", "2"] { std.sys.write_text("$r/A/$n", n)? }
+        let h = History {}
+        assert !perform(.RenameMany { paths: ["$r/A/1", "$r/A/2"], ids: [], names: ["2", "3"] }, mut h, r, b.store).problem
+        std.sys.write_text("$r/A/Renaming 1", "in the way")?
+        assert perform(.Undo, mut h, r, b.store).problem
+        assert std.sys.Fs.read_text("$r/A/2")? == "1" && std.sys.Fs.read_text("$r/A/3")? == "2"
+        assert std.sys.Fs.read_text("$r/A/Renaming 1")? == "in the way" && std.sys.Fs.list("$r/A")?.len() == 3
+    }
+}
+
+test "only real changes offer Undo, and copying leaves nothing behind" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-did")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        std.sys.write_text("$r/A/a", "a")?
+        let h = History {}
+        assert perform(.Rename { path: "$r/A/a", id: "", name: "b" }, mut h, r, b.store).did
+        let still_here = perform(.Transfer { paths: ["$r/A/b"], ids: [], dir: "$r/A", copy: false, cut: false, ask: false, plan: [] }, mut h, r, b.store)
+        assert !still_here.did && !still_here.problem && h.done.len() == 1
+        std.sys.write_text("$r/.Trash/old", "old")?
+        let again = perform(.Trash { paths: ["$r/.Trash/old"], ids: [] }, mut h, r, b.store)
+        assert !again.did && std.sys.Fs.read_text("$r/.Trash/old")? == "old"
+        assert perform(.Transfer { paths: ["$r/A/b", "$r/A/missing"], ids: [], dir: "$r/B", copy: true, cut: false, ask: false, plan: [] }, mut h, r, b.store).problem
+        assert perform(.Compress { paths: ["$r/A/missing"], ids: [], dir: "$r/B" }, mut h, r, b.store).problem
+        assert std.sys.Fs.list("$r/B")?.len() == 1 && std.sys.Fs.read_text("$r/A/b")? == "a"
+    }
+}
+
+test "undo notices an edit that keeps a file's size" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-mark")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        let when = std.sys.FileTime.At { value: std.time.Timestamp { ns: 1_500_000_000_000_000_000 } }
+        let later = std.sys.FileTime.At { value: std.time.Timestamp { ns: 1_600_000_000_000_000_000 } }
+        std.sys.Fs.make_dir_all("$r/A/Deep")?
+        std.sys.write_text("$r/A/Deep/old", "aaa")?
+        std.sys.write_text("$r/A/Deep/new", "new")?
+        std.sys.Fs.set_times("$r/A/Deep/old", when, when)?
+        let h = History {}
+        assert !perform(.Transfer { paths: ["$r/A/Deep"], ids: [], dir: "$r/B", copy: true, cut: false, ask: false, plan: [] }, mut h, r, b.store).problem
+        std.sys.write_text("$r/B/Deep/old", "bbb")?
+        std.sys.Fs.set_times("$r/B/Deep/old", later, later)?
+        assert perform(.Undo, mut h, r, b.store).problem && std.sys.Fs.read_text("$r/B/Deep/old")? == "bbb"
+    }
+}
+
+test "a folder and something inside it move together" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-nest")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        std.sys.Fs.make_dir_all("$r/A/Deep/In")?
+        std.sys.write_text("$r/A/Deep/In/x", "x")?
+        let h = History {}
+        let id = identity_of("$r/A/Deep")
+        let out = perform(.Transfer { paths: ["$r/A/Deep/In/x", "$r/A/Deep"], ids: ["", id], dir: "$r/B", copy: false, cut: false, ask: false, plan: [] }, mut h, r, b.store)
+        assert !out.problem && out.left.is_empty() && std.sys.Fs.read_text("$r/B/Deep/In/x")? == "x" && std.sys.Fs.list("$r/B")?.len() == 1
+        // A missing file stops the archive instead of being left out quietly.
+        assert perform(.Compress { paths: ["$r/B/Deep", "$r/B/gone"], ids: [], dir: "$r/B" }, mut h, r, b.store).problem
+        assert std.sys.Fs.list("$r/B")?.len() == 1
+        let some = perform(.Transfer { paths: ["$r/B/Deep", "$r/B/gone"], ids: [], dir: "$r/A", copy: false, cut: true, ask: false, plan: [] }, mut h, r, b.store)
+        assert some.problem && some.left == ["$r/B/gone"]
+    }
+}
+
+test "search stops at its limit even inside one folder" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-limit")?
+        defer tmp.close_quiet()
+        let r = std.sys.Fs.resolve(tmp.path())?
+        std.sys.Fs.make_dir_all("$r/Deep")?
+        for i in 0..1005 { append_to("$r/Deep/hit $i", "")? }
+        let n: u64 = 0
+        seek(r, "hit", false, r, || true, |move items| { n += items.len(); true })
+        assert n == SEEK_LIMIT
+    }
+}
+
+test "moving into the same folder under another spelling changes nothing" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-spell")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        std.sys.Fs.make_dir_all("$r/R\u{e9}sum\u{e9}s")?
+        std.sys.write_text("$r/R\u{e9}sum\u{e9}s/a.pdf", "a")?
+        let h = History {}
+        let out = perform(.Transfer { paths: ["$r/Re\u{301}sume\u{301}s/a.pdf"], ids: [], dir: "$r/R\u{e9}sum\u{e9}s", copy: false, cut: false, ask: false, plan: [] }, mut h, r, b.store)
+        assert !out.problem && !out.did && std.sys.Fs.list("$r/R\u{e9}sum\u{e9}s")?[0].name == "a.pdf"
+        assert perform(.Transfer { paths: ["$r/R\u{e9}sum\u{e9}s"], ids: [], dir: "$r/Re\u{301}sume\u{301}s", copy: true, cut: false, ask: false, plan: [] }, mut h, r, b.store).problem
+        assert std.sys.Fs.list("$r/R\u{e9}sum\u{e9}s")?.len() == 1
+    }
+}
+
+test "undo notices files renamed inside a copy, and odd names can be trashed" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-inner")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        std.sys.Fs.make_dir_all("$r/A/Deep")?
+        std.sys.write_text("$r/A/Deep/x", "x")?
+        std.sys.write_text("$r/A/odd\u{202e}name", "odd")?
+        let h = History {}
+        let _ = perform(.Transfer { paths: ["$r/A/Deep"], ids: [], dir: "$r/B", copy: true, cut: false, ask: false, plan: [] }, mut h, r, b.store)
+        std.sys.Fs.rename("$r/B/Deep/x", "$r/B/Deep/y")?
+        assert perform(.Undo, mut h, r, b.store).problem && std.sys.Fs.exists("$r/B/Deep/y")?
+        let binned = perform(.Trash { paths: ["$r/A/odd\u{202e}name"], ids: [] }, mut h, r, b.store)
+        assert !binned.problem && binned.did
+        // On this disk, a refusal is a refusal. macOS isn't asked to do it another way.
+        std.sys.Fs.symlink("$r/A", "$r/link")?
+        assert perform(.Trash { paths: ["$r/link/Deep"], ids: [] }, mut h, r, b.store).problem && std.sys.Fs.exists("$r/A/Deep")?
+    }
+}
+
+test "a hidden file in a new folder is still somebody's file" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-dot")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        let h = History {}
+        let _ = perform(.MakeFolder { dir: "$r/A" }, mut h, r, b.store)
+        let made = mark_of("$r/A/New Folder")
+        std.sys.write_text("$r/A/New Folder/._draft.txt", "mine")?
+        assert mark_of("$r/A/New Folder") != made
+        assert perform(.Undo, mut h, r, b.store).problem && std.sys.Fs.exists("$r/A/New Folder/._draft.txt")?
+        std.sys.write_text("$r/A/New Folder/draft.txt", "mine")?
+        let both = mark_of("$r/A/New Folder")
+        std.sys.write_text("$r/A/New Folder/._draft.txt", "details")?
+        assert mark_of("$r/A/New Folder") == both
+        // Compress refuses a file that took another's place.
+        assert perform(.Compress { paths: ["$r/A/New Folder"], ids: ["1:1"], dir: "$r/A" }, mut h, r, b.store).problem && std.sys.Fs.list("$r/A")?.len() == 1
+    }
+}
+
+test "a very large change can still be undone after a restart" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-huge")?
+        defer tmp.close_quiet()
+        let store = std.sys.Fs.resolve(tmp.path())?
+        let deed = Deed { title: "Move" }
+        for i in 0..70_000 { deed.steps.push(Step { from: "/demo/a rather long folder name/another one/file number $i.txt", to: "/demo/somewhere else entirely/file number $i.txt", identity: "16777234:$i" }) }
+        let h = History { done: [move deed] }
+        assert save_history(store, mut h)
+        assert std.sys.Fs.lstat("$store/history.json")?.len > 8_388_608
+        assert load_history(store).done[0].steps.len() == 70_000
+    }
+}
+
+test "a folder and files inside it rename together, with swaps" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-tree")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        std.sys.Fs.make_dir_all("$r/A/Trip")?
+        for n in ["1", "2"] { std.sys.write_text("$r/A/Trip/$n", n)? }
+        let h = History {}
+        let out = perform(.RenameMany { paths: ["$r/A/Trip", "$r/A/Trip/1", "$r/A/Trip/2"], ids: [], names: ["Walk", "2", "1"] }, mut h, r, b.store)
+        assert !out.problem && std.sys.Fs.read_text("$r/A/Walk/1")? == "2" && std.sys.Fs.read_text("$r/A/Walk/2")? == "1"
+        assert !perform(.Undo, mut h, r, b.store).problem && std.sys.Fs.read_text("$r/A/Trip/1")? == "1"
+        assert !perform(.Redo, mut h, r, b.store).problem && std.sys.Fs.read_text("$r/A/Walk/1")? == "2"
+        // Without a Trash to compare with, nothing counts as being on another disk.
+        assert !is_far("$r/A", identity_of("$r/A"), "$r/nowhere")
+    }
+}
+
+priv fn haul(paths: Vec<str>, dir: str, copy: bool, plan: Vec<Ruling>) -> Op { .Transfer { paths: paths.clone(), ids: [], dir: dir.clone(), copy, cut: false, ask: true, plan: plan.clone() } }
+
+test "a taken name is asked about first, then replaced, skipped or kept, and undo restores the old file" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-clash")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        append_to("$r/A/n.txt", "new")?
+        append_to("$r/A/free.txt", "free")?
+        append_to("$r/B/n.txt", "older")?
+        let h = History {}
+        for copy in [true, false] {
+            let asked = perform(haul(["$r/A/n.txt", "$r/A/free.txt"], "$r/B", copy, []), mut h, r, b.store)
+            // Nothing at all happens before the answer, not even to the file with a free name.
+            assert asked.clashes.len() == 1 && asked.clashes[0].path == "$r/A/n.txt" && !asked.clashes[0].same && !asked.clashes[0].folders
+            assert !(std.sys.Fs.exists("$r/B/free.txt")?) && h.done.is_empty()
+            let seen = asked.clashes[0].seen.clone()
+            let done = perform(haul(["$r/A/n.txt", "$r/A/free.txt"], "$r/B", copy, [Ruling { path: "$r/A/n.txt", how: "replace", seen }]), mut h, r, b.store)
+            assert !done.problem && done.clashes.is_empty()
+            assert std.sys.Fs.read_text("$r/B/n.txt")? == "new" && std.sys.Fs.read_text("$r/B/free.txt")? == "free"
+            assert std.sys.Fs.read_text("$r/.Trash/n.txt")? == "older" && std.sys.Fs.exists("$r/A/n.txt")? == copy
+            assert !perform(.Undo, mut h, r, b.store).problem
+            assert std.sys.Fs.read_text("$r/B/n.txt")? == "older" && std.sys.Fs.read_text("$r/A/n.txt")? == "new"
+            assert !(std.sys.Fs.exists("$r/B/free.txt")?)
+            assert !perform(.Redo, mut h, r, b.store).problem
+            assert std.sys.Fs.read_text("$r/B/n.txt")? == "new"
+            assert !perform(.Undo, mut h, r, b.store).problem
+            h = History {}
+        }
+        let old = identity_of("$r/B/n.txt")
+        // An answer about a file that has since been swapped for another is asked again.
+        assert perform(haul(["$r/A/n.txt"], "$r/B", true, [Ruling { path: "$r/A/n.txt", how: "replace", seen: "1:1" }]), mut h, r, b.store).clashes.len() == 1
+        let skip = perform(haul(["$r/A/n.txt", "$r/A/free.txt"], "$r/B", false, [Ruling { path: "$r/A/n.txt", how: "skip", seen: old.clone() }]), mut h, r, b.store)
+        assert !skip.problem && std.sys.Fs.read_text("$r/A/n.txt")? == "new" && std.sys.Fs.read_text("$r/B/n.txt")? == "older" && std.sys.Fs.exists("$r/B/free.txt")?
+        let both = perform(haul(["$r/A/n.txt"], "$r/B", false, [Ruling { path: "$r/A/n.txt", how: "both", seen: old }]), mut h, r, b.store)
+        assert !both.problem && std.sys.Fs.read_text("$r/B/n 2.txt")? == "new" && std.sys.Fs.read_text("$r/B/n.txt")? == "older"
+        // A folder can't be replaced by something inside it.
+        std.sys.Fs.make_dir_all("$r/A/x/x")?
+        append_to("$r/A/x/x/deep", "deep")?
+        let bad = perform(haul(["$r/A/x/x"], "$r/A", false, [Ruling { path: "$r/A/x/x", how: "replace", seen: identity_of("$r/A/x") }]), mut h, r, b.store)
+        assert bad.problem && std.sys.Fs.read_text("$r/A/x/x/deep")? == "deep"
+    }
+}
+
+test "merging folders never overwrites, and one undo takes them apart again" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-merge")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        for d in ["A/P/sub", "A/P/only", "B/P/sub"] { std.sys.Fs.make_dir_all("$r/$d")? }
+        for f in ["A/P/a", "A/P/same", "B/P/same", "A/P/sub/deep", "A/P/only/x", "B/P/mine"] { append_to("$r/$f", if f.ends_with("same") { "same" } else { f.clone() })? }
+        append_to("$r/A/P/diff.txt", "from A")?
+        append_to("$r/B/P/diff.txt", "from B")?
+        let h = History {}
+        for copy in [true, false] {
+            let asked = perform(haul(["$r/A/P"], "$r/B", copy, []), mut h, r, b.store)
+            assert asked.clashes.len() == 1 && asked.clashes[0].folders
+            let out = perform(haul(["$r/A/P"], "$r/B", copy, [Ruling { path: "$r/A/P", how: "merge", seen: asked.clashes[0].seen.clone() }]), mut h, r, b.store)
+            assert !out.problem && out.select == ["$r/B/P"]
+            assert std.sys.Fs.read_text("$r/B/P/diff.txt")? == "from B" && std.sys.Fs.read_text("$r/B/P/diff 2.txt")? == "from A"
+            assert std.sys.Fs.read_text("$r/B/P/sub/deep")? == "A/P/sub/deep" && std.sys.Fs.exists("$r/B/P/only/x")? && std.sys.Fs.exists("$r/B/P/mine")?
+            assert !(std.sys.Fs.exists("$r/B/P/same 2")?) && std.sys.Fs.exists("$r/A/P")? == copy
+            let back = perform(.Undo, mut h, r, b.store)
+            assert !back.problem
+            assert std.sys.Fs.list("$r/B/P")?.len() == 4 && std.sys.Fs.list("$r/B/P/sub")?.is_empty() && std.sys.Fs.list("$r/A/P")?.len() == 5
+            assert std.sys.Fs.read_text("$r/A/P/sub/deep")? == "A/P/sub/deep" && std.sys.Fs.read_text("$r/A/P/same")? == "same"
+        }
+    }
+}
+
+test "the Trash remembers where things came from, and only deletes what was confirmed" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-bin")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        for n in ["1", "2", "3"] { append_to("$r/A/$n", n)? }
+        let h = History {}
+        assert !perform(.Trash { paths: ["$r/A/1", "$r/A/2", "$r/A/3"], ids: [] }, mut h, r, b.store).problem
+        // The undo history may be long gone.
+        h = History {}
+        assert load_binned(b.store).len() == 3
+        let one = identity_of("$r/.Trash/1")
+        let back = perform(.PutBack { paths: ["$r/.Trash/1"], ids: [one.clone()] }, mut h, r, b.store)
+        assert !back.problem && std.sys.Fs.read_text("$r/A/1")? == "1"
+        assert !perform(.Undo, mut h, r, b.store).problem && std.sys.Fs.exists("$r/.Trash/1")?
+        assert !perform(.Redo, mut h, r, b.store).problem && std.sys.Fs.exists("$r/A/1")?
+        append_to("$r/.Trash/stranger", "s")?
+        assert perform(.PutBack { paths: ["$r/.Trash/stranger"], ids: [identity_of("$r/.Trash/stranger")] }, mut h, r, b.store).problem
+        assert perform(.Delete { paths: ["$r/.Trash/2", "$r/A/1"], ids: ["1:1", one] }, mut h, r, b.store).problem
+        assert std.sys.Fs.exists("$r/.Trash/2")? && std.sys.Fs.exists("$r/A/1")?
+        assert !perform(.Delete { paths: ["$r/.Trash/2"], ids: [identity_of("$r/.Trash/2")] }, mut h, r, b.store).problem
+        assert !(std.sys.Fs.exists("$r/.Trash/2")?) && std.sys.Fs.exists("$r/.Trash/3")?
+    }
+}
+
+test "a copy reports its progress and Cancel leaves nothing half done" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-gauge")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        std.sys.Fs.make_dir_all("$r/A/f")?
+        for n in 0..20u64 { append_to("$r/A/f/$n", "0123456789")? }
+        append_to("$r/A/g", "12345")?
+        let meter = Darwin.blank(8, 8)
+        defer Darwin.give_up(meter)
+        let h = History {}
+        assert !perform_with(haul(["$r/A/f", "$r/A/g"], "$r/B", true, []), mut h, r, b.store, meter).problem
+        assert gauge(meter, GAUGE_TOTAL) == 205 && gauge(meter, GAUGE_DONE) == 205 && gauge(meter, GAUGE_ITEMS) == 21
+        gauge_set(meter, GAUGE_STOP, 1)
+        let out = perform_with(.Transfer { paths: ["$r/A/f"], ids: [], dir: "$r/store", copy: true, cut: false, ask: true, plan: [] }, mut h, r, b.store, meter)
+        assert out.notice.starts_with("Stopped") && !out.problem && !(std.sys.Fs.exists("$r/store/f")?) && h.done.len() == 1
+        // Stopping in the middle of a folder clears what had been copied of it.
+        assert !duplicate("$r/A/f", "$r/store/half", meter)
+        assert gauge(meter, GAUGE_ITEMS) < 41
+    }
+}
+
+test "undo history saved by an earlier build still opens" {
+    let h = std.json.decode<History>("{\"done\":[{\"title\":\"Move\",\"steps\":[{\"from\":\"/a\",\"to\":\"/b\",\"identity\":\"1:2\"}]}],\"undone\":[]}") ?? History {}
+    assert h.done.len() == 1 && h.done[0].beyond == 0 && h.done[0].steps[0].to == "/b"
+}
+
+test "a replacement is only taken back when what it replaced can return" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-hole")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        append_to("$r/A/n", "new")?
+        append_to("$r/B/n", "old")?
+        for copy in [true, false] {
+            let h = History {}
+            assert !perform(haul(["$r/A/n"], "$r/B", copy, [Ruling { path: "$r/A/n", how: "replace", seen: identity_of("$r/B/n") }]), mut h, r, b.store).problem
+            // The Trash is emptied before the undo.
+            for e in std.sys.Fs.list("$r/.Trash")? { std.sys.Fs.remove_tree("$r/.Trash/${e.name}")? }
+            assert perform(.Undo, mut h, r, b.store).problem
+            assert std.sys.Fs.read_text("$r/B/n")? == "new"
+        }
+        // The other way round: a redo whose copy is gone leaves the restored file alone.
+        append_to("$r/A/m", "new")?
+        append_to("$r/B/m", "old")?
+        let h = History {}
+        assert !perform(haul(["$r/A/m"], "$r/B", true, [Ruling { path: "$r/A/m", how: "replace", seen: identity_of("$r/B/m") }]), mut h, r, b.store).problem
+        assert !perform(.Undo, mut h, r, b.store).problem && std.sys.Fs.read_text("$r/B/m")? == "old"
+        for e in std.sys.Fs.list("$r/.Trash")? { std.sys.Fs.remove_tree("$r/.Trash/${e.name}")? }
+        assert perform(.Redo, mut h, r, b.store).problem && std.sys.Fs.read_text("$r/B/m")? == "old"
+    }
+}
+
+test "two found files with one name keep their own answers" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-twins")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        for d in ["A/1", "A/2"] { std.sys.Fs.make_dir_all("$r/$d")?; append_to("$r/$d/a.txt", d)? }
+        append_to("$r/B/a.txt", "old")?
+        let seen = identity_of("$r/B/a.txt")
+        let h = History {}
+        let out = perform(haul(["$r/A/1/a.txt", "$r/A/2/a.txt"], "$r/B", false, [Ruling { path: "$r/A/1/a.txt", how: "replace", seen: seen.clone() }, Ruling { path: "$r/A/2/a.txt", how: "skip", seen }]), mut h, r, b.store)
+        assert !out.problem && std.sys.Fs.read_text("$r/B/a.txt")? == "A/1" && std.sys.Fs.read_text("$r/A/2/a.txt")? == "A/2" && std.sys.Fs.list("$r/B")?.len() == 1
+    }
+}
+
+test "files with different tags or resource forks are never called the same" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-fork")?
+        defer tmp.close_quiet()
+        let r = std.sys.Fs.resolve(tmp.path())?
+        append_to("$r/a", "same")?
+        append_to("$r/b", "same")?
+        assert same_file("$r/a", "$r/b")
+        for step in [("com.apple.quarantine", "note", true), ("com.apple.ResourceFork", "fork", false)] {
+            let cmd = std.sys.command("/usr/bin/xattr")
+            cmd.args = ["-w", step.0.clone(), step.1.clone(), "$r/a"]
+            let _ = std.sys.Process.run(cmd)?
+            assert same_file("$r/a", "$r/b") == step.2
+        }
+        append_to("$r/c", "same")?
+        append_to("$r/d", "same")?
+        let run = std.sys.command("/bin/chmod")
+        run.args = ["755", "$r/c"]
+        let _ = std.sys.Process.run(run)?
+        assert !same_file("$r/c", "$r/d")
+    }
+}
+
+test "a merge keeps odd names, and undo never fills a stranger's folder" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-odd")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        for d in ["A/P/.DS_Store", "A/P/sub", "B/P/sub"] { std.sys.Fs.make_dir_all("$r/$d")? }
+        for f in ["A/P/x", "A/P/._x", "A/P/.DS_Store/kept", "A/P/sub/y"] { append_to("$r/$f", f)? }
+        let h = History {}
+        assert !perform(haul(["$r/A/P"], "$r/B", false, [Ruling { path: "$r/A/P", how: "merge", seen: identity_of("$r/B/P") }]), mut h, r, b.store).problem
+        for f in ["x", "._x", ".DS_Store/kept", "sub/y"] { assert std.sys.Fs.read_text("$r/B/P/$f")? == "A/P/$f" }
+        // Somebody makes a new folder where the old one was.
+        std.sys.Fs.make_dir_all("$r/A/P")?
+        assert perform(.Undo, mut h, r, b.store).problem
+        assert std.sys.Fs.list("$r/A/P")?.is_empty() && std.sys.Fs.read_text("$r/B/P/x")? == "A/P/x" && std.sys.Fs.read_text("$r/B/P/sub/y")? == "A/P/sub/y"
+    }
+}

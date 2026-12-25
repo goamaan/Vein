@@ -1,0 +1,268 @@
+namespace vein
+
+priv const INFO: f32 = 264.0
+
+/// Files whose preview says more than an icon.
+priv fn pictured(e: Entry, large: bool) -> bool { !e.folder && e.kind != "Link" && (large || e.kind == "Image" || e.kind == "PDF" || e.kind == "Video") }
+priv fn picture_key(dir: str, e: Entry, large: bool) -> str { "${if large { "L" } else { "S" }}${e.modified}:${std.path.join(dir, e.name)}" }
+
+/// A preview scaled to fit, or the item's symbol until one is ready.
+priv fn picture(s: State, mut v: ui.View<Msg>, e: Entry, w: f32, h: f32, large: bool, mark: f32, on: bool) {
+    v.col("picture", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center }) { mut v =>
+        let pic: Option<Pic> = if pictured(e, large) { s.pics.lookup(picture_key(s.path, e, large)) } else { .None }
+        if pic is .Some(p) {
+            if p.image != 0 {
+                let k = std.num.min(std.num.min(w / p.w, h / p.h), 1.0)
+                v.image_styled("image", ui.Size { w: p.w * k, h: p.h * k }, ui.ImageId { raw: p.image }, v.style(ui.Style { radius: 4.0, fade_enter: true, transition: .Curve(ui.motion.SWIFT.enter) }))
+                return
+            }
+        }
+        v.system_symbol("icon", icon_of(e.kind), mark + 8.0, mark, 1, .Color { color: rgb(if e.folder { RED } else if on { 0xd9cccd } else { 0x857b7c }) })
+    }
+}
+
+priv fn centred(mut v: ui.View<Msg>, color: u32, size: f32) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_REGULAR), color: .Some(rgb(color)), text_align: .Some(.Center) })
+}
+
+/// Splits a name over two lines, at a space when there is one, and shortens the second.
+priv fn two_lines(mut v: ui.View<Msg>, text: str, room: f32, font: ui.Font) -> (str, str) {
+    if v.measure_text(text, font) <= room { return (text.clone(), "") }
+    let end: u64 = 0
+    let space: u64 = 0
+    for i in 1..text.len() {
+        if !text.is_char_boundary(i) { continue }
+        if v.measure_text(text[0..i], font) > room { break }
+        end = i
+        if text.byte(i) == 32 { space = i }
+    }
+    let cut = if space > 0 { space } else { std.num.max(end, 1) }
+    (text[0..cut].clone(), fit(mut v, text[cut..text.len()].trim(), room, font))
+}
+
+priv fn grid(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32) {
+    let across = lanes("Grid", width)
+    let n = s.rows.len()
+    let count = lines(n, across)
+    let first = std.num.min((top / CELL_H).to_u64(), count)
+    let end = std.num.min(first + (page / CELL_H).to_u64() + 2, count)
+    let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * CELL_H - top, sticky: .None, count }
+    let plain = v.style(ui.Style { radius: 9.0 })
+    let warm = v.style(ui.Style { radius: 9.0, bg: .Some(rgb(HOVER)) })
+    let picked = v.style(ui.Style { radius: 9.0, bg: .Some(rgb(PICKED)) })
+    let bright = v.style(ui.Style { radius: 9.0, bg: .Some(arrival(s, mut v)) })
+    let target = v.style(ui.Style { radius: 9.0, bg: .Some(rgb(PICKED_SIDE)), border: .Some(rgb(RED)), border_w: 1.0 })
+    let name_font = ui.Font.sized(DETAIL, ui.FACE_REGULAR)
+    v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
+        for line in first..end {
+            v.row_ix(line, ui.Box { h: .Fixed(CELL_H), pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+                for lane in 0..across {
+                    let r = line * across + lane
+                    if r >= n { break }
+                    let i = s.rows[r]
+                    let e = s.items[i]
+                    let on = s.picked[i]
+                    let dim = s.cut && s.cut_ids.contains(e.identity)
+                    let look = if on && s.fresh.contains(e.name) { bright } else if on { picked } else if s.hover == r { if s.dropping && e.folder { target } else { warm } } else { plain }
+                    v.col_ix(r, ui.Box { w: .Fixed(cell_w(width)), h: .Fixed(CELL_H), align: .Center, pad: ui.Insets.all(4.0) }) { mut v =>
+                        v.col("cell", ui.Box { h: .Fixed(CELL_H - 8.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 8.0), style: look }) { mut v =>
+                            v.col("dim", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { opacity: if dim { 0.4 } else { 1.0 } }) }) { mut v => picture(s, mut v, e, 108.0, 72.0, false, if e.folder { 46.0 } else { 38.0 }, on) }
+                            if s.renaming && is_edited(s, r) { v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c)) }
+                            else {
+                                let (one, two) = two_lines(mut v, display_name(leaf(e.name)), cell_w(width) - 26.0, name_font)
+                                let look = centred(mut v, if on { 0xffffff } else { INK }, DETAIL)
+                                v.text_box("name", one, .Fill, .Fixed(16.0), look)
+                                if !two.is_empty() { v.text_box("name-2", two, .Fill, .Fixed(16.0), look) }
+                                v.text_box("size", if e.bytes == UNKNOWN { e.kind.clone() } else { size_text(e.bytes) }, .Fill, .Fixed(14.0), centred(mut v, if on { 0xdcc6c9 } else { FAINT }, CAPTION))
+                            }
+                        }
+                        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), e.name)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn edit_box(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(rgb(CANVAS)), border: .Some(rgb(RED)), border_w: 1.0, radius: 5.0, pad: ui.Insets.xy(5.0, 0.0)
+        color: .Some(rgb(INK)), font: ui.Font.sized(BODY, ui.FACE_REGULAR), caret_ink: .Some(rgb(RED))
+    })
+}
+
+/// Everything in the folder drawn by how much room it takes. The largest is the brightest red.
+priv fn size_map(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
+    let all = tiles(s, width, page)
+    // Opening a folder zooms into it, and going up zooms back out.
+    let grown = v.spring("zoom-${s.path}", if s.blooming { 0.0 } else { 1.0 }, ui.motion.REFLOW)
+    if all.is_empty() { uncounted(s, mut v); return }
+    let d = s.dive
+    let kx = if d.rising { 1.0 / std.num.max(d.w, 0.08) } else { d.w }
+    let ky = if d.rising { 1.0 / std.num.max(d.h, 0.08) } else { d.h }
+    let ox = if d.rising { 0.0 - d.x * width * kx } else { d.x * width }
+    let oy = if d.rising { 0.0 - d.y * page * ky } else { d.y * page }
+    let biggest = std.num.max(s.items[s.rows[all[0].row]].bytes, 1).to_f32()
+    for k in 0..all.len() {
+        let t = zoomed(all[k], kx + (1.0 - kx) * grown, ky + (1.0 - ky) * grown, ox * (1.0 - grown), oy * (1.0 - grown), width, page)
+        if t.w < 3.5 || t.h < 3.5 { continue }
+        let e = s.items[s.rows[t.row]]
+        let on = s.picked[s.rows[t.row]]
+        let target = s.dropping && s.hover == t.row && e.folder && !(s.lifting && on)
+        let heat = (e.bytes.to_f32() / biggest).sqrt()
+        let fill = ui.Color.over_srgb(rgb(0x2a2022), rgb(0xb3203a), heat * 0.9)
+        let style = v.style(ui.Style {
+            radius: 6.0, bg: .Some(fill), border_w: if on || target { 2.0 } else { 0.0 }, border: if target { .Some(rgb(0xff8a98)) } else if on { .Some(rgb(0xffffff)) } else { .None }
+            pad: ui.Insets.xy(10.0, 8.0), clip_children: true, fade_enter: true
+        })
+        v.col_ix(k, ui.Box { h: .Fill, pad: ui.Insets { left: t.x + 1.5, top: t.y + 1.5 } }) { mut v =>
+            let w = std.num.max(t.w - 3.0, 1.0)
+            let h = std.num.max(t.h - 3.0, 1.0)
+            v.col("tile", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 1.0, style }) { mut v =>
+                if w > 56.0 && h > 28.0 { v.text_box("name", fit(mut v, display_name(e.name), w - 20.0, ui.Font.sized(BODY, ui.FACE_MEDIUM)), .Fill, .Fixed(17.0), ink(mut v, 0xffffff, BODY, ui.FACE_MEDIUM)) }
+                if w > 56.0 && h > 46.0 { v.text_box("size", size_text(e.bytes), .Fill, .Fixed(16.0), v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(ui.Color.from_rgb(0xffffff, 0.72)) })) }
+            }
+            v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), "${e.name}, ${size_text(e.bytes)}")
+        }
+    }
+}
+
+/// A tile partway through a zoom, cut off at the edges of the view.
+priv fn zoomed(t: Tile, kx: f32, ky: f32, ox: f32, oy: f32, w: f32, h: f32) -> Tile {
+    let x0 = std.num.max(t.x * kx + ox, 0.0)
+    let y0 = std.num.max(t.y * ky + oy, 0.0)
+    Tile { row: t.row, x: x0, y: y0, w: std.num.min((t.x + t.w) * kx + ox, w) - x0, h: std.num.min((t.y + t.h) * ky + oy, h) - y0 }
+}
+
+priv fn fact(mut v: ui.View<Msg>, key: str, value: str) {
+    if value.is_empty() { return }
+    v.row(key, ui.Box { align: .Start, gap: 8.0 }) { mut v =>
+        v.text_box("name", key, .Fixed(64.0), .Fixed(17.0), ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR))
+        v.text_box("value", fit(mut v, display_name(value), INFO - 32.0 - 72.0, ui.Font.sized(DETAIL, ui.FACE_REGULAR)), .Fill, .Fixed(17.0), ink(mut v, 0xd8d2d2, DETAIL, ui.FACE_REGULAR))
+    }
+}
+
+/// A quiet panel about whatever is selected, or the open folder.
+priv fn details(s: State, mut v: ui.View<Msg>) {
+    v.rect("info-edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(LINE)) }) })
+    v.col("info", ui.Box { w: .Fixed(INFO), h: .Fill, gap: 6.0, pad: ui.Insets.all(16.0), style: v.style(ui.Style { bg: .Some(rgb(0x181516)), clip_children: true }) }) { mut v =>
+        let title = ui.Font.sized(TITLE, ui.FACE_SEMIBOLD)
+        if s.picks == 1 {
+            let one = s.rows[chosen(s)]
+            let e = s.items[one]
+            v.col("preview", ui.Box { h: .Fixed(168.0) }) { mut v => picture(s, mut v, e, INFO - 32.0, 168.0, true, 56.0, false) }
+            v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
+            v.text_box("title", fit(mut v, display_name(leaf(e.name)), INFO - 32.0, title), .Fill, .Fixed(20.0), ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
+            v.spacer("gap2", .Fixed(1.0), .Fixed(4.0))
+            fact(mut v, "Kind", e.kind)
+            fact(mut v, "Size", if e.bytes == UNKNOWN { if s.sizing { "Counting…" } else { "—" } } else { "${size_text(e.bytes)}" })
+            fact(mut v, "Modified", date_text(e.modified, e.zone, s.today))
+            fact(mut v, "Where", short_path(s, folder_of(full(s, one))))
+            if e.found && !e.note.is_empty() {
+                v.spacer("gap3", .Fixed(1.0), .Fixed(6.0))
+                let font = ui.Font.sized(DETAIL, ui.FACE_REGULAR)
+                let line = ""
+                let n: u64 = 0
+                for word in "${display_name(e.note)} ".split(" ") {
+                    let more = if line.is_empty() { word.clone() } else { "$line $word" }
+                    if v.measure_text(more, font) <= INFO - 32.0 { line = move more; continue }
+                    if n < 6 { v.text("line-$n", line, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR)) }
+                    n += 1
+                    line = word.clone()
+                }
+                if n < 6 { v.text("line-$n", line, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR)) }
+            }
+            return
+        }
+        let total: u64 = 0
+        let folders: u64 = 0
+        for i in s.rows {
+            if s.picks > 0 && !s.picked[i] { continue }
+            if s.items[i].folder { folders += 1 }
+            if s.items[i].bytes != UNKNOWN { total += s.items[i].bytes }
+        }
+        let n = if s.picks > 0 { s.picks } else { s.rows.len() }
+        v.col("picture", ui.Box { h: .Fixed(120.0), align: .Center, justify: .Center }) { mut v => v.system_symbol("icon", if s.picks > 0 { "square.on.square" } else { "folder.fill" }, 64.0, 52.0, 1, .Color { color: rgb(if s.picks > 0 { 0x857b7c } else { RED }) }) }
+        v.text_box("title", if s.picks > 0 { "${grouped(n)} selected" } else { fit(mut v, display_name(title_of(s, s.path)), INFO - 32.0, title) }, .Fill, .Fixed(20.0), ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
+        v.spacer("gap2", .Fixed(1.0), .Fixed(4.0))
+        fact(mut v, "Folders", grouped(folders))
+        fact(mut v, "Files", grouped(n - folders))
+        fact(mut v, "Size", size_text(total))
+        fact(mut v, "Where", short_path(s, if s.picks > 0 { s.path.clone() } else { folder_of(s.path) }))
+    }
+}
+
+priv fn short_path(s: State, path: str) -> str {
+    if path == s.home { "~" } else if path.starts_with("${s.home}/") { "~${path[s.home.len()..path.len()]}" } else { path.clone() }
+}
+
+priv fn mode_tab(mut v: ui.View<Msg>, key: str, on: bool, move msg: Msg) {
+    let style = v.style(ui.Style { radius: 5.0, bg: .Some(if on { rgb(0x453b3d) } else { ui.Color.clear() }), hover_bg: .Some(rgb(if on { 0x453b3d } else { 0x2c2627 })), animate: true })
+    v.row(key, ui.Box { h: .Fixed(24.0), align: .Center, justify: .Center, style }) { mut v => v.text("label", key, ink(mut v, if on { INK } else { SOFT }, DETAIL, ui.FACE_MEDIUM)) }
+    v.on_click(move msg)
+}
+
+priv fn entry_field(mut v: ui.View<Msg>, key: str, label: str, hint: str, value: str, send: |move str| -> Msg) {
+    v.row(key, ui.Box { h: .Fixed(30.0), align: .Center, gap: 8.0 }) { mut v =>
+        v.text_box("label", label, .Fixed(88.0), .Fixed(17.0), ink(mut v, SOFT, BODY, ui.FACE_REGULAR))
+        let field = v.style(ui.Style {
+            bg: .Some(rgb(0x191617)), border: .Some(rgb(0x433a3b)), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(8.0, 0.0), caret_ink: .Some(rgb(RED))
+            font: ui.Font.sized(BODY, ui.FACE_REGULAR), color: .Some(rgb(if value.is_empty() { FAINT } else { INK }))
+        })
+        v.field("field", hint, value, ui.FieldSpec { h: .Fixed(28.0), style: field }, send)
+    }
+}
+
+priv const MOST_NAMES: u64 = 300
+
+/// Renames many items at once, with every new name shown before anything changes.
+priv fn rename_sheet(s: State, mut v: ui.View<Msg>) {
+    if !s.many { return }
+    let names = many_names(s)
+    let problem = many_problem(s, names)
+    let olds: Vec<str> = []
+    for e in s.many_items { olds.push(leaf(e.name)) }
+    let changed: u64 = 0
+    let shown: Vec<u64> = []
+    for i in 0..names.len() { if names[i] != olds[i] { changed += 1; if shown.len() < MOST_NAMES { shown.push(i) } } }
+    // Before anything is typed, show the names as they are. After that, show what would change.
+    if changed == 0 { for i in 0..std.num.min(names.len(), MOST_NAMES) { shown.push(i) } }
+    let total = if changed == 0 { names.len() } else { changed }
+    let ready = problem.is_empty() && changed > 0
+    v.stack("many", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(rgb(0x0a0809).with_alpha(0.5)), fade_enter: true, transition: .Curve(ui.motion.LEAD.enter) }) }) { mut v =>
+        v.col("frame", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.num.max(v.vp().h * 0.12, 16.0), left: 16.0, right: 16.0 } }) { mut v =>
+            let style = v.style(ui.Style {
+                overlay: true, bg: .Some(rgb(0x231e1f)), border: .Some(rgb(0x433a3b)), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(20.0)
+                shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: -8.0, transition: .Curve(ui.motion.SWIFT.enter)
+            })
+            v.col("card", ui.Box { max_w: 520.0, gap: 10.0, style }) { mut v =>
+                v.key(.Escape, ui.Mods {}, .Escape)
+                if ready { v.key(.Enter, ui.Mods {}, .ManyGo) }
+                v.text("title", "Rename ${count_of(names.len())}", ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
+                v.row("modes", ui.Box { h: .Fixed(28.0), align: .Center, gap: 2.0, pad: ui.Insets.all(2.0), style: v.style(ui.Style { radius: 7.0, bg: .Some(rgb(0x191617)) }) }) { mut v =>
+                    mode_tab(mut v, "Replace Text", !s.many_number, .ManyNumber(false))
+                    mode_tab(mut v, "Name and Number", s.many_number, .ManyNumber(true))
+                }
+                if !s.many_number { entry_field(mut v, "find", "Find", "Text to replace", s.many_find, |move t| .ManyFind(move t)) }
+                entry_field(mut v, "to", if s.many_number { "Name" } else { "Replace with" }, if s.many_number { "Holiday" } else { "Nothing" }, s.many_to, |move t| .ManyTo(move t))
+                rule(mut v, "line")
+                v.scroll("list", ui.Box { h: .Fixed(std.num.min(shown.len().to_f32() * 22.0, 154.0)), gap: 2.0 }) { mut v =>
+                    let font = ui.Font.sized(DETAIL, ui.FACE_REGULAR)
+                    for i in shown {
+                        v.row_ix(i, ui.Box { h: .Fixed(20.0), align: .Center, gap: 8.0 }) { mut v =>
+                            v.text_box("old", fit(mut v, display_name(olds[i]), 215.0, font), .Fill, .Fixed(16.0), ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR))
+                            symbol(mut v, "to", "arrow.right", 9.0, FAINT)
+                            v.text_box("new", fit(mut v, display_name(names[i]), 215.0, font), .Fill, .Fixed(16.0), ink(mut v, if names[i] == olds[i] { SOFT } else { INK }, DETAIL, ui.FACE_REGULAR))
+                        }
+                    }
+                }
+                v.text("more", if changed == 0 { "Nothing changes yet" } else if total > shown.len() { "${grouped(changed)} of ${grouped(names.len())} change. The first ${shown.len()} are listed." } else { "${grouped(changed)} of ${grouped(names.len())} change" }, ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR))
+                v.row("foot", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0 }) { mut v =>
+                    v.text_box("problem", fit(mut v, problem, 290.0, ui.Font.sized(DETAIL, ui.FACE_REGULAR)), .Fill, .Fixed(16.0), ink(mut v, AMBER, DETAIL, ui.FACE_REGULAR))
+                    button(mut v, "cancel", "Cancel", false, true, .Escape)
+                    button(mut v, "go", if changed > 0 { "Rename $changed" } else { "Rename" }, true, ready, .ManyGo)
+                }
+            }
+        }
+    }
+}

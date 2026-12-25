@@ -1,44 +1,75 @@
-# Vein
+<p align="center"><img src="assets/Vein.svg" width="112" alt=""></p>
+<h1 align="center">Vein</h1>
+<p align="center">A fast, small Finder alternative for the Mac, written in <a href="https://blood-lang.org">Blood</a>.</p>
 
-**Give a folder a column you can describe.** Vein is a native Mac file browser written in Blood. A local Codex or Claude Code installation can suggest sortable labels from filenames. Search, OCR, Quick Look, saving views, comparing and organizing files work without a model.
+![The Veins view: a folder drawn as branches, each as thick as the space it takes](assets/screenshots/veins.png)
 
-## Run
+- **Fast.** On an M1 Pro, scrolling a folder of 100,000 files takes about 1.5 ms per frame.
+- **Small.** The app is about 3 MB, and it's native: no web view and no account.
+- **Safe.** Vein asks before it replaces anything, and ⌘Z takes back almost every change, even after you quit.
+- **Private.** Vein has no network code.
 
-Use an Apple Silicon Mac running macOS 15 or later with Xcode Command Line Tools 16.3+ and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22). The first build downloads the locked UI dependencies.
+## Get it
+
+There's no download yet, so you build it yourself. You need an Apple Silicon Mac with macOS 15 or later, Xcode Command Line Tools 16.3 or later, and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22).
 
 ```sh
+git clone https://github.com/goamaan/Vein.git
+cd Vein
 blood pkg fetch
-make check
 make run
 ```
 
-`make app` builds and ad hoc signs `dist/Vein.app` locally. The binary accepts an absolute folder path as its first argument. This is a development build for local testing. It has no Developer ID signature or notarization.
+This builds `dist/Vein.app` and opens it. Drag the app to Applications to keep it.
 
-## Start with a folder
+## What it does
 
-- Click the path or press ⇧⌘G to go to a directory. ⌘↑ goes up, ⌘[ goes back, and ⌘R refreshes. Use the arrows to select, Return to open, ⌥Space for Quick Look and ⇧⌘R to reveal the item in Finder.
-- ⌘F filters by name, type, label, comparison or indexed text. Save View stores your folder, filter and sort. Add an optional second absolute folder path to combine two directories. Saved views reference the originals.
-- ⌘K opens the column review. Try **Client** on files named Atlas-proposal and Jasper-invoice. Check the names and press ⌘Return to send. Sort via the Label heading. Click a label to correct it. A green check indicates manual verification. The same question respects corrections. A new question replaces the current column, including its corrections.
-- **Index Text** reads selected images, PDFs, Markdown, CSV, log and TXT files locally using Apple Vision, PDFKit and Blood. The search index lasts until folder reload. Label shows an indexed excerpt. Saved views only remember the query, so reindex before relying on text hits.
-- **Compare** uses byte comparison to find exact copies. Revision groups are filename heuristics, such as draft, v2 or final.
-- **Organize** adds a common prefix and/or moves regular files into an existing immediate subfolder. Review each change and uncheck exclusions before applying. **Undo** previews the latest batch, even after restart. Applying another batch replaces that history. Use disposable files first.
+**See where your space went.** The size map draws a folder by how much room each item takes, and opening one zooms into it. Veins draws the folder as branches: the thicker the branch, the more it holds.
 
-## AI setup
+**Look without opening.** Space shows a picture, the start of a text file, or the facts about anything else. The arrow keys move to the next item.
 
-Use a current official CLI signed in with your subscription. Tested with Codex CLI 0.180.0 and Claude Code 2.1.358. Open **Settings** with ⌘, and choose a provider. Check connection checks CLI login, not model entitlement. Save the choice. If detection fails, enter the absolute path of your trusted executable.
+**Find things.** ⌘F filters the open folder as you type, then looks through every folder below it, first at names and then inside text and code files up to 2 MB. ⌘K runs any command, jumps to a folder, or opens a path you type.
 
-- Codex uses ChatGPT login (`codex login`). GPT-6.2 Sol with low effort and Fast mode is the default. Priority processing may consume more allowance. Disable Fast if unsupported. GPT-6.1 Terra is another option.
-- Claude Code uses Claude account login (`claude auth login`) and Haiku with low effort.
-- The question and checked basenames with row IDs go to the CLI over stdin. Inference is online and may use credits. Don't include private information in the question or filenames. Vein requests no model tools and validates ordered, display-only responses. Vein never supplies document contents, OCR results or parent paths for classification. The CLI manages its own authentication and data practices.
+**Copy without surprises.** When a name is taken, choose Replace, Merge, Keep Both or Skip, for one item or all of them. Merge never overwrites. Cancelling a copy never leaves a half-copied file.
 
-## Boundaries
+![Vein asks whether to replace, skip or keep both files](assets/screenshots/replace.png)
 
-Each page contains up to 32 items. Review tools operate on the current page. Indexing reads up to 64 KiB of plain text, 32 MiB per image/PDF and 32 PDF pages. Results may be incomplete. Large or remote directories can pause browsing during enumeration. Quick Look runs independently of the analysis worker.
+**Change your mind.** Undo covers the last 100 changes and survives a restart. Put Back returns a file from the Trash to where it came from.
 
-Vein stores settings, saved paths, labeled file paths, labels and the most recent batch journal in ~/Library/Application Support/Vein. Filesystem changes outside the app require a refresh. Renames refuse overwrites, links and cross-volume moves. Each rename is atomic, but an entire batch can partially succeed. Keep folders stable during writes. File identity checks cannot exclude concurrent source replacement between checking and moving. Use backups.
+**And the rest.** Tabs, list and grid views, folder sizes, renaming many files at once, a details pane, zip, and drag and drop with other apps.
 
-The UI package supplies the AppKit and Metal host. The app uses macOS command-line tools for opening files and Quick Look, a fixed JavaScript for Automation bridge to Vision and PDFKit, and a Darwin binding for exclusive renames. No Swift build step.
+## Keys
 
-### Recovery limits
+| Key | Does |
+| --- | --- |
+| Return, ⌘↓ | Open |
+| Space, ⌥Space | Peek, Quick Look |
+| F2 | Rename |
+| ⌘C, ⌘X, ⌘V | Copy, cut, paste |
+| ⌥⌘V | Move the copied files here |
+| ⌘D | Duplicate |
+| ⌘⌫, Delete | Move to Trash |
+| ⌘Z, ⇧⌘Z | Undo, redo |
+| ⌘F, ⌘K | Search, commands |
+| ⌘T, ⌘W, ⌘1 to ⌘9 | New tab, close tab, go to tab |
+| ⌘[, ⌘], ⌘↑ | Back, forward, enclosing folder |
+| ⌥⌘1 to ⌥⌘4 | List, grid, size map, Veins |
+| ⌘B, ⌘I | Sidebar, details |
+| ⇧⌘N, ⇧⌘. | New folder, hidden files |
 
-If a source disappears mid-batch and the partial journal also fails to save, the earlier full journal remains. Undo may then refuse the batch rather than risk moving the wrong item. Inspect both directories and preserve the journal before attempting further changes. This build has a single level of batch history.
+## Good to know
+
+- **Trash:** macOS hides it from apps without Full Disk Access. Until you allow that, Vein shows only what it put there itself.
+- **Permissions:** `make app` signs the app only for this Mac, so macOS asks for them again after each build. `make app SIGN="Apple Development"` signs with your own certificate instead, which should keep them.
+- **Other disks:** a file you replace on another disk goes to that disk's Trash, and Vein can't undo it.
+- **Search** doesn't read PDFs or Office documents yet, and skips your Library folder.
+- **Not built yet:** tags, permissions and connecting to servers. See the [roadmap](ROADMAP.md).
+- **Settings and undo history** are kept in `~/Library/Application Support/Vein`.
+
+## The code
+
+Everything is in `src`. `ops.blood` makes every change to your files, `folder.blood` reads folders, `browser.blood` holds what the window knows, and `window.blood`, `views.blood`, `veins.blood` and `sheets.blood` draw it. `make check` runs the tests.
+
+Vein isn't taking pull requests, but [bug reports](CONTRIBUTING.md) are welcome.
+
+[MIT license](LICENSE)

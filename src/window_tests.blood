@@ -1,0 +1,749 @@
+namespace vein
+
+priv fn sample(n: u64) -> State {
+    let s = State { home: "/demo", today: 20_000, page: 560.0 }
+    s.places = [Place { title: "Home", path: "/demo", icon: "house" }, Place { title: "Backup", path: "/Volumes/Backup", icon: "externaldrive", eject: true }]
+    let items: Vec<Entry> = [Entry { name: "Archive", search: "archive", kind: "Folder", folder: true, bytes: UNKNOWN, identity: "1:1" }]
+    for i in 0..n { items.push(Entry { name: "file $i.txt", search: "file $i.txt", kind: "Text", bytes: i, modified: 1_700_000_000_000_000_000, identity: "1:${i + 2}" }) }
+    arrive(mut s, "/demo/Work", move items, 1)
+    s.outbox = []
+    move s
+}
+
+test "opening a folder selects nothing, and clicks select like any list" {
+    let s = sample(50)
+    assert s.picks == 0 && s.rows.len() == 51
+    pick(mut s, 2, false, false)
+    pick(mut s, 5, false, true)
+    assert s.picks == 4 && selected(s).len() == 4
+    pick(mut s, 3, true, false)
+    assert s.picks == 3
+    pick(mut s, 10, false, false)
+    assert s.picks == 1 && selected(s)[0] == "/demo/Work/file 9.txt"
+    change(mut s, .SelectAll)
+    assert s.picks == 51
+    change(mut s, .Query("file 4"))
+    assert s.rows.len() == 11 && s.picks == 1
+    change(mut s, .Escape)
+    assert s.query.is_empty() && s.rows.len() == 51 && s.picks == 1
+}
+
+test "arrows, typing and page moves keep the cursor in view" {
+    let s = sample(5000)
+    for _ in 0..40 { change(mut s, .Move { by: 1, extend: false }) }
+    assert s.cursor == 39 && s.picks == 1 && s.top > 0.0
+    change(mut s, .Move { by: 3, extend: true })
+    assert s.picks == 4
+    change(mut s, .Edge { end: true, extend: false })
+    assert s.cursor == 5000 && s.top == limit(s)
+    change(mut s, .Type { text: "file 77", at: 1_000_000_000 })
+    assert s.items[s.rows[s.cursor]].name == "file 77.txt"
+    change(mut s, .Type { text: "7", at: 1_200_000_000 })
+    assert s.items[s.rows[s.cursor]].name == "file 777.txt"
+    change(mut s, .Type { text: "arch", at: 9_000_000_000 })
+    assert s.cursor == 0 && s.top == 0.0
+}
+
+test "the old folder stays until the new one arrives, and a late reply is ignored" {
+    let s = sample(3)
+    change(mut s, .Go("/demo/Next"))
+    assert s.loading && s.path == "/demo/Work" && s.rows.len() == 4
+    let stale = s.gen
+    change(mut s, .Go("/demo/Other"))
+    hear(mut s, .Listed { gen: stale, path: "/demo/Next", items: [], ok: true, stamp: 2, locked: false, took: 1 })
+    assert s.path == "/demo/Work"
+    hear(mut s, .Listed { gen: s.gen, path: "/demo/Other", items: [], ok: true, stamp: 2, locked: false, took: 1 })
+    assert s.path == "/demo/Other" && s.rows.is_empty() && !s.loading
+    change(mut s, .Back)
+    hear(mut s, .Listed { gen: s.gen, path: "/demo/Work", items: [], ok: true, stamp: 2, locked: false, took: 1 })
+    assert s.path == "/demo/Work" && s.forward.len() == 1
+}
+
+test "a folder that can't be opened leaves you where you were" {
+    let s = sample(3)
+    change(mut s, .Go("/demo/Locked"))
+    hear(mut s, .Listed { gen: s.gen, path: "/demo/Locked", items: [], ok: false, stamp: 0, locked: false, took: 1 })
+    assert s.path == "/demo/Work" && s.rows.len() == 4 && s.toast_bad && s.back.is_empty()
+}
+
+test "tabs keep their own place" {
+    let s = sample(3)
+    change(mut s, .GoTab("/demo/Two"))
+    hear(mut s, .Listed { gen: s.gen, path: "/demo/Two", items: [], ok: true, stamp: 2, locked: false, took: 1 })
+    assert s.tabs.len() == 2 && s.tab == 1
+    change(mut s, .TabStep(1))
+    assert s.tab == 0 && s.outbox[s.outbox.len() - 1] is .List { path: p, .. } && p == "/demo/Work"
+    change(mut s, .TabClose(0))
+    assert s.tabs.len() == 1 && s.tab == 0
+}
+
+test "cut only marks files, and the menu offers what applies" {
+    let s = sample(3)
+    pick(mut s, 1, false, false)
+    change(mut s, .Cut)
+    assert s.cut && s.clip.len() == 1 && s.outbox.is_empty()
+    change(mut s, .Paste(false))
+    assert s.clip.is_empty() && s.outbox.len() == 1
+    let any = commands(s)
+    let has = for c in any { if c.title == "Rename" { break true } } else { false }
+    assert has
+    s.ask = "renam"
+    assert suggestions(s)[0].title == "Rename"
+    s.ask = "~/Pictures"
+    assert suggestions(s)[0].msg is .Go(p) && p == "/demo/Pictures"
+}
+
+test "the window draws at every width, with only visible rows" {
+    let s = sample(100_000)
+    s.toast = "Moved 3 items"
+    pick(mut s, 1, false, false)
+    pick(mut s, 6, false, true)
+    for view in ["List", "Grid", "Sizes"] { for sheet in 0..4u64 {
+    s.view = view.clone()
+    s.details = sheet % 2 == 1
+    s.menu = sheet == 1
+    s.finder = sheet == 2
+    s.many = sheet == 3
+    for w in [480.0f32, 640.0, 900.0, 1600.0] {
+        let v = ui.View.new<Msg>(512, w, 700.0)
+        draw(s, mut v)
+        assert v.node_count() < 1100
+    }
+    } }
+}
+
+test "keys inside the palette reach it, and Escape closes it" {
+    let s = sample(3)
+    let scene = ui.Scene.new<Msg>(1120.0, 720.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char('k'), mods: ui.Mods { cmd: true } }, draw, |mut s, move msg, move cmds| { change(mut s, move msg); move cmds })
+    assert s.finder
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Down, mods: ui.Mods {} }, draw, |mut s, move msg, move cmds| { change(mut s, move msg); move cmds })
+    assert s.ask_at == 1
+    scene.input_with(mut s, .Key { key: .Escape, mods: ui.Mods {} }, draw, |mut s, move msg, move cmds| { change(mut s, move msg); move cmds })
+    assert !s.finder
+}
+
+test "right-click selects the item under the pointer and opens its menu" {
+    let s = sample(20)
+    let scene = ui.Scene.new<Msg>(1120.0, 720.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let y = TOP + 1.0 + HEAD + ROW * 3.0 + 10.0
+    for kind in [4u32, 5] {
+        let event = ui.engine.HostEvent { kind, mods: 0x10000, a: 500 * 16, b: (y * 16.0).to_i32(), t_ns: 1_000 }
+        let _ = ui.engine.dispatch_host_event_with(event, mut scene, mut s, draw, |mut s, move msg, move cmds| { change(mut s, move msg); move cmds })
+    }
+    assert s.menu && s.picks == 1 && s.cursor == 3
+}
+
+test "dragging lifts the whole selection, and a plain click on it narrows it" {
+    let s = sample(20)
+    pick(mut s, 1, false, false)
+    pick(mut s, 4, false, true)
+    let press = 2u64
+    change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: press, clicks: 1, toggle: false, range: false, menu: false })
+    assert s.picks == 4
+    change(mut s, .Drag { x: 103.0, y: 60.0 })
+    assert !s.lifting
+    change(mut s, .Drag { x: 120.0, y: 64.0 })
+    assert s.lifting && s.picks == 4
+    // Dropping where the files already are does nothing. A folder row receives them.
+    let files = selected(s)
+    change(mut s, .Hover(8))
+    drop_files(mut s, files, false)
+    assert s.outbox.is_empty()
+    change(mut s, .Hover(0))
+    drop_files(mut s, files, false)
+    assert s.outbox.len() == 1 && s.outbox[0] is .Act { op: .Transfer { dir, .. } } && dir == "/demo/Work/Archive"
+    change(mut s, .DragEnd)
+    change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: press, clicks: 1, toggle: false, range: false, menu: false })
+    change(mut s, .Release)
+    assert s.picks == 1 && s.cursor == press
+}
+
+test "a rectangle drawn in the grid selects what it touches" {
+    let s = sample(40)
+    s.view = "Grid"
+    let across = lanes("Grid", s.wide)
+    assert across == 6
+    assert row_at(s, EDGE + 40.0, 40.0, 911.0, 601.0) == 0 && row_at(s, EDGE + cell_w(911.0) + 40.0, CELL_H + 40.0, 911.0, 601.0) == across + 1
+    change(mut s, .Press { x: 1.0, y: 1.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false })
+    change(mut s, .Drag { x: EDGE + cell_w(911.0) * 1.5, y: CELL_H * 1.5 })
+    assert s.picks == 4 && s.picked[s.rows[0]] && s.picked[s.rows[across + 1]]
+    change(mut s, .Release)
+    assert !s.band
+}
+
+test "the size map fills the space in proportion" {
+    let s = sample(0)
+    let items: Vec<Entry> = []
+    for n in [600u64, 300, 100] { items.push(Entry { name: "f$n", search: "f$n", bytes: n, identity: "1:$n" }) }
+    arrive(mut s, "/demo/Sizes", move items, 1)
+    s.view = "Sizes"
+    let all = tiles(s, 1000.0 + EDGE * 2.0, 500.0 + 16.0)
+    assert all.len() == 3
+    let area = all[0].w * all[0].h
+    assert area > 299_000.0 && area < 301_000.0
+    let t = all[1]
+    assert row_at(s, t.x + 5.0, t.y + 5.0, 1000.0 + EDGE * 2.0, 516.0) == t.row
+}
+
+test "results from inside folders join the list and leave with the search" {
+    let s = sample(3)
+    change(mut s, .Query("rep"))
+    assert s.rows.is_empty() && s.seeking
+    hear(mut s, .Found { gen: s.seek, items: [Entry { name: "Archive/report.txt", search: "report.txt", found: true, identity: "1:9" }] })
+    assert s.rows.len() == 1 && selected(s)[0] == "/demo/Work/Archive/report.txt"
+    hear(mut s, .Found { gen: s.seek - 1, items: [Entry { name: "late", found: true }] })
+    assert s.rows.len() == 1
+    change(mut s, .Escape)
+    assert s.rows.len() == 4 && !s.seeking && s.items.len() == 4
+}
+
+test "group renames preview every name and refuse clashes" {
+    let s = sample(12)
+    pick(mut s, 1, false, false)
+    pick(mut s, 10, false, true)
+    change(mut s, .Rename)
+    assert s.many
+    change(mut s, .ManyNumber(true))
+    change(mut s, .ManyTo("Trip"))
+    let names = many_names(s)
+    assert names.len() == 10 && names[0] == "Trip 01.txt" && names[9] == "Trip 10.txt" && many_problem(s, names).is_empty()
+    change(mut s, .ManyNumber(false))
+    change(mut s, .ManyFind("t"))
+    change(mut s, .ManyTo("m"))
+    assert many_names(s)[0] == "file 0.txt"
+    change(mut s, .ManyFind(".txt"))
+    change(mut s, .ManyTo(".md"))
+    assert many_names(s)[0] == "file 0.md"
+    change(mut s, .ManyFind("file 3"))
+    change(mut s, .ManyTo("file 4"))
+    assert !many_problem(s, many_names(s)).is_empty()
+    change(mut s, .ManyGo)
+    assert s.many && s.outbox.is_empty()
+}
+
+priv fn row(n: f32) -> i32 { ((TOP + 1.0 + HEAD + ROW * n + 10.0) * 16.0).to_i32() }
+priv fn found(name: str) -> Entry { Entry { name: name.clone(), search: leaf(name), found: true, identity: "1:$name" } }
+priv fn made(s: State) -> Vec<Entry> {
+    let items: Vec<Entry> = [Entry { name: "New Folder", search: "new folder", kind: "Folder", folder: true, bytes: UNKNOWN, identity: "1:50" }]
+    for e in s.items { items.push(e.clone()) }
+    move items
+}
+
+priv fn send_events(mut s: State, mut scene: ui.Scene<Msg>, events: Vec<(u32, u32, i32, i32)>) {
+    let shell = ui.FakeShell {}
+    let t: u64 = 1_000
+    for e in events {
+        let event = ui.engine.HostEvent { kind: e.0, mods: e.1, a: e.2, b: e.3, t_ns: t }
+        t += 20_000_000
+        let _ = ui.engine.dispatch_host_event_with(event, mut scene, mut s, draw, |mut s, move msg, move cmds| { change(mut s, move msg); move cmds })
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    }
+}
+
+test "a real drag lights up what is under the pointer, and a drop goes there" {
+    let s = sample(20)
+    let scene = ui.Scene.new<Msg>(1120.0, 720.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    send_events(mut s, mut scene, [(3, 0, 500 * 16, row(3.0)), (4, 0, 500 * 16, row(3.0)), (3, 0, 520 * 16, row(3.0))])
+    assert s.lifting && s.lift == ["/demo/Work/file 2.txt"] && s.lift_ids == ["1:4"]
+    // What the window sends itself when macOS takes over the drag.
+    send_events(mut s, mut scene, [(5, 0, -256, -256)])
+    change(mut s, .DragIn)
+    assert drop_target(s).is_empty()
+    send_events(mut s, mut scene, [(3, 0, 510 * 16, row(5.0)), (3, 0, 510 * 16, row(0.0))])
+    assert drop_target(s) == "/demo/Work/Archive"
+    let files = s.lift.clone()
+    drop_files(mut s, files, false)
+    assert s.outbox[s.outbox.len() - 1] is .Act { op: .Transfer { dir, ids, .. } } && dir == "/demo/Work/Archive" && ids[0] == "1:4"
+    // The sidebar lights up too, and the toolbar takes nothing.
+    change(mut s, .DragIn)
+    send_events(mut s, mut scene, [(3, 0, 60 * 16, ((TOP + 24.0 + 1.0 + 10.0) * 16.0).to_i32())])
+    assert s.over == "/demo" && drop_target(s) == "/demo"
+    send_events(mut s, mut scene, [(3, 0, 600 * 16, 12 * 16)])
+    assert drop_target(s).is_empty()
+}
+
+test "a name being typed always belongs to the file it started on" {
+    let s = sample(5)
+    pick(mut s, 2, false, false)
+    change(mut s, .Rename)
+    assert s.renaming && s.edit.value == "file 1.txt" && s.edit.selection.start() == 0 && s.edit.selection.end() == 6
+    s.edit.set("mine.txt")
+    // Another file arrives above it and the list moves.
+    let items: Vec<Entry> = [Entry { name: "a new one.txt", search: "a new one.txt", identity: "1:77" }]
+    for e in s.items { items.push(e.clone()) }
+    reload(mut s)
+    s.want = ["a new one.txt"]
+    arrive(mut s, "/demo/Work", move items, 2)
+    assert s.renaming
+    s.outbox = []
+    change(mut s, .CommitEdit)
+    assert s.outbox[0] is .Act { op: .Rename { path, id, name } } && path == "/demo/Work/file 1.txt" && id == "1:3" && name == "mine.txt"
+    // The file disappears: the edit goes with it.
+    choose_names(mut s, ["file 2.txt"])
+    change(mut s, .Rename)
+    assert s.renaming
+    arrive(mut s, "/demo/Work", [Entry { name: "file 2.txt", search: "file 2.txt", identity: "1:999" }], 3)
+    assert !s.renaming
+    // No editing while another folder is on its way.
+    choose_names(mut s, ["file 2.txt"])
+    change(mut s, .Go("/demo/Next"))
+    change(mut s, .Rename)
+    assert !s.renaming
+}
+
+test "the selected item is the one acted on, wherever the cursor is" {
+    let s = sample(5)
+    pick(mut s, 1, false, false)
+    pick(mut s, 3, true, false)
+    pick(mut s, 3, true, false)
+    assert s.cursor == 3 && s.picks == 1 && chosen(s) == 1
+    change(mut s, .Rename)
+    assert s.edit_path == "/demo/Work/file 0.txt"
+}
+
+test "sorting and refreshing a search never select something else" {
+    let s = sample(2)
+    change(mut s, .Query("file"))
+    hear(mut s, .Found { gen: s.seek, items: [found("Archive/file 0.txt"), found("Archive/b file")] })
+    choose_names(mut s, ["file 0.txt"])
+    change(mut s, .Sort("Size"))
+    assert s.picks == 1 && selected(s)[0] == "/demo/Work/file 0.txt"
+    choose_names(mut s, ["Archive/b file"])
+    let items: Vec<Entry> = []
+    for e in s.items { if !e.found { items.push(e.clone()) } }
+    reload(mut s)
+    arrive(mut s, "/demo/Work", move items, 5)
+    assert s.stale && s.picks == 1
+    hear(mut s, .Found { gen: s.seek, items: [found("Archive/file 0.txt")] })
+    assert s.picks == 0
+    hear(mut s, .Found { gen: s.seek, items: [found("Archive/b file")] })
+    assert s.picks == 1 && selected(s)[0] == "/demo/Work/Archive/b file"
+}
+
+test "tabs switched before they load keep their own folders" {
+    let s = sample(1)
+    change(mut s, .GoTab("/demo/Two"))
+    change(mut s, .GoTab("/demo/Three"))
+    change(mut s, .TabStep(1))
+    change(mut s, .TabStep(1))
+    change(mut s, .TabStep(1))
+    let paths: Vec<str> = []
+    for t in s.tabs { paths.push(t.here.path.clone()) }
+    assert paths == ["/demo/Work", "/demo/Two", "/demo/Three"]
+}
+
+test "a new folder opens for naming only where it was made" {
+    let s = sample(1)
+    hear(mut s, .Acted { out: Outcome { did: true, folder: "/demo/Work/New Folder", select: ["/demo/Work/New Folder"] } })
+    assert !s.renaming
+    let items = made(s)
+    hear(mut s, .Listed { gen: s.gen, path: "/demo/Work", items: move items, ok: true, stamp: 3, locked: false, took: 1 })
+    assert s.renaming && s.edit_focus && s.edit_path == "/demo/Work/New Folder"
+    let t = sample(1)
+    change(mut t, .Go("/demo/Next"))
+    hear(mut t, .Acted { out: Outcome { did: true, folder: "/demo/Work/New Folder", select: ["/demo/Work/New Folder"] } })
+    hear(mut t, .Listed { gen: t.gen, path: "/demo/Next", items: [], ok: true, stamp: 3, locked: false, took: 1 })
+    assert t.path == "/demo/Next" && !t.renaming
+}
+
+test "files can't be copied to the Trash by dropping them there" {
+    let s = sample(3)
+    s.places.push(Place { title: "Trash", path: "/demo/.Trash", icon: "trash" })
+    pick(mut s, 1, false, false)
+    let files = selected(s)
+    s.over = "/demo/.Trash"
+    drop_files(mut s, files, true)
+    assert s.outbox.is_empty() && s.toast_bad
+    s.over = "/demo/.Trash"
+    drop_files(mut s, files, false)
+    assert s.outbox[0] is .Act { op: .Trash { .. } }
+}
+
+test "the scroll bar follows the pointer" {
+    let s = sample(2000)
+    let scene = ui.Scene.new<Msg>(1120.0, 720.0)
+    let shell = ui.FakeShell {}
+    change(mut s, .Area { w: 911.0, h: 601.0 })
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let x: i32 = 1114 * 16
+    let y = ((TOP + 1.0 + HEAD + 12.0) * 16.0).to_i32()
+    let events: Vec<(u32, u32, i32, i32)> = [(3, 0, x, y), (4, 0, x, y)]
+    for n in 1..11i32 { events.push((3, 0, x, y + n * 160)) }
+    events.push((5, 0, x, y + 1600))
+    send_events(mut s, mut scene, events)
+    // A hundred points down a track of about 565 is a little under a fifth of the way.
+    let part = s.top / limit(s)
+    assert part > 0.14 && part < 0.22
+}
+
+test "sorting by a heading gives the keyboard back to the list" {
+    let s = sample(3)
+    s.refocus = false
+    change(mut s, .Sort("Size"))
+    assert s.refocus
+    pick(mut s, 1, false, false)
+    pick(mut s, 2, false, true)
+    change(mut s, .Cut)
+    assert s.cut_ids.contains(s.items[s.rows[1]].identity) && !s.cut_ids.contains(s.items[s.rows[3]].identity)
+}
+
+test "cut files that couldn't be moved can be pasted again" {
+    let s = sample(3)
+    pick(mut s, 1, false, false)
+    pick(mut s, 2, false, true)
+    change(mut s, .Cut)
+    change(mut s, .Paste(false))
+    assert !s.cut && s.clip.is_empty()
+    hear(mut s, .Acted { out: Outcome { did: true } })
+    assert !s.cut
+    hear(mut s, .Acted { out: Outcome { problem: true, left: ["/demo/Work/file 1.txt"], left_ids: ["1:3"] } })
+    assert s.cut && s.clip == ["/demo/Work/file 1.txt"] && s.clip_ids == ["1:3"] && s.cut_ids.contains("1:3")
+}
+
+test "finishing a rename by clicking elsewhere keeps the click" {
+    let s = sample(4)
+    pick(mut s, 1, false, false)
+    change(mut s, .Rename)
+    s.edit.set("mine.txt")
+    change(mut s, .Press { x: 100.0, y: 90.0, wx: 0.0, wy: 0.0, row: 3, clicks: 1, toggle: false, range: false, menu: false })
+    hear(mut s, .Acted { out: Outcome { did: true, select: ["/demo/Work/mine.txt"] } })
+    assert s.want == ["file 2.txt"]
+    // With no click, the renamed file stays selected.
+    let t = sample(4)
+    pick(mut t, 1, false, false)
+    change(mut t, .Rename)
+    t.edit.set("mine.txt")
+    change(mut t, .CommitEdit)
+    hear(mut t, .Acted { out: Outcome { did: true, select: ["/demo/Work/mine.txt"] } })
+    assert t.want == ["mine.txt"]
+}
+
+test "an earlier change finishing never swaps what a menu or the rename window acts on" {
+    let s = sample(6)
+    pick(mut s, 1, false, false)
+    pick(mut s, 2, false, true)
+    change(mut s, .Duplicate)
+    change(mut s, .Rename)
+    change(mut s, .ManyFind("file"))
+    change(mut s, .ManyTo("trip"))
+    hear(mut s, .Acted { out: Outcome { did: true, select: ["/demo/Work/file 4.txt", "/demo/Work/file 5.txt"] } })
+    let items: Vec<Entry> = []
+    for e in s.items { items.push(e.clone()) }
+    arrive(mut s, "/demo/Work", move items, 4)
+    s.outbox = []
+    change(mut s, .ManyGo)
+    assert s.outbox[0] is .Act { op: .RenameMany { paths, ids, names } } && paths == ["/demo/Work/file 0.txt", "/demo/Work/file 1.txt"] && ids == ["1:2", "1:3"] && names == ["trip 0.txt", "trip 1.txt"]
+}
+
+test "leaving while renaming keeps the name, and typing a search keeps the keyboard" {
+    let s = sample(3)
+    pick(mut s, 1, false, false)
+    change(mut s, .Rename)
+    s.edit.set("kept.txt")
+    change(mut s, .Go("/demo/Next"))
+    let kept = for j in s.outbox { if j is .Act { op: .Rename { name, .. } } { break name == "kept.txt" } } else { false }
+    assert kept && !s.renaming
+    let t = sample(3)
+    t.refocus = false
+    t.query = "fi"
+    hear(mut t, .Acted { out: Outcome { did: true, select: ["/demo/Work/file 1.txt"] } })
+    assert !t.refocus
+}
+
+test "a quiet change takes away an older message's Undo" {
+    let s = sample(3)
+    hear(mut s, .Acted { out: Outcome { did: true, notice: "Moved 1 item to the Trash" } })
+    assert s.toast_undo
+    hear(mut s, .Acted { out: Outcome { did: true } })
+    assert s.toast.is_empty() && !s.toast_undo
+}
+
+test "a drop never slides onto another place when a disk goes away" {
+    let s = sample(3)
+    s.places.push(Place { title: "Trash", path: "/demo/.Trash", icon: "trash" })
+    change(mut s, .DragIn)
+    change(mut s, .Over("/Volumes/Backup"))
+    assert drop_target(s) == "/Volumes/Backup"
+    hear(mut s, .Checked { path: "/demo/Work", stamp: 1, places: [Place { title: "Home", path: "/demo", icon: "house" }, Place { title: "Trash", path: "/demo/.Trash", icon: "trash" }] })
+    assert drop_target(s).is_empty()
+}
+
+test "a name being typed keeps the keyboard when its row moves" {
+    let s = sample(4)
+    pick(mut s, 2, false, false)
+    change(mut s, .Rename)
+    s.edit_focus = false
+    change(mut s, .Sort("Name"))
+    assert s.renaming && s.edit_focus && is_edited(s, s.cursor) && s.cursor == 3
+}
+
+test "the scroll bar works when the list only just overflows" {
+    let s = sample(18)
+    // Two points too tall.
+    let page = 19.0 * ROW + 8.0 - 2.0
+    change(mut s, .Area { w: 911.0, h: page })
+    let scene = ui.Scene.new<Msg>(1120.0, TOP + 3.0 + HEAD + FOOT + page)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let x: i32 = 1114 * 16
+    let y = ((TOP + 1.0 + HEAD + 40.0) * 16.0).to_i32()
+    send_events(mut s, mut scene, [(3, 0, x, y), (4, 0, x, y), (3, 0, x, y + 160), (3, 0, x, y + 480), (5, 0, x, y + 480)])
+    assert s.top > 1.0 && s.top <= 2.0
+    scroll(mut s, 0.0 / (s.top - s.top))
+    assert s.top == s.top
+}
+
+test "a change in a neighbouring folder leaves this selection alone" {
+    let s = sample(3)
+    pick(mut s, 1, false, false)
+    s.touched = false
+    hear(mut s, .Acted { out: Outcome { did: true, select: ["/demo/Work2/other.txt"] } })
+    assert s.want == ["file 0.txt"]
+}
+
+test "a refresh in the middle of a click never picks another file" {
+    let s = sample(4)
+    pick(mut s, 1, false, false)
+    pick(mut s, 2, false, true)
+    change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: 1, clicks: 1, toggle: false, range: false, menu: false })
+    let items: Vec<Entry> = [Entry { name: "a new one", search: "a new one", identity: "1:90" }]
+    for e in s.items { items.push(e.clone()) }
+    reload(mut s)
+    arrive(mut s, "/demo/Work", move items, 3)
+    change(mut s, .Release)
+    assert selected(s) == ["/demo/Work/file 0.txt", "/demo/Work/file 1.txt"]
+}
+
+test "renaming a search result survives a refresh" {
+    let s = sample(1)
+    change(mut s, .Query("rep"))
+    hear(mut s, .Found { gen: s.seek, items: [found("Archive/report.txt")] })
+    change(mut s, .Rename)
+    s.edit.set("better.txt")
+    s.edit_focus = false
+    let items: Vec<Entry> = []
+    for e in s.items { if !e.found { items.push(e.clone()) } }
+    reload(mut s)
+    arrive(mut s, "/demo/Work", move items, 3)
+    hear(mut s, .Found { gen: s.seek, items: [found("Archive/another report.txt")] })
+    assert s.renaming
+    hear(mut s, .Found { gen: s.seek, items: [found("Archive/report.txt")] })
+    assert s.renaming && s.edit_focus && s.edit.value == "better.txt" && is_edited(s, s.cursor)
+    hear(mut s, .Sought { gen: s.seek })
+    assert s.renaming
+    arrive(mut s, "/demo/Work", [], 4)
+    hear(mut s, .Sought { gen: s.seek })
+    assert !s.renaming
+}
+
+test "a click made while the list refreshes is kept" {
+    let s = sample(4)
+    pick(mut s, 1, false, false)
+    reload(mut s)
+    change(mut s, .Press { x: 100.0, y: 90.0, wx: 9.0, wy: 9.0, row: 3, clicks: 1, toggle: false, range: false, menu: true })
+    let items: Vec<Entry> = []
+    for e in s.items { items.push(e.clone()) }
+    hear(mut s, .Listed { gen: s.gen, path: "/demo/Work", items: move items, ok: true, stamp: 4, locked: false, took: 1 })
+    assert s.menu && selected(s) == ["/demo/Work/file 2.txt"]
+    // Two tabs on one folder each keep their own selection.
+    change(mut s, .Escape)
+    change(mut s, .TabNew)
+    let same: Vec<Entry> = []
+    for e in s.items { same.push(e.clone()) }
+    hear(mut s, .Listed { gen: s.gen, path: "/demo/Work", items: move same, ok: true, stamp: 4, locked: false, took: 1 })
+    assert s.picks == 0
+}
+
+test "going back to a folder that has gone changes nothing" {
+    let s = sample(3)
+    change(mut s, .Go("/demo/Next"))
+    hear(mut s, .Listed { gen: s.gen, path: "/demo/Next", items: [Entry { name: "a", search: "a", identity: "1:1" }], ok: true, stamp: 2, locked: false, took: 1 })
+    change(mut s, .Query("a"))
+    let old = s.back.len()
+    change(mut s, .Back)
+    hear(mut s, .Listed { gen: s.gen, path: "/demo/Work", items: [], ok: false, stamp: 0, locked: false, took: 1 })
+    assert s.path == "/demo/Next" && s.query == "a" && s.back.len() == old && s.forward.is_empty() && s.toast_bad
+}
+
+test "group names only clash inside the same folder" {
+    let s = sample(3)
+    change(mut s, .Query("rep"))
+    hear(mut s, .Found { gen: s.seek, items: [found("One/report.txt"), found("Two/report.txt")] })
+    change(mut s, .SelectAll)
+    change(mut s, .Rename)
+    change(mut s, .ManyFind("report"))
+    change(mut s, .ManyTo("file 1"))
+    assert many_names(s) == ["file 1.txt", "file 1.txt"] && many_problem(s, many_names(s)).is_empty()
+}
+
+test "pasting into the Trash moves cut files and refuses copies" {
+    let s = sample(3)
+    pick(mut s, 1, false, false)
+    change(mut s, .Copy)
+    s.path = "/demo/.Trash"
+    change(mut s, .Paste(false))
+    assert s.outbox.is_empty() && s.toast_bad
+    change(mut s, .Paste(true))
+    assert s.outbox[0] is .Act { op: .Trash { paths, ids } } && paths == ["/demo/Work/file 0.txt"] && ids == ["1:2"]
+}
+
+priv fn one_clash(path: str, folders: bool) -> Clash { Clash { path: path.clone(), there: "/demo/Work/${leaf(path)}", seen: "1:9", folders, same: false, bytes: 1, there_bytes: 2, modified: 1, there_modified: 2 } }
+
+test "answers to taken names go back with the same copy, and Cancel gives a cut back" {
+    let s = State { home: "/demo", path: "/demo/Work" }
+    let op: Op = .Transfer { paths: ["/a/one", "/a/two", "/a/dir"], ids: ["1", "2", "3"], dir: "/demo/Work", copy: false, cut: true, ask: true, plan: [] }
+    s.acting = 1
+    hear(mut s, .Tangled { op: op.clone(), list: [one_clash("/a/one", false), one_clash("/a/dir", true), one_clash("/a/two", false)] })
+    assert s.acting == 0 && s.tangles.len() == 1
+    change(mut s, .SettleAll(true))
+    change(mut s, .Settle("replace"))
+    // "All" covers every file, but never a folder that was asked about in between.
+    assert s.tangles.len() == 1 && s.tangles[0].list.len() == 1 && s.tangles[0].list[0].folders && !s.clash_all && s.acting == 0
+    change(mut s, .Settle("merge"))
+    assert s.tangles.is_empty() && !s.clash_all && s.acting == 1
+    let sent = for j in s.outbox { if j is .Act { op } { if op is .Transfer { plan, cut, copy, .. } { assert cut && !copy; break plan.len() } } } else { 0 }
+    assert sent == 3
+    s.outbox = []
+    // Merge only makes sense for folders, so files are still asked about.
+    hear(mut s, .Tangled { op: op.clone(), list: [one_clash("/a/dir", true), one_clash("/a/one", false)] })
+    change(mut s, .SettleAll(true))
+    change(mut s, .Settle("merge"))
+    assert s.tangles.len() == 1 && !s.tangles[0].list[0].folders && !s.clash_all && s.outbox.is_empty()
+    s.clip = []
+    change(mut s, .Escape)
+    // An answer given earlier is kept when something new is asked.
+    let half: Op = .Transfer { paths: ["/a/one"], ids: ["1"], dir: "/demo/Work", copy: true, cut: false, ask: true, plan: [Ruling { path: "/a/one", how: "skip", seen: "1:9" }] }
+    s.acting = 1
+    hear(mut s, .Tangled { op: half, list: [one_clash("/a/two", false)] })
+    assert s.tangles[0].plan.len() == 1
+    let _ = try s.tangles.pop()
+    assert s.tangles.is_empty() && s.cut && s.clip.len() == 3 && s.outbox.is_empty()
+}
+
+test "deleting for good always asks first, and only in the Trash" {
+    let s = State { home: "/demo", path: "/demo/Work", items: [Entry { name: "a", search: "a", identity: "1:1" }], rows: [0], picked: [true], picks: 1 }
+    change(mut s, .Delete)
+    assert s.doomed.is_empty()
+    s.path = "/demo/.Trash"
+    change(mut s, .Trash)
+    assert s.doomed == ["/demo/.Trash/a"] && s.outbox.is_empty()
+    change(mut s, .Escape)
+    assert s.doomed.is_empty()
+    change(mut s, .DeleteGo)
+    assert s.outbox.is_empty()
+    change(mut s, .EmptyTrash)
+    assert s.doomed.len() == 1
+    change(mut s, .DeleteGo)
+    assert s.outbox.len() == 1 && s.doomed.is_empty()
+    change(mut s, .PutBack)
+    assert s.outbox.len() == 2
+}
+
+priv fn garden() -> State {
+    let s = State { home: "/demo", path: "/demo/Work", view: "Veins", wide: 900.0, page: 600.0 }
+    for n in 0..40u64 {
+        s.items.push(Entry { name: "f$n", search: "f$n", identity: "1:$n", folder: n < 20, kind: if n < 20 { "Folder" } else { "File" }, bytes: n * 1000 + 10 })
+        s.rows.push(n)
+        s.picked.push(false)
+        let kids: Vec<Twig> = []
+        for k in 0..6u64 { kids.push(Twig { name: "k$k", bytes: 100, folder: true, kids: [Twig { name: "x", bytes: 9 }, Twig { name: "y", bytes: 8 }, Twig { name: "z", bytes: 7 }] }) }
+        if n < 20 { s.twigs.insert("f$n", Twig { name: "f$n", bytes: n * 1000 + 10, folder: true, kids: move kids }) }
+    }
+    s
+}
+
+test "the Veins view keeps to the largest items, and what you see is what you click" {
+    let s = garden()
+    let all = limbs(s)
+    assert all.len() == 14
+    let turn: f32 = 0.0
+    for l in all { assert l.row >= 19; turn += l.span }
+    assert turn > 6.28 && turn < 6.29
+    for n in nodes(all, s, 900.0, 600.0) {
+        assert n.x > 0.0 && n.x < 900.0 && n.y > 0.0 && n.y < 600.0
+        if n.level == 1 {
+            let .Some(hit) = node_at(s, n.x, n.y, 900.0, 600.0) else { assert false; return }
+            assert hit.row == n.row && row_at(s, n.x, n.y, 900.0, 600.0) == n.row
+        }
+    }
+    assert node_at(s, 2.0, 2.0, 900.0, 600.0) is .None
+}
+
+test "a home folder is only counted after a yes" {
+    let s = garden()
+    s.home = "/demo/Work"
+    count_folders(mut s)
+    assert s.outbox.is_empty() && !s.sizing
+    change(mut s, .Count)
+    assert s.outbox.len() == 20 && s.sizing && s.growing == 20
+}
+
+test "opening a folder from a picture zooms from its place, and going up zooms back out" {
+    let s = garden()
+    arrive(mut s, "/demo/Work/f19", [Entry { name: "in", search: "in", identity: "2:1", bytes: 5 }], 1)
+    assert s.blooming && !s.dive.rising && s.dive.w < 0.5 && s.twigs.len() == 0
+    s.want = ["f19"]
+    arrive(mut s, "/demo/Work", garden().items.clone(), 1)
+    assert s.dive.rising && s.picks == 1
+}
+
+test "Peek opens on one file, follows the arrows and closes with Escape" {
+    let s = garden()
+    s.view = "List"
+    change(mut s, .Peek)
+    assert !s.peek
+    pick(mut s, 3, false, false)
+    change(mut s, .Peek)
+    change(mut s, .Move { by: 1, extend: false })
+    assert s.peek && s.cursor == 4
+    change(mut s, .Escape)
+    assert !s.peek && s.picks == 1
+}
+
+test "an answer for all files never reaches a file that meets a folder" {
+    let s = State { home: "/demo", path: "/demo/Work" }
+    let odd = one_clash("/a/two", false)
+    odd.mixed = true
+    s.acting = 1
+    hear(mut s, .Tangled { op: .Transfer { paths: ["/a/one", "/a/two"], ids: ["1", "2"], dir: "/demo/Work", copy: true, cut: false, ask: true, plan: [] }, list: [one_clash("/a/one", false), odd] })
+    change(mut s, .SettleAll(true))
+    change(mut s, .Settle("replace"))
+    assert s.tangles.len() == 1 && s.tangles[0].list[0].mixed && s.outbox.is_empty()
+}
+
+test "leaving a folder that is being counted never leaves the count running" {
+    let s = garden()
+    s.sizing = true
+    s.growing = 3
+    arrive(mut s, "/demo/Other", [Entry { name: "empty", search: "empty", identity: "3:1", bytes: 0 }], 1)
+    assert !s.sizing && s.growing == 0
+    change(mut s, .Bloomed)
+    assert !s.blooming
+    // A folder that won't open starts the count of the old one again, so nothing waits forever.
+    let t = garden()
+    t.sizing = true
+    t.growing = 1
+    t.gen = 5
+    hear(mut t, .Listed { gen: 5, path: "/demo/gone", items: [], ok: false, stamp: 0, locked: false, took: 0 })
+    assert t.growing == 20 && t.outbox.len() == 20
+}
+
+test "Empty Trash is only offered when the whole Trash is in view" {
+    let s = State { home: "/demo", path: "/demo" }
+    hear(mut s, .Listed { gen: s.gen, path: "/demo/.Trash", items: [Entry { name: "a", search: "a", identity: "1:1" }], ok: true, stamp: 0, locked: true, took: 0 })
+    assert s.locked && in_trash(s)
+    change(mut s, .EmptyTrash)
+    assert s.doomed.is_empty()
+    for c in commands(s) { assert c.title != "Empty Trash…" }
+    hear(mut s, .Listed { gen: s.gen, path: "/demo/.Trash", items: s.items.clone(), ok: true, stamp: 0, locked: false, took: 0 })
+    change(mut s, .EmptyTrash)
+    assert s.doomed.len() == 1
+}

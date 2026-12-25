@@ -1,0 +1,23 @@
+name: Bug report
+description: Something in Vein doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include the steps, and what you expected instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: files
+    attributes:
+      label: Was a file lost, changed or misplaced?
+      options: ["No", "Yes"]
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: macOS version, Mac model and Vein commit
+      placeholder: macOS 15.5, M2 Air, 1a2b3c4

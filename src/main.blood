@@ -1,0 +1,662 @@
+namespace vein
+
+/// Reads folders, or counts their sizes, away from the window's thread. A newer request wins.
+priv fn reader(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, home: str, store: str) needs { Darwin, std.sys.Fs, std.sys.Clock } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { break }
+        match move job {
+            .List { path, gen, hidden, sort, down } => {
+                // Work in the real folder. macOS refuses changes made through a link such as /tmp.
+                let real = std.sys.Fs.resolve(path) ?? path.clone()
+                let start = std.perf.now_ns()
+                let stamp = folder_stamp(real)
+                // The Trash shows everything, because Empty Trash deletes everything.
+                let bin = real == trash_dir(home)
+                let found = try scan_fast(real, hidden || bin)
+                let ok = found.is_ok()
+                let items = (move found).ok().unwrap_or([])
+                if bin { items.retain(|e| e.name != ".DS_Store") }
+                let locked = !ok && bin
+                // macOS hides the Trash from apps, but Vein can still see what it put there itself.
+                if locked { items = binned_items(store) }
+                set_zones(mut items)
+                items.sort_by(|a, b| compare(a, b, sort, down))
+                let _ = replies.send(.Listed { gen, path: if ok || locked { move real } else { path.clone() }, items: move items, ok: ok || locked, stamp, locked, took: std.perf.now_ns() - start })
+            }
+            .Size { gen, dir, names } => {
+                for name in names {
+                    if jobs.len() > 0 { break }
+                    let .Some(bytes) = folder_bytes(std.path.join(dir, name), || jobs.len() == 0 && !jobs.is_closed()) else { break }
+                    if replies.send(.Sized { gen, name: name.clone(), bytes }).is_err() { break }
+                }
+                // No names only means the last count should stop.
+                if !names.is_empty() { let _ = replies.send(.Counted { gen }) }
+            }
+            .Read { key, path } => { let _ = replies.send(.Page { key: key.clone(), lines: first_lines(path) }) }
+            _ => {}
+        }
+    }
+}
+
+/// The items Vein itself moved to the Trash that are still there.
+priv fn binned_items(store: str) -> Vec<Entry> needs { std.sys.Fs } {
+    let out: Vec<Entry> = []
+    for b in load_binned(store) {
+        let .Ok(st) = try std.sys.Fs.lstat(b.at) else { continue }
+        if identity("${st.dev}", st.inode) != b.identity { continue }
+        let name = leaf(b.at)
+        let kind = file_kind(name, st.kind)
+        out.push(Entry { search: std.text.lower(name), folder: kind == "Folder", kind, bytes: if st.kind is .Dir { UNKNOWN } else { st.len }, modified: st.modified.ns, identity: b.identity.clone(), name })
+    }
+    out
+}
+
+/// The start of a text file, one line at a time. Empty when it isn't text.
+priv fn first_lines(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded_nofollow(path, 2_097_152) else { return [] }
+    let .Ok(text) = try data.to_str() else { return [] }
+    let out: Vec<str> = []
+    for line in text.lines() {
+        if out.len() >= 600 { break }
+        let l = line.replace("\t", "    ")
+        out.push(display_line(if l.len() > 400 { l[0..l.floor_char_boundary(400)].clone() } else { l }))
+    }
+    out
+}
+priv fn display_line(line: str) -> str { if line.trim().is_empty() { "" } else { let start = line.len() - line.trim_start().len(); "${line[0..start]}${plain_text(line.trim())}" } }
+
+/// Follows folders down for the Veins view. Several run at once, each on its own folder.
+priv fn grower(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, meter: u64) needs { Darwin } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { break }
+        if job is .Grow { gen, dir, name } {
+            if gauge(meter, GAUGE_GROW) != gen { continue }
+            let path = std.path.join(dir, name)
+            let grown = grow_twig(path, name, 2, 0, meter, gen)
+            if grown is .Some(twig) { if replies.send(.Grown { gen, twig: twig.clone() }).is_err() { break } }
+        }
+    }
+}
+
+/// Looks at the open folder and the list of disks. A network disk that stops answering can hold this
+/// up for minutes, so nothing else waits for it.
+priv fn watcher(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, home: str) needs { Darwin, std.sys.Fs } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { break }
+        if job is .Check { path } {
+            if replies.send(.Checked { path: path.clone(), stamp: folder_stamp(path), places: find_places(home, true) }).is_err() { break }
+        }
+    }
+}
+
+priv fn doing_name(op: Op) -> str {
+    match op { .Transfer { copy, .. } => if copy { "Copying" } else { "Moving" }, .Compress { .. } => "Compressing", .Delete { .. } => "Deleting", .Trash { .. } => "Moving to the Trash", _ => "Working" }
+}
+
+/// Changes files one job at a time, so undo history always matches what happened.
+priv fn mover(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, home: str, store: str, meter: u64) needs { Darwin, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let history = load_history(store)
+    loop {
+        let .Ok(job) = try jobs.recv() else { break }
+        match move job {
+            .Act { op } => {
+                for slot in [GAUGE_DONE, GAUGE_LIVE, GAUGE_ITEMS, GAUGE_TOTAL, GAUGE_STOP] { gauge_set(meter, slot, 0) }
+                let _ = replies.send(.Began { title: doing_name(op) })
+                let again = op.clone()
+                let out = perform_with(move op, mut history, home, store, meter)
+                if out.clashes.is_empty() { let _ = replies.send(.Acted { out: move out }) } else {
+                    for c in mut out.clashes {
+                        c.zone = std.sys.Clock.zone_offset(std.time.Timestamp { ns: c.modified }) ?? 0
+                        c.there_zone = std.sys.Clock.zone_offset(std.time.Timestamp { ns: c.there_modified }) ?? 0
+                    }
+                    let _ = replies.send(.Tangled { op: move again, list: out.clashes.clone() })
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Everything that asks another program for something, so a long copy never holds up opening a file.
+priv fn helper(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, store: str) needs { std.sys.Fs, std.sys.Process } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { break }
+        match move job {
+            .Launch { paths, app } => {
+                let cmd = std.sys.command("/usr/bin/open")
+                if app == "-R" { cmd.args.push("-R") } else if !app.is_empty() { cmd.args.push("-a"); cmd.args.push(app.clone()) }
+                for p in paths { cmd.args.push(p.clone()) }
+                cmd.timeout_ns = 20_000_000_000
+                let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+                let fine = if done is .Some(o) { o.status is .Code { code: 0 } } else { false }
+                let _ = replies.send(.Note { text: if fine { "" } else { "Couldn’t open that." } })
+            }
+            .Eject { path } => {
+                let cmd = std.sys.command("/usr/sbin/diskutil")
+                cmd.args = ["eject", path.clone()]
+                cmd.timeout_ns = 60_000_000_000
+                let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+                let fine = if done is .Some(o) { o.status is .Code { code: 0 } } else { false }
+                let _ = replies.send(.Note { text: if fine { "Ejected ${leaf(path)}" } else { "Couldn’t eject ${leaf(path)}. A file on it may be in use." } })
+            }
+            .CopyText { text } => {
+                let cmd = std.sys.command("/usr/bin/pbcopy")
+                cmd.env = .Some(["LANG=en_US.UTF-8"])
+                let sent = try { let _ = feed(cmd, text)?; true } catch { std.sys.IoError { .. } | std.os.Errno { .. } => false }
+                let _ = replies.send(.Note { text: if sent { "" } else { "Couldn’t reach the clipboard." } })
+            }
+            .Save { text } => { if !store.is_empty() { let _ = (try std.sys.write_text(std.path.join(store, "settings.json"), text)).is_ok() } }
+            _ => {}
+        }
+    }
+}
+
+/// Runs a command and gives it text to read.
+priv fn feed(cmd: std.sys.Command, text: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError, std.os.Errno } {
+    let guard = std.sys.ignore_sigpipe_scoped()?
+    defer guard.restore()
+    let child = std.sys.spawn_stdin(cmd)?
+    let write_error: Option<std.sys.IoError> = try {
+        child.write_all(text)?
+        .None
+    } catch { e => .Some(e) }
+    if write_error is .Some(e) {
+        child.abort()
+        fail e
+    }
+    child.close()?
+}
+
+/// Searches below the open folder. A newer search stops the one before it.
+priv fn seeker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, home: str) needs { Darwin, std.sys.Fs, std.sys.Clock } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { break }
+        if job is .Seek { gen, dir, q, hidden } {
+            if q.is_empty() || jobs.len() > 0 { continue }
+            seek(dir, q, hidden, home, || jobs.len() == 0 && !jobs.is_closed(), |move items| {
+                set_zones(mut items)
+                jobs.len() == 0 && replies.send(.Found { gen, items: move items }).is_ok()
+            })
+            let _ = replies.send(.Sought { gen })
+        }
+    }
+}
+
+/// Draws file previews, away from the window's thread.
+priv fn painter(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) needs { Mac } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { break }
+        if job is .Thumb { key, path, side } { if replies.send(.Drawn { key: key.clone(), pic: thumbnail(path, side) }).is_err() { break } }
+    }
+}
+
+priv fn set_zones(mut items: Vec<Entry>) needs { std.sys.Clock } {
+    let days: Map<i64, i64> = Map.new()
+    for e in mut items {
+        let day = e.modified / 86_400_000_000_000
+        if days.lookup(day) is .Some(z) { e.zone = z; continue }
+        e.zone = std.sys.Clock.zone_offset(std.time.Timestamp { ns: e.modified }) ?? 0
+        let _ = days.insert(day, e.zone)
+    }
+}
+
+priv fn folder_stamp(path: str) -> i64 needs { std.sys.Fs } {
+    let .Ok(st) = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) else { return 0 }
+    st.modified.ns
+}
+
+/// `disks` is false at launch, so a stuck network disk can't delay the window.
+priv fn find_places(home: str, disks: bool) -> Vec<Place> needs { std.sys.Fs, Darwin } {
+    let list: Vec<Place> = [Place { title: "Home", path: home.clone(), icon: "house" }]
+    let names = ["Desktop", "Documents", "Downloads", "Pictures"]
+    let icons = ["menubar.dock.rectangle", "doc", "arrow.down.circle", "photo"]
+    for i in 0..4u64 { list.push(Place { title: names[i].clone(), path: std.path.join(home, names[i]), icon: icons[i].clone() }) }
+    let cloud = std.path.join(home, "Library/Mobile Documents/com~apple~CloudDocs")
+    if std.sys.Fs.exists(cloud) ?? false { list.push(Place { title: "iCloud Drive", path: move cloud, icon: "icloud" }) }
+    let found: Vec<std.sys.DirEntry> = if disks { (try std.sys.Fs.list("/Volumes")).ok().unwrap_or([]) } else { [] }
+    // The startup disk appears as a link, so only other disks are listed.
+    for d in found {
+        if d.kind is .Dir && !d.name.starts_with(".") && browsable("/Volumes/${d.name}") { list.push(Place { title: d.name.clone(), path: "/Volumes/${d.name}", icon: "externaldrive", eject: true }) }
+    }
+    list.push(Place { title: "Trash", path: trash_dir(home), icon: "trash" })
+    list
+}
+
+priv fn hear(mut s: State, move reply: Reply) {
+    match move reply {
+        .Checked { path, stamp, places } => {
+            s.places = move places
+            // Wait for anything in progress, then pick up changes made by other apps.
+            if path == s.path && stamp != s.stamp && !s.loading && s.acting == 0 && !s.renaming { reload(mut s) }
+        }
+        .Began { title } => { s.doing = move title; s.began = std.perf.now_ns(); s.flow = Flow {} }
+        .Tangled { op, list } => {
+            if s.acting > 0 { s.acting -= 1 }
+            s.peek = false
+            s.finder = false
+            s.many = false
+            // Answers already given still stand, or two names could be asked about in turn forever.
+            let plan: Vec<Ruling> = if op is .Transfer { plan, .. } { plan.clone() } else { [] }
+            s.tangles.push(Tangle { op: move op, list: move list, plan: move plan })
+        }
+        .Page { key, lines } => { if key == s.page_key { s.page_lines = move lines } }
+        .Grown { gen, twig } => {
+            if gen != s.gen { return }
+            if s.growing > 0 { s.growing -= 1 }
+            if s.growing == 0 { s.sizing = false }
+            s.twigs.insert(twig.name.clone(), move twig)
+        }
+        .Listed { gen, path, items, ok, stamp, locked, took } => {
+            if gen != s.gen { return }
+            if ok { let same = s.path == path; s.locked = locked; arrive(mut s, path, move items, stamp); if !same { s.took = took }; return }
+            s.loading = false
+            s.want = []
+            s.stamp = stamp
+            say(mut s, if s.path == path { "This folder is no longer available." } else { "Couldn’t open “${leaf(path)}”. Check that it exists and that Vein is allowed to read it." }, true, false)
+            // Step back out of the failed visit, with the search and both directions as they were.
+            s.query = s.was_query.clone()
+            if s.went { s.back = std.mem.replace(mut s.was_back, []); s.forward = std.mem.replace(mut s.was_forward, []) }
+            s.going.path = s.path.clone()
+            s.again = false
+            s.went = false
+            // The count that was under way stopped when the visit began.
+            count_folders(mut s)
+        }
+        .Sized { gen, name, bytes } => {
+            if gen != s.gen { return }
+            for e in mut s.items { if e.folder && e.name == name { e.bytes = bytes; break } }
+        }
+        .Counted { gen } => { if gen != s.gen { return }; s.sizing = false; if s.sort == "Size" && !s.renaming && s.query.is_empty() { resort(mut s) } }
+        .Found { gen, items } => { if gen == s.seek { add_found(mut s, move items) } }
+        .Sought { gen } => { if gen == s.seek { s.seeking = false; if s.stale { drop_stale(mut s) }; keep_editing(mut s); s.wish = Set.new(); s.keep_top = false; s.eager = false } }
+        .Drawn { .. } => {}
+        .Note { text } => { if !text.is_empty() { say(mut s, text, text.starts_with("Couldn"), false) } }
+        .Acted { out } => {
+            if s.acting > 0 { s.acting -= 1 }
+            s.undo = out.undo.clone()
+            s.redo = out.redo.clone()
+            if !out.notice.is_empty() { say(mut s, out.notice, out.problem, out.did) }
+            // An older message must not offer to undo this newer change.
+            else if out.did { s.toast = ""; s.toast_undo = false }
+            cut_again(mut s, out.left, out.left_ids)
+            // What just arrived glows for a moment.
+            s.fresh = Set.new()
+            for p in out.select { if folder_of(p) == s.path { let _ = s.fresh.insert(leaf(p)) } }
+            s.lit = s.fresh.len() > 0 && s.fresh.len() < 2000
+            reload(mut s)
+            // Another folder may be open by now, and a name being typed keeps its place.
+            if s.going.path != s.path { return }
+            if !s.renaming && !s.touched && !s.menu && !s.many {
+                let names: Vec<str> = []
+                let inside = if s.path == "/" { "/" } else { "${s.path}/" }
+                for p in out.select { if p.starts_with(inside) { names.push(std.path.relative(s.path, p)) } }
+                if !names.is_empty() { s.want = move names }
+                // A new folder is ready to be named as soon as it is listed.
+                if !out.folder.is_empty() && folder_of(out.folder) == s.path { s.naming = out.folder.clone() }
+            }
+        }
+    }
+}
+
+/// The queues to Vein's workers. Reading, changing, searching and drawing previews never wait for each other.
+priv struct Lines {
+    read: std.sync.Channel<Job>
+    count: std.sync.Channel<Job>
+    work: std.sync.Channel<Job>
+    help: std.sync.Channel<Job>
+    watch: std.sync.Channel<Job>
+    find: std.sync.Channel<Job>
+    paint: std.sync.Channel<Job>
+    grow: std.sync.Channel<Job>
+    looks: std.sync.Channel<str>
+    replies: std.sync.Channel<Reply>
+}
+
+/// Takes files copied in another app, and notices when the clipboard has moved on.
+priv fn read_clipboard(mut s: State) needs { Mac } {
+    if s.host == 0 { return }
+    let now = board_version(CLIPBOARD)
+    if now == s.clip_seen { return }
+    s.clip_seen = now
+    s.clip = board_files(CLIPBOARD)
+    s.clip_ids = []
+    s.cut = false
+}
+
+priv const PICTURES: u64 = 160
+
+/// Asks for previews of what is on screen. A few at a time, so scrolling past files costs nothing.
+priv fn want_pictures(mut s: State) {
+    if s.asked.len() >= 6 { return }
+    let need: Vec<(str, str, u64)> = []
+    if s.picks == 1 {
+        let e = s.items[s.rows[chosen(s)]].clone()
+        let path = std.path.join(s.path, e.name)
+        if s.peek {
+            let key = peek_key(s.path, e)
+            if e.kind == "Text" || e.kind == "Code" { if s.page_key != key { s.page_key = key.clone(); s.page_lines = []; s.outbox.push(.Read { key, path: path.clone() }) } }
+            else if pictured(e, true) { need.push((move key, path.clone(), 1600)) }
+        }
+        if s.details && pictured(e, true) { need.push((picture_key(s.path, e, true), move path, 480)) }
+    }
+    if s.tangles.len() > 0 {
+        let c = s.tangles[0].list[0]
+        if !c.folders { need.push(("C${c.modified}:${c.path}", c.path.clone(), 208)); need.push(("C${c.there_modified}:${c.there}", c.there.clone(), 208)) }
+    }
+    if s.view == "Grid" {
+        let across = lanes(s.view, s.wide)
+        let first = (s.top / CELL_H).to_u64() * across
+        for r in first..std.num.min(first + ((s.page / CELL_H).to_u64() + 2) * across, s.rows.len()) {
+            let e = s.items[s.rows[r]]
+            if pictured(e, false) { need.push((picture_key(s.path, e, false), std.path.join(s.path, e.name), 208)) }
+        }
+    }
+    for n in need {
+        if s.pics.contains(n.0) || s.asked.contains(n.0) { continue }
+        let _ = s.asked.insert(n.0.clone())
+        s.outbox.push(.Thumb { key: n.0.clone(), path: n.1.clone(), side: n.2 })
+        if s.asked.len() >= 6 { return }
+    }
+}
+
+priv fn keep_picture(mut s: State, key: str, pic: Painted) needs { ui.WindowHost } {
+    let _ = s.asked.remove(key)
+    let image: u32 = if s.host != 0 && pic.w > 0 { ui.WindowHost.image(s.host, 0, pic.pixels.view_of(), pic.w, pic.h).to_u32() } else { 0 }
+    s.pics.insert(key.clone(), Pic { image, w: pic.w.to_f32(), h: pic.h.to_f32() })
+    // Peek's pictures fill the window, so only a few are kept.
+    if key.starts_with("P") {
+        s.big_order.push(key.clone())
+        if s.big_order.len() > 4 { let old = try s.big_order.remove(0); if old is .Ok(k) { if s.pics.remove(k) is .Some(p) { if p.image != 0 { let _ = ui.WindowHost.release_image(s.host, p.image.to_u64()) } } } }
+        return
+    }
+    s.pic_order.push(key.clone())
+    // Always room for more than fits on screen, or a big window would redraw previews forever.
+    let room = if s.view == "Grid" { lanes(s.view, s.wide) * ((s.page / CELL_H).to_u64() + 2) * 2 } else { 0 }
+    while s.pic_order.len() > std.num.max(PICTURES, room) {
+        let .Ok(old) = try s.pic_order.remove(0) else { break }
+        if s.pics.remove(old) is .Some(p) { if p.image != 0 { let _ = ui.WindowHost.release_image(s.host, p.image.to_u64()) } }
+    }
+}
+
+/// Takes what the workers have finished. Folder sizes come in crowds, so they are applied in one pass.
+priv fn receive(mut s: State, on: Lines) needs { ui.WindowHost } {
+    let sizes: Map<str, u64> = Map.new()
+    for _ in 0..64 {
+        let .Ok(r) = on.replies.try_recv() else { break }
+        if r is .Sized { gen, name, bytes } { if gen == s.gen { let _ = sizes.insert(name.clone(), bytes) }; continue }
+        if r is .Grown { gen, twig } { if gen == s.gen { let _ = sizes.insert(twig.name.clone(), twig.bytes) } }
+        else if sizes.len() > 0 { take_sizes(mut s, sizes); sizes = Map.new() }
+        if r is .Drawn { key, pic } { keep_picture(mut s, key, pic) } else { hear(mut s, move r) }
+    }
+    if sizes.len() > 0 { take_sizes(mut s, sizes) }
+}
+
+priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
+    for e in mut s.items { if e.folder && !e.found { if sizes.lookup(e.name) is .Some(n) { e.bytes = n } } }
+}
+
+priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) needs { std.sys.Clock, Mac, Darwin, ui.WindowHost } {
+    let old_toast = s.toast_n
+    let old_stir = s.stir
+    let was_lifting = s.lifting
+    let copying = (msg is .Copy || msg is .Cut) && s.picks > 0
+    let was_many = s.many
+    let old_scope = s.finder
+    let find = msg is .Find
+    let number = msg is .ManyNumber(_)
+    match move msg {
+        .Start => {
+            clock(mut s)
+            cmds.after(std.time.millis(1000), .Tick)
+            s.refocus = true
+        }
+        .Tick => {
+            receive(mut s, on)
+            // Ask how things are on disk, then look for the answer shortly. Never wait here.
+            if !s.path.is_empty() && on.watch.len() == 0 { let _ = on.watch.try_send(.Check { path: s.path.clone() }) }
+            if !s.polling { s.polling = true; cmds.after(std.time.millis(40), .Poll) }
+            clock(mut s)
+            cmds.after(std.time.millis(1000), .Tick)
+        }
+        .Poll => { s.polling = false; receive(mut s, on); read_flow(mut s) }
+        .Preview => {
+            if s.picks > 0 {
+                let path = full(s, s.rows[chosen(s)])
+                let _ = on.looks.try_send(move path)
+            }
+        }
+        .Find => {}
+        .Stop => gauge_set(s.meter, GAUGE_STOP, 1)
+        .Paste(move_here) => { read_clipboard(mut s); change(mut s, .Paste(move_here)) }
+        .Drop { copy } => {
+            splash(mut s)
+            // Vein knows its own drags. Going through macOS can respell accented names.
+            let files = if s.host == 0 || !s.lift.is_empty() { s.lift.clone() } else { board_files(DRAGGED) }
+            drop_files(mut s, files, copy)
+        }
+        .AskPick(i) => {
+            let list = suggestions(s)
+            s.finder = false
+            s.refocus = true
+            if i < list.len() { cmds.send(list[i].msg.clone()) }
+        }
+        other => {
+            if other is .Finder || other is .Press { menu: true, .. } { read_clipboard(mut s) }
+            change(mut s, move other)
+        }
+    }
+    if copying && s.host != 0 { s.clip_seen = board_put(CLIPBOARD, s.clip) }
+    if s.lifting && !was_lifting && s.host != 0 { if !drag_files(s.host, s.lift) { s.lifting = false; s.lift = []; s.lift_ids = [] } }
+    if s.save { s.save = false; s.outbox.push(.Save { text: std.json.encode(settings_of(s)) }) }
+    if s.peek && s.picks != 1 { s.peek = false }
+    want_pictures(mut s)
+    gauge_set(s.meter, GAUGE_GROW, s.gen)
+    if s.blooming { cmds.after(std.time.millis(1), .Bloomed) }
+    if s.stir != old_stir && s.view == "Veins" { cmds.after(std.time.millis(5000), .Rested(s.stir)) }
+    if s.lit { cmds.after(std.time.millis(120), .Faded) }
+    if s.splashing { cmds.after(std.time.millis(1), .Splashed(s.splash_n)) }
+    for job in std.mem.replace(mut s.outbox, []) {
+        let _ = match job {
+            .List { .. } => on.read.try_send(job.clone())
+            .Size { .. } => on.count.try_send(job.clone())
+            .Seek { .. } => on.find.try_send(job.clone())
+            .Thumb { .. } => on.paint.try_send(job.clone())
+            .Act { .. } => on.work.try_send(job.clone())
+            .Grow { .. } => on.grow.try_send(job.clone())
+            .Read { .. } => on.read.try_send(job.clone())
+            _ => on.help.try_send(job.clone())
+        }
+    }
+    if s.renaming && s.edit_focus { cmds.focus(rename_id(s)); s.edit_focus = false; s.refocus = false }
+    if s.finder && !old_scope { cmds.focus(ask_id()) }
+    else if s.many && !was_many || (s.many && number) { cmds.focus(many_id(s)) }
+    else if find { cmds.focus(search_id()) }
+    else if s.refocus && !s.renaming && !s.many && !s.finder { cmds.focus(list_id()) }
+    s.refocus = false
+    if s.toast_n != old_toast { cmds.after(std.time.millis(if s.toast_bad { 7000 } else { 4500 }), .Dismiss(s.toast_n)) }
+    if !s.polling && (s.loading || s.acting > 0 || s.sizing || s.seeking || s.asked.len() > 0) {
+        s.polling = true
+        cmds.after(std.time.millis(if s.loading { 4 } else if flowing(s) || s.growing > 0 { 16 } else if s.seeking || s.asked.len() > 0 { 16 } else { 40 }), .Poll)
+    }
+}
+
+/// A change that is taking long enough to be worth showing.
+priv fn flowing(s: State) -> bool { s.acting > 0 && !s.doing.is_empty() && s.began > 0 && std.perf.now_ns() - s.began > 350_000_000 }
+
+/// Reads how far the copy, or the count in the Veins view, has come.
+priv fn read_flow(mut s: State) needs { Darwin } {
+    if s.growing > 0 || s.seen == 0 { s.seen = gauge(s.meter, GAUGE_SEEN) }
+    if s.acting == 0 { return }
+    let now = std.perf.now_ns()
+    let f = s.flow
+    f.total = gauge(s.meter, GAUGE_TOTAL)
+    f.items = gauge(s.meter, GAUGE_ITEMS)
+    // The two halves are written one after the other, so never let the sum step back.
+    f.done = std.num.max(f.done, gauge(s.meter, GAUGE_DONE) + gauge(s.meter, GAUGE_LIVE))
+    if f.total > 0 { f.done = std.num.min(f.done, f.total) }
+    if f.mark_ns == 0 { f.mark_ns = now; f.mark = f.done }
+    else if now - f.mark_ns > 400_000_000 {
+        let fresh = (f.done - f.mark) * 1000 / ((now - f.mark_ns) / 1_000_000)
+        f.rate = if f.rate == 0 { fresh } else { (f.rate * 2 + fresh) / 3 }
+        f.mark = f.done
+        f.mark_ns = now
+    }
+    s.flow = f
+}
+
+/// A small splash where files were dropped.
+priv fn splash(mut s: State) {
+    let row = s.hover
+    s.splash_x = s.wide / 2.0
+    s.splash_y = s.page / 2.0
+    if row < s.rows.len() && !mapped(s.view) {
+        let across = lanes(s.view, s.wide)
+        let line = (row / across).to_f32()
+        s.splash_y = line * line_h(s.view) - s.top + line_h(s.view) / 2.0
+        s.splash_x = if s.view == "Grid" { EDGE + ((row % across).to_f32() + 0.5) * cell_w(s.wide) } else { 35.0 }
+    }
+    if !s.over.is_empty() { return }
+    s.splash_n += 1
+    s.splashing = true
+}
+
+priv fn clock(mut s: State) needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    let .Ok(t) = try std.time.local(now) else { return }
+    s.today = std.time.days_from_civil(t.date)
+}
+
+// Quick Look has a dedicated worker. Closing its preview window reaps the child.
+priv fn previews(paths: std.sync.Channel<str>) needs { std.sys.Process } {
+    loop {
+        let .Ok(path) = try paths.recv() else { break }
+        let cmd = std.sys.command("/usr/bin/qlmanage")
+        cmd.args = ["-p", path.clone()]
+        let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
+        let .Ok(child) = try std.sys.spawn_io(cmd, opts) else { continue }
+        loop {
+            if paths.is_closed() || paths.len() > 0 || std.tasks.scope_cancelled() { child.abort(); break }
+            match try child.wait_within(100_000_000) {
+                .Ok(.None) => {}
+                .Ok(.Some(_)) => { if (try child.close_exit()).is_err() { break }; break }
+                .Err(_) => { child.abort(); break }
+            }
+        }
+    }
+}
+
+priv fn open_store(home: str) -> str needs { std.sys.Fs } {
+    if home == "/" || !home.starts_with("/") { return "" }
+    let base = std.path.join(home, "Library/Application Support")
+    let dir = std.path.join(base, "Vein")
+    if !(std.sys.Fs.exists(dir) ?? false) {
+        if (try std.sys.Fs.make_dir_all(base)).is_err() { return "" }
+        if (try std.sys.Fs.create_dir_mode(dir, 448)).is_err() { return "" }
+    }
+    let .Ok(st) = try std.sys.Fs.lstat(dir) else { return "" }
+    if st.kind is .Dir { dir } else { "" }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
+    let named = std.sys.Env.var("HOME") ?? "/"
+    let home = std.sys.Fs.resolve(named) ?? named.clone()
+    let args = std.os.args()
+    let start = if args.len() > 0 && args[0].starts_with("/") { std.path.normalize(args[0]) } else { home.clone() }
+    let store = open_store(home)
+    let state = State { home: home.clone(), tabs: [Tab { here: Spot { path: start.clone() } }] }
+    let saved = if store.is_empty() { Settings {} } else { std.json.decode<Settings>((std.sys.Fs.read_regular_bounded_nofollow(std.path.join(store, "settings.json"), 1_048_576) ?? std.bytes.Bytes.new()).to_str() ?? "") ?? Settings {} }
+    state.favorites = saved.favorites.clone()
+    state.view = if saved.view == "Grid" || mapped(saved.view) { saved.view.clone() } else { "List" }
+    state.details = saved.details
+    state.rail = saved.rail
+    state.hidden = saved.hidden
+    state.sort = saved.sort.clone()
+    state.down = saved.down
+    provide { Darwin } { state.places = find_places(home, false) }
+    let past = load_history(store)
+    if past.done.len() > 0 { state.undo = past.done[past.done.len() - 1].title.clone() }
+    if past.undone.len() > 0 { state.redo = past.undone[past.undone.len() - 1].title.clone() }
+    let meter = provide { Darwin } { Darwin.blank(8, 8) }
+    state.meter = meter
+    provide { ui.WindowHost, std.tasks.PoolTasks } {
+        let on = Lines {
+            read: std.sync.Channel.new<Job>(0), work: std.sync.Channel.new<Job>(0), find: std.sync.Channel.new<Job>(0)
+            paint: std.sync.Channel.new<Job>(0), grow: std.sync.Channel.new<Job>(0), help: std.sync.Channel.new<Job>(0), count: std.sync.Channel.new<Job>(0), watch: std.sync.Channel.new<Job>(0), looks: std.sync.Channel.new<str>(1), replies: std.sync.Channel.new<Reply>(0)
+        }
+        let code: u8 = scope {
+            let viewer = fork { provide { std.sys.SystemProcess } { previews(on.looks) } }
+            let one = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.read, on.replies, home, store) } }
+            // A second reader, so one server that stops answering doesn't stop every other folder from opening.
+            let spare = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.read, on.replies, home, store) } }
+            let sizes = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.count, on.replies, home, store) } }
+            let two = fork { provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Live, Darwin } { mover(on.work, on.replies, home, store, meter) } }
+            let three = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { seeker(on.find, on.replies, home) } }
+            let five = fork { provide { std.sys.SystemProcess, std.sys.SystemFs } { helper(on.help, on.replies, store) } }
+            let six = fork { provide { std.sys.SystemFs, Darwin } { watcher(on.watch, on.replies, home) } }
+            let four = fork { provide { Mac } { painter(on.paint, on.replies) } }
+            let limb_a = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
+            let limb_b = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
+            let limb_c = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
+            let limb_d = fork { provide { Darwin } { grower(on.grow, on.replies, meter) } }
+            // The first folder is requested before the window exists, so it is usually ready first.
+            request(mut state, Spot { path: start.clone() })
+            for job in std.mem.replace(mut state.outbox, []) { if job is .List { .. } { let _ = on.read.try_send(job.clone()) } }
+            let shell = ui.Window.open(1120.0, 720.0, "Vein", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { tabbed: true, min_w_pt: 480.0, min_h_pt: 320.0 })
+            let opened = shell.is_open()
+            if opened {
+                defer shell.close()
+                state.host = shell.core.host_handle()
+                provide { Mac } { let _ = connect(state.host) }
+                let scene = ui.Scene.new<Msg>(1120.0, 720.0)
+                // Keys only reach a window that has drawn once, so draw one frame off-screen first.
+                let first = ui.FakeShell {}
+                let _ = scene.step_with(state, mut first, ui.OutlineText {}, draw)
+                scene.input_with(mut state, .Key { key: .Char { ch: KEY_START }, mods: ui.Mods {} }, draw, |mut s, move msg, move cmds| {
+                    provide { std.sys.SystemFs, std.sys.Clock.Live, Mac, Darwin } { update(mut s, move msg, mut cmds, on) }
+                    move cmds
+                })
+                shell.run_with(mut scene, mut state, 16, draw, |mut s, move msg, move cmds| {
+                    provide { std.sys.SystemFs, std.sys.Clock.Live, Mac, Darwin } { update(mut s, move msg, mut cmds, on) }
+                    move cmds
+                })
+            }
+            // Counting stops with the window. A copy in progress finishes first.
+            provide { Darwin } { gauge_set(meter, GAUGE_GROW, 0) }
+            on.looks.close()
+            on.read.close()
+            on.count.close()
+            on.work.close()
+            on.find.close()
+            on.paint.close()
+            on.grow.close()
+            on.help.close()
+            on.watch.close()
+            std.tasks.Task.cancel(move viewer)
+            std.tasks.Task.cancel(move one)
+            std.tasks.Task.cancel(move spare)
+            std.tasks.Task.cancel(move sizes)
+            std.tasks.Task.cancel(move two)
+            std.tasks.Task.cancel(move three)
+            std.tasks.Task.cancel(move four)
+            std.tasks.Task.cancel(move five)
+            std.tasks.Task.cancel(move six)
+            std.tasks.Task.cancel(move limb_a)
+            std.tasks.Task.cancel(move limb_b)
+            std.tasks.Task.cancel(move limb_c)
+            std.tasks.Task.cancel(move limb_d)
+            if opened { 0u8 } else { 2u8 }
+        }
+        let Lines { read, count, work, help, watch, find, paint, grow, looks, replies } = on
+        std.sync.Channel.release(move looks)
+        std.sync.Channel.release(move read)
+        std.sync.Channel.release(move count)
+        std.sync.Channel.release(move work)
+        std.sync.Channel.release(move help)
+        std.sync.Channel.release(move watch)
+        std.sync.Channel.release(move find)
+        std.sync.Channel.release(move paint)
+        std.sync.Channel.release(move grow)
+        std.sync.Channel.release(move replies)
+        code
+    }
+}

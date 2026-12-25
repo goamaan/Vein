@@ -1,0 +1,181 @@
+namespace vein
+
+// Surfaces are charcoal with a trace of red. Bright red is kept for selection, folders,
+// the main action and live progress, so it always points at something.
+priv const CANVAS: u32 = 0x151314
+priv const SIDE: u32 = 0x1b1819
+priv const RAISED: u32 = 0x242021
+priv const HOVER: u32 = 0x201d1e
+priv const LINE: u32 = 0x2b2728
+priv const INK: u32 = 0xf3efef
+priv const SOFT: u32 = 0xaaa2a3
+priv const FAINT: u32 = 0x827a7b
+priv const RED: u32 = 0xec2f45
+priv const RED_FILL: u32 = 0xcf2139
+priv const RED_TEXT: u32 = 0xff7484
+priv const PICKED: u32 = 0x4a1c25
+priv const PICKED_SIDE: u32 = 0x35191f
+priv const AMBER: u32 = 0xe8b06a
+
+// One type scale, in points: 11 captions, 12 details, 13 everything you read, 15 titles, 18 headings.
+priv const CAPTION: f32 = 11.0
+priv const DETAIL: f32 = 12.0
+priv const BODY: f32 = 13.0
+priv const TITLE: f32 = 15.0
+priv const HEADING: f32 = 18.0
+
+// Spacing follows a 4 point grid.
+priv const RAIL: f32 = 208.0
+priv const TOP: f32 = 52.0
+priv const STRIP: f32 = 36.0
+priv const HEAD: f32 = 32.0
+priv const FOOT: f32 = 32.0
+priv const ROW: f32 = 28.0
+
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+priv fn ink(mut v: ui.View<Msg>, color: u32, size: f32, face: u8) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(color)) })
+}
+priv fn ink_right(mut v: ui.View<Msg>, color: u32, size: f32) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_REGULAR), color: .Some(rgb(color)), text_align: .Some(.Right) })
+}
+
+priv fn symbol(mut v: ui.View<Msg>, key: str, name: str, size: f32, color: u32) {
+    v.system_symbol(key, name, size + 5.0, size, 1, .Color { color: rgb(color) })
+}
+
+priv fn rule(mut v: ui.View<Msg>, key: str) {
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(rgb(LINE)) }) })
+}
+
+/// A quiet square button holding one symbol.
+priv fn tool(mut v: ui.View<Msg>, key: str, icon: str, enabled: bool, move msg: Msg) {
+    let style = v.style(ui.Style {
+        radius: 6.0, opacity: if enabled { 1.0 } else { 0.32 }
+        hover_bg: if enabled { .Some(rgb(RAISED)) } else { .None }, pressed_bg: if enabled { .Some(rgb(LINE)) } else { .None }
+    })
+    v.row(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style }) { mut v =>
+        symbol(mut v, "icon", icon, 13.0, SOFT)
+    }
+    if enabled { v.on_click(move msg); v.describe(0, key) }
+}
+
+/// A labelled button. `strong` marks the one main action in view.
+priv fn button(mut v: ui.View<Msg>, key: str, label: str, strong: bool, enabled: bool, move msg: Msg) {
+    let style = v.style(ui.Style {
+        radius: 6.0, opacity: if enabled || strong { 1.0 } else { 0.4 }
+        bg: .Some(rgb(if strong && enabled { RED_FILL } else { RAISED }))
+        hover_bg: if enabled { .Some(rgb(if strong { 0xdb2a43 } else { 0x2f2a2b })) } else { .None }
+        pressed_bg: if enabled { .Some(rgb(if strong { 0xb51b31 } else { 0x383233 })) } else { .None }
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style }) { mut v =>
+        v.text("label", label, ink(mut v, if strong && !enabled { FAINT } else if strong { 0xffffff } else { INK }, DETAIL, ui.FACE_MEDIUM))
+    }
+    if enabled { v.on_click(move msg); v.describe(0, label) }
+}
+
+priv fn display_name(name: str) -> str { if name.starts_with("\"") || name.trim() != name { std.json.encode(name) } else { plain_text(name) } }
+
+// Keep line and direction controls visible without changing the underlying name.
+priv fn plain_text(name: str) -> str {
+    for c in name.chars() {
+        if c < 32 || (c >= 127 && c <= 159) || c == 0x061c || c == 0x200e || c == 0x200f ||
+            (c >= 0x2028 && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) || c == 0xfeff {
+            let bytes = std.bytes.Bytes.new()
+            std.json.push_str_with(mut bytes, name, std.json.PutStrOptions { escape_del: true, escape_non_ascii: true })
+            return bytes.to_str() ?? ""
+        }
+    }
+    name.clone()
+}
+
+/// Shortens in the middle, so the ending and the extension stay readable.
+priv fn fit(mut v: ui.View<Msg>, text: str, room: f32, font: ui.Font) -> str {
+    if v.measure_text(text, font) <= room { return text.clone() }
+    let lo: u64 = 0
+    let hi = text.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if v.measure_text(squeezed(text, mid), font) <= room { lo = mid } else { hi = mid }
+    }
+    squeezed(text, lo)
+}
+priv fn squeezed(text: str, keep: u64) -> str {
+    let tail = std.num.min(keep / 3, 16)
+    let a = text.floor_char_boundary(keep - tail)
+    let b = text.floor_char_boundary(text.len() - tail)
+    "${text[0..a]}…${text[b..text.len()]}"
+}
+
+priv fn size_text(bytes: u64) -> str {
+    if bytes == UNKNOWN { return "—" }
+    if bytes < 1000 { return "$bytes B" }
+    let unit: u64 = 1000
+    for suffix in ["KB", "MB", "GB", "TB", "PB"] {
+        if bytes / unit < 1000 {
+            let whole = bytes / unit
+            let tenths = bytes % unit / (unit / 10)
+            if tenths == 0 || whole >= 100 { return "$whole $suffix" }
+            return "$whole.$tenths $suffix"
+        }
+        unit *= 1000
+    }
+    "—"
+}
+
+priv fn grouped(n: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
+
+priv fn month(n: u64) -> str {
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][n - 1].clone()
+}
+
+/// "Today, 14:02", "Yesterday, 09:30", "3 Dec, 18:20" or "3 Dec 2024".
+priv fn date_text(ns: i64, zone: i64, today: i64) -> str {
+    if ns == 0 { return "—" }
+    let t = std.time.at_offset(std.time.Timestamp { ns }, zone)
+    let day = std.time.days_from_civil(t.date)
+    let minute = t.time.minute.to_u64()
+    let clock = "${t.time.hour.to_u64()}:${if minute < 10 { "0" } else { "" }}$minute"
+    if day == today { return "Today, $clock" }
+    if day + 1 == today { return "Yesterday, $clock" }
+    let label = "${t.date.day.to_u64()} ${month(t.date.month.to_u64())}"
+    if t.date.year == std.time.civil_from_days(today).year { "$label, $clock" } else { "$label ${t.date.year}" }
+}
+
+priv fn icon_of(kind: str) -> str {
+    match kind {
+        "Folder" => "folder.fill"
+        "App" => "app.fill"
+        "Image" => "photo"
+        "PDF" => "doc.richtext"
+        "Archive" => "doc.zipper"
+        "Code" => "curlybraces"
+        "Audio" => "waveform"
+        "Video" => "film"
+        "Text" | "Document" => "doc.text"
+        "Spreadsheet" => "tablecells"
+        "Presentation" => "rectangle.on.rectangle"
+        "Link" => "arrow.up.right.square"
+        _ => "doc"
+    }
+}
+
+test "names, sizes and dates read plainly" {
+    assert display_name("旅行.png") == "旅行.png"
+    assert display_name("two\nlines").contains("\\n")
+    assert display_name("a\u{202e}txt.exe").contains("\\u202")
+    assert size_text(999) == "999 B" && size_text(1500) == "1.5 KB" && size_text(UNKNOWN) == "—"
+    assert grouped(1234567) == "1,234,567" && grouped(12) == "12"
+    let noon: i64 = 20_000 * 86_400_000_000_000 + 43_200_000_000_000
+    assert date_text(noon, 0, 20_000) == "Today, 12:00" && date_text(noon, 0, 20_001) == "Yesterday, 12:00"
+    assert date_text(noon, 0, 21_000) == "4 Oct 2024"
+}

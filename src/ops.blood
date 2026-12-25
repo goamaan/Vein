@@ -1,0 +1,1007 @@
+namespace vein
+
+/// One change on disk. A `made` item was created by Vein, so undoing it moves it to the Trash,
+/// but only while its `mark` shows nobody has changed it. A `pair` is the copy half of a move
+/// between disks: it may only go once the original, the next step, is back.
+@derive(std.Json)
+priv struct Step { from: str, to: str, identity: str, made: bool = false, mark: str = "", pair: bool = false }
+/// The steps of a `together` deed depend on each other, so undo finishes all of them or none.
+/// `beyond` counts items in another disk's Trash, which undo can't bring back. A step to nowhere is an emptied folder.
+@derive(std.Json)
+priv struct Deed { title: str, steps: Vec<Step> = [], together: bool = false, beyond: u64 = 0 }
+@derive(std.Json)
+priv struct History { done: Vec<Deed> = [], undone: Vec<Deed> = [] }
+
+/// `ids` say which files were meant when the person chose them. A different file that has since
+/// taken the same path is left alone. An empty list means the paths came from another app.
+priv enum Op {
+    Rename { path: str, id: str, name: str }
+    MakeFolder { dir: str }
+    /// With `ask`, nothing is touched until `plan` has an answer for every name that is already taken.
+    Transfer { paths: Vec<str>, ids: Vec<str>, dir: str, copy: bool, cut: bool, ask: bool, plan: Vec<Ruling> }
+    Trash { paths: Vec<str>, ids: Vec<str> }
+    RenameMany { paths: Vec<str>, ids: Vec<str>, names: Vec<str> }
+    Compress { paths: Vec<str>, ids: Vec<str>, dir: str }
+    /// Returns items from the Trash to the folders they came from.
+    PutBack { paths: Vec<str>, ids: Vec<str> }
+    /// Removes items in the Trash for good.
+    Delete { paths: Vec<str>, ids: Vec<str> }
+    Undo
+    Redo
+}
+
+/// What to do with one item whose name is taken: "both", "replace", "merge" or "skip". `seen` is the item
+/// that held the name when the person answered, so an answer never applies to something newer.
+priv struct Ruling { path: str, how: str, seen: str }
+/// Two items that want the same name.
+priv struct Clash { path: str, there: str, seen: str, folders: bool, same: bool, bytes: u64, there_bytes: u64, modified: i64, there_modified: i64, zone: i64 = 0, there_zone: i64 = 0, far: bool = false, away: bool = false, mixed: bool = false }
+/// Something Vein put in the Trash: where it is now, and where it came from.
+@derive(std.Json)
+priv struct Binned { at: str, home: str, identity: str }
+
+/// `select` and `folder` are full paths. `left` lists cut files that couldn't be moved. `did` is true when there is something new to undo.
+priv struct Outcome { notice: str = "", select: Vec<str> = [], problem: bool = false, did: bool = false, undo: str = "", redo: str = "", folder: str = "", left: Vec<str> = [], left_ids: Vec<str> = [], binned: Vec<Binned> = [], clashes: Vec<Clash> = [] }
+
+/// The identity of the file at `path`, or empty when it isn't the one that was chosen.
+priv fn still(path: str, ids: Vec<str>, i: u64) -> str needs { std.sys.Fs } {
+    let now = identity_of(path)
+    if i < ids.len() && !ids[i].is_empty() && ids[i] != now { "" } else { now }
+}
+
+@overflow(wrap)
+priv fn mix(seed: u64, text: str) -> u64 {
+    let h = seed ^ 0xcbf2_9ce4_8422_2325
+    for i in 0..text.len() { h = (h ^ text.byte(i).to_u64()) * 0x0000_0100_0000_01b3 }
+    h ^ (h >> 29)
+}
+@overflow(wrap)
+priv fn blend(a: u64, b: u64) -> u64 { a + b }
+
+/// Changes whenever something in a file or folder changes. Finder's own notes don't count.
+priv fn mark_of(path: str) -> str needs { Darwin, std.sys.Fs } {
+    let .Ok(st) = try std.sys.Fs.lstat(path) else { return "" }
+    if !(st.kind is .Dir) { return "${st.len}:${st.modified.ns}" }
+    let stack: Vec<str> = [""]
+    let count: u64 = 0
+    // Every item adds its own number, so the order macOS lists them in doesn't matter.
+    let sum: u64 = 0
+    loop {
+        let .Ok(below) = try stack.pop() else { return "$count:$sum" }
+        let inside: Vec<Raw> = []
+        let names: Set<str> = Set.new()
+        let read = bulk(std.path.normalize("$path/$below")) { move raw => let _ = names.insert(raw.name.clone()); inside.push(move raw) }
+        for raw in inside {
+            // On USB sticks macOS keeps extra details about "x" in "._x". Alone, such a name is somebody's file.
+            let extra = raw.name.starts_with("._") && names.contains(raw.name[2..raw.name.len()].clone())
+            if raw.name != ".DS_Store" && !extra {
+                let name = if below.is_empty() { raw.name.clone() } else { std.path.join(below, raw.name) }
+                count += 1
+                // A folder's own time also moves when Finder leaves a note in it, so only its name counts.
+                let about = if raw.object == 2 { name.clone() } else { "$name:${raw.bytes}:${raw.modified}" }
+                sum = blend(sum, mix(raw.object.to_u64(), about))
+                if raw.object == 2 { stack.push(move name) }
+            }
+        }
+        // Without a full look, nobody can say it is unchanged.
+        if !read { return "" }
+    }
+}
+
+priv fn valid_name(name: str) -> bool {
+    if name.is_empty() || name == "." || name == ".." || name.contains("/") || name.len() > 255 { return false }
+    for c in name.chars() {
+        if c < 32 || (c >= 127 && c <= 159) || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { return false }
+    }
+    true
+}
+
+priv fn leaf(path: str) -> str { std.path.file_name(path) ?? path }
+priv fn folder_of(path: str) -> str { std.path.parent(path) ?? "/" }
+priv fn count_of(n: u64) -> str { if n == 1 { "1 item" } else { "$n items" } }
+
+priv const HISTORY_BYTES: u64 = 67_108_864
+
+priv fn load_history(store: str) -> History needs { std.sys.Fs } {
+    if store.is_empty() { return History {} }
+    let data = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(store, "history.json"), HISTORY_BYTES) ?? std.bytes.Bytes.new()
+    std.json.decode<History>(data.to_str() ?? "") ?? History {}
+}
+
+priv fn save_history(store: str, mut h: History) -> bool needs { std.sys.Fs } {
+    if store.is_empty() { return false }
+    while h.done.len() > 100 { let _ = try h.done.remove(0) }
+    // Never write more than can be read back. The oldest changes go first.
+    let text = std.json.encode(h)
+    while text.len() > HISTORY_BYTES {
+        if h.done.len() > 1 { for _ in 0..(h.done.len() + 1) / 2 { let _ = try h.done.remove(0) } }
+        else if !h.undone.is_empty() { h.undone = [] }
+        else { return false }
+        text = std.json.encode(h)
+    }
+    (try std.sys.write_text(std.path.join(store, "history.json"), text)).is_ok()
+}
+
+/// Moves one item without ever replacing another, and answers its identity, or empty when it stayed put.
+/// macOS refuses links anywhere in the path.
+priv fn relocate(from: str, to: str, identity: str) -> str needs { Darwin, std.sys.Fs } {
+    if identity.is_empty() || identity_of(from) != identity { return "" }
+    let there = identity_of(to)
+    let same = !there.is_empty() && there == identity && std.text.lower(from) == std.text.lower(to)
+    if !there.is_empty() && !same { return "" }
+    let moved = provide { std.mem.Arena } {
+        let .Ok(a) = try std.ffi.CStr.from_str(from) else { return "" }
+        let .Ok(b) = try std.ffi.CStr.from_str(to) else { return "" }
+        // Changing only the capitals of a name points at the same file, so exclusivity must be off.
+        match try Darwin.renamex_np(a, b, if same { 0x10 } else { std.os.RENAME_EXCL | 0x10 }) {
+            .Ok(_) => true
+            // ExFAT disks can't promise exclusivity. The name was free a moment ago, just above.
+            .Err(e) => e.code == 45 && identity_of(to).is_empty() && (try Darwin.renamex_np(a, b, 0x10)).is_ok()
+        }
+    }
+    // Empty files on USB sticks get a new identity when they move, so ask again.
+    if moved { identity_of(to) } else { "" }
+}
+
+/// Copies a file or a whole folder. On one APFS disk macOS shares the storage, so this is quick.
+/// `meter` follows its progress and can stop it.
+priv fn duplicate(from: str, to: str, meter: u64) -> bool needs { Darwin, std.sys.Fs } {
+    if std.sys.Fs.exists(to) ?? true { return false }
+    let state: u64 = if meter == 0 { 0 } else { Darwin.copy_state() }
+    defer if state != 0 { let _ = Darwin.copy_state_free(state) }
+    if state != 0 {
+        let _ = Darwin.copy_call(state, 6, Darwin.copy_step_cb())
+        let _ = Darwin.copy_with(state, 7, meter)
+    }
+    provide { std.mem.Arena } {
+        let .Ok(a) = try std.ffi.CStr.from_str(from) else { return false }
+        let .Ok(b) = try std.ffi.CStr.from_str(to) else { return false }
+        // CLONE falls back to a full copy. ACL, STAT, XATTR and DATA are kept. Never follow links.
+        (try Darwin.copyfile(a, b, state, 0x0100_0000 | 0x8000 | 0x20000 | 0x40000 | 0xf)).is_ok() && !stopped(meter)
+    }
+}
+
+/// A free name in `dir`: "Report.pdf", "Report copy.pdf", "Report copy 2.pdf".
+priv fn free_name(dir: str, name: str, word: str) -> str needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(std.path.join(dir, name)) ?? true) { return name.clone() }
+    let ext = std.path.extension(name) ?? ""
+    let tail = if ext.is_empty() || ext.len() + 1 >= name.len() { "" } else { ".$ext" }
+    let stem = name[0..name.len() - tail.len()].clone()
+    let base = if word.is_empty() { stem } else { "$stem $word" }
+    if !word.is_empty() {
+        let first = "$base$tail"
+        if !(std.sys.Fs.exists(std.path.join(dir, first)) ?? true) { return first }
+    }
+    for n in 2..10_000 {
+        let next = "$base $n$tail"
+        if !(std.sys.Fs.exists(std.path.join(dir, next)) ?? true) { return next }
+    }
+    ""
+}
+
+/// A new private folder inside `dir`. Work is finished here first, so nothing half made is ever seen,
+/// and cleaning up can only touch what Vein made.
+priv fn make_stage(dir: str) -> str needs { std.sys.Fs } {
+    for n in 1..100u64 {
+        let path = std.path.join(dir, ".vein-working-$n")
+        if (try std.sys.Fs.create_dir_mode(path, 448)).is_ok() { return path }
+    }
+    ""
+}
+
+priv fn drop_stage(stage: str, home: str) needs { Darwin, std.sys.Fs } {
+    // Locked files can refuse to be removed. The Trash still takes the folder around them.
+    if (try std.sys.Fs.remove_tree(stage)).is_err() { let _ = discard(stage, home, identity_of(stage)) }
+}
+
+/// Moves a finished item out of its private folder under the first free name. Answers its path.
+priv fn publish(ready: str, dir: str, name: str, word: str) -> str needs { Darwin, std.sys.Fs } {
+    for _ in 0..5u64 {
+        let free = free_name(dir, name, word)
+        if free.is_empty() { return "" }
+        let to = std.path.join(dir, free)
+        if !relocate(ready, to, identity_of(ready)).is_empty() { return to }
+        // A copy of a locked file is locked too, which would stop it moving into place.
+        provide { std.mem.Arena } { if (try std.ffi.CStr.from_str(ready)) is .Ok(p) { let _ = try Darwin.lchflags(p, 0) } }
+    }
+    ""
+}
+
+priv fn trash_dir(home: str) -> str { std.path.join(home, ".Trash") }
+
+// Shared numbers a copy keeps up to date while the window reads them: bytes finished, bytes of the file being
+// copied, items finished, bytes expected, and whether to stop. They live outside Blood's memory because macOS
+// calls back while it copies.
+priv const GAUGE_DONE: u64 = 0
+priv const GAUGE_LIVE: u64 = 1
+priv const GAUGE_ITEMS: u64 = 2
+priv const GAUGE_TOTAL: u64 = 3
+priv const GAUGE_STOP: u64 = 4
+/// Which folder the Veins view is showing, so workers drop anything older, and how much they have counted.
+priv const GAUGE_GROW: u64 = 5
+priv const GAUGE_SEEN: u64 = 6
+priv const GAUGE_WEIGHT: u64 = 7
+
+priv fn gauge(meter: u64, slot: u64) -> u64 needs { Darwin } { if meter == 0 { 0 } else { Darwin.atomic_add(0, meter + slot * 8).to_u64() } }
+priv fn gauge_add(meter: u64, slot: u64, n: u64) needs { Darwin } { if meter != 0 { let _ = Darwin.atomic_add(n.to_i64(), meter + slot * 8) } }
+/// Only one thread ever sets a given slot, so reading and then adding the difference is safe.
+priv fn gauge_set(meter: u64, slot: u64, n: u64) needs { Darwin } { if meter != 0 { let _ = Darwin.atomic_add(n.to_i64() - gauge(meter, slot).to_i64(), meter + slot * 8) } }
+priv fn stopped(meter: u64) -> bool needs { Darwin } { gauge(meter, GAUGE_STOP) != 0 }
+
+/// macOS calls this as it copies. 0 carries on and 2 stops.
+@c_fn("vein_copy_step") pub fn copy_step(what: i32, stage: i32, state: u64, from: Option<std.ffi.CStr>, to: Option<std.ffi.CStr>, meter: u64) -> i32 {
+    let _ = to
+    provide { Darwin } {
+        if what == 4 && stage == 4 {
+            let into: Vec<u8> = Vec.filled(8, 0u8)
+            if Darwin.copy_get(state, 8, mut into.items.slice_mut(0, 8)) == 0 { gauge_set(meter, GAUGE_LIVE, read_u64(into.view_of(), 0)) }
+        } else if what == 1 && stage == 2 {
+            gauge_set(meter, GAUGE_LIVE, 0)
+            gauge_add(meter, GAUGE_ITEMS, 1)
+            if from is .Some(path) { provide { std.sys.SystemFs } { if (try std.sys.Fs.lstat(path.to_str() ?? "")) is .Ok(st) { gauge_add(meter, GAUGE_DONE, st.len) } } }
+        }
+        // An error on one item ends the copy, so nothing half finished is ever put in place.
+        if stopped(meter) || stage == 3 { 2 } else { 0 }
+    }
+}
+
+/// How many bytes copying this would move.
+priv fn weigh(path: str, going: || -> bool) -> u64 needs { Darwin, std.sys.Fs } {
+    let .Ok(st) = try std.sys.Fs.lstat(path) else { return 0 }
+    if st.kind is .Dir { folder_bytes(path, going) ?? 0 } else { st.len }
+}
+
+/// Moves an item to the Trash and answers where it went.
+priv fn discard(path: str, home: str, id: str) -> str needs { Darwin, std.sys.Fs } {
+    let name = free_name(trash_dir(home), leaf(path), "")
+    if name.is_empty() { return "" }
+    let to = std.path.join(trash_dir(home), name)
+    if relocate(path, to, id).is_empty() { "" } else { to }
+}
+
+/// Used when the Trash cannot be reached by a plain move, as on another disk.
+priv fn system_trash(path: str) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let cmd = std.sys.command("/usr/bin/trash")
+    cmd.args = [path.clone()]
+    cmd.timeout_ns = 60_000_000_000
+    let result: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let fine = if result is .Some(o) { o.status is .Code { code: 0 } } else { false }
+    fine && !(std.sys.Fs.exists(path) ?? true)
+}
+
+/// Whether macOS has to do the trashing: only for the very item that was chosen, and only on another disk.
+priv fn is_far(path: str, id: str, home: str) -> bool needs { std.sys.Fs } {
+    let bin = identity_of(trash_dir(home))
+    !id.is_empty() && !bin.is_empty() && identity_of(path) == id && id.split(":")[0] != bin.split(":")[0]
+}
+
+priv fn commit(mut h: History, move deed: Deed, store: str) -> bool needs { std.sys.Fs } {
+    if deed.steps.is_empty() { return true }
+    h.undone = []
+    h.done.push(move deed)
+    save_history(store, mut h)
+}
+
+priv fn perform(move op: Op, mut h: History, home: str, store: str) -> Outcome needs { Darwin, std.sys.Fs, std.sys.Process } { perform_with(move op, mut h, home, store, 0) }
+
+priv fn perform_with(move op: Op, mut h: History, home: str, store: str, meter: u64) -> Outcome needs { Darwin, std.sys.Fs, std.sys.Process } {
+    let turned = op is .Undo || op is .Redo
+    let out = run_op(move op, mut h, home, store, meter)
+    if out.did || turned || !out.binned.is_empty() { note_binned(h, out.binned, home, store) }
+    if h.done.len() > 0 { out.undo = h.done[h.done.len() - 1].title.clone() }
+    if h.undone.len() > 0 { out.redo = h.undone[h.undone.len() - 1].title.clone() }
+    move out
+}
+
+priv fn failed(text: str) -> Outcome { Outcome { notice: text.clone(), problem: true } }
+
+priv fn record(mut h: History, move deed: Deed, store: str, mut out: Outcome) needs { std.sys.Fs } {
+    out.did = !deed.steps.is_empty()
+    if !commit(mut h, move deed, store) && !out.problem { out.problem = true; out.notice = "Done, but the undo history couldn’t be saved." }
+}
+
+priv fn run_op(move op: Op, mut h: History, home: str, store: str, meter: u64) -> Outcome needs { Darwin, std.sys.Fs, std.sys.Process } {
+    match move op {
+        .Rename { path, id, name } => {
+            if !valid_name(name) { return failed("That name can’t be used.") }
+            let old = leaf(path)
+            if old == name { return Outcome { select: [path.clone()] } }
+            let now = identity_of(path)
+            if now.is_empty() || (!id.is_empty() && id != now) { return failed("“$old” was moved or replaced, so it wasn’t renamed.") }
+            let to = std.path.join(folder_of(path), name)
+            let there = identity_of(to)
+            if !there.is_empty() && there != now { return failed("“$name” already exists here.") }
+            let kept = relocate(path, to, now)
+            if kept.is_empty() { return failed("Couldn’t rename “$old”.") }
+            let out = Outcome { select: [to.clone()] }
+            record(mut h, Deed { title: "Rename", steps: [Step { from: path.clone(), to: move to, identity: move kept }] }, store, mut out)
+            move out
+        }
+        .MakeFolder { dir } => {
+            let name = free_name(dir, "New Folder", "")
+            let to = std.path.join(dir, name)
+            if name.is_empty() || (try std.sys.Fs.create_dir_mode(to, 493)).is_err() { return failed("Couldn’t create a folder here.") }
+            let out = Outcome { select: [to.clone()], folder: to.clone() }
+            record(mut h, Deed { title: "New Folder", steps: [Step { from: "", to: to.clone(), identity: identity_of(to), made: true, mark: mark_of(to) }] }, store, mut out)
+            move out
+        }
+        .Transfer { paths, ids, dir, copy, cut, ask, plan } => {
+            outermost(mut paths, mut ids)
+            if ask {
+                let open = clashes(paths, ids, dir, plan)
+                for c in mut open { c.far = is_far(c.there, c.seen, home); c.away = !copy && is_far(c.path, identity_of(c.path), home) }
+                if !open.is_empty() { return Outcome { clashes: move open } }
+            }
+            let out = transfer(paths, ids, dir, copy, plan, mut h, home, store, meter)
+            if !cut { out.left = [] }
+            for p in out.left { for i in 0..paths.len() { if paths[i] == p { out.left_ids.push(if i < ids.len() { ids[i].clone() } else { "" }); break } } }
+            move out
+        }
+        .PutBack { paths, ids } => put_back(paths, ids, mut h, home, store)
+        .Delete { paths, ids } => {
+            let bin = trash_dir(home)
+            let gone: u64 = 0
+            for i in 0..paths.len() {
+                // Only ever things directly in the Trash, and only the very ones that were confirmed.
+                if folder_of(paths[i]) != bin || i >= ids.len() || ids[i].is_empty() || identity_of(paths[i]) != ids[i] { continue }
+                if (try std.sys.Fs.remove_tree(paths[i])).is_ok() { gone += 1 }
+            }
+            if gone == paths.len() { Outcome { notice: "Deleted ${count_of(gone)}" } }
+            else { failed("Deleted $gone of ${paths.len()}. The rest changed or are locked.") }
+        }
+        .Trash { paths, ids } => {
+            outermost(mut paths, mut ids)
+            let deed = Deed { title: "Move to Trash" }
+            let gone: u64 = 0
+            let far: u64 = 0
+            let there: u64 = 0
+            let bin = trash_dir(home)
+            for i in 0..paths.len() {
+                let path = paths[i].clone()
+                if path == bin || path.starts_with("$bin/") { there += 1; continue }
+                let id = still(path, ids, i)
+                if id.is_empty() { continue }
+                let to = discard(path, home, id)
+                if !to.is_empty() {
+                    deed.steps.push(Step { from: path.clone(), to: move to, identity: id })
+                    gone += 1
+                } else if is_far(path, id, home) && system_trash(path) { gone += 1; far += 1 }
+            }
+            let out = Outcome { notice: if far > 0 { "Moved ${count_of(gone)} to the Trash. Use Finder to put ${if far == 1 { "it" } else { "them" }} back." } else { "Moved ${count_of(gone)} to the Trash" } }
+            if there == paths.len() { out.notice = if there == 1 { "That’s already in the Trash." } else { "Those are already in the Trash." } }
+            else if gone + there < paths.len() { out.problem = true; out.notice = "Moved $gone of ${paths.len()} to the Trash. The rest changed or couldn’t be moved." }
+            record(mut h, move deed, store, mut out)
+            move out
+        }
+        .RenameMany { paths, ids, names } => rename_many(paths, ids, names, mut h, store)
+        .Compress { paths, ids, dir } => {
+            for i in 0..paths.len() { if still(paths[i], ids, i).is_empty() { return failed("“${leaf(paths[i])}” was moved or replaced, so nothing was compressed.") } }
+            let stage = if paths.is_empty() { "" } else { make_stage(dir) }
+            if stage.is_empty() { return failed("Couldn’t compress that here.") }
+            defer drop_stage(stage, home)
+            let name = if paths.len() == 1 { "${leaf(paths[0])}.zip" } else { "Archive.zip" }
+            let ready = std.path.join(stage, "Archive.zip")
+            let cmd = std.sys.command("/usr/bin/zip")
+            // zip also takes options from the environment, and one of them deletes the originals.
+            cmd.env = .Some(["PATH=/usr/bin:/bin", "LANG=en_US.UTF-8"])
+            // MM: a file that is missing or can't be read stops the whole archive.
+            cmd.args = ["-r", "-y", "-q", "-X", "-MM", ready.clone()]
+            // A leading ./ keeps names that begin with a dash from being read as options.
+            for p in paths { cmd.args.push("./${std.path.relative(dir, p)}") }
+            cmd.cwd = dir.clone()
+            let result: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+            let fine = if result is .Some(o) { o.status is .Code { code: 0 } } else { false }
+            let to = if fine { publish(ready, dir, name, "") } else { "" }
+            if to.is_empty() { return failed("Couldn’t compress that. Check that the files can be read and the disk has room.") }
+            let out = Outcome { select: [to.clone()], notice: "Compressed ${count_of(paths.len())}" }
+            record(mut h, Deed { title: "Compress", steps: [Step { from: "", to: to.clone(), identity: identity_of(to), made: true, mark: mark_of(to) }] }, store, mut out)
+            move out
+        }
+        .Undo => rewind(mut h, home, store, true)
+        .Redo => rewind(mut h, home, store, false)
+    }
+}
+
+/// Leaves out anything inside a folder that is also in the list, since the folder brings it along.
+/// Search can select both. `ids` stay lined up with the paths.
+priv fn outermost(mut paths: Vec<str>, mut ids: Vec<str>) {
+    if paths.len() < 2 { return }
+    let all: Set<str> = Set.new()
+    for p in paths { let _ = all.insert(p.clone()) }
+    let keep: Vec<str> = []
+    let keep_ids: Vec<str> = []
+    for i in 0..paths.len() {
+        let up = folder_of(paths[i])
+        let inside = loop {
+            if all.contains(up) { break true }
+            if up == "/" || up.is_empty() { break false }
+            up = folder_of(up)
+        }
+        if inside { continue }
+        keep.push(paths[i].clone())
+        if i < ids.len() { keep_ids.push(ids[i].clone()) }
+    }
+    paths = move keep
+    ids = move keep_ids
+}
+
+/// Whether `dir` is the item with this identity, or somewhere inside it. Spelling can differ for the same
+/// folder, in capitals or in how accents are stored, so names aren't compared.
+priv fn is_within(dir: str, id: str) -> bool needs { std.sys.Fs } {
+    let at = dir.clone()
+    loop {
+        if identity_of(at) == id { return true }
+        if at == "/" || at.is_empty() { return false }
+        at = folder_of(at)
+    }
+}
+
+// Notes macOS and browsers add on their own. They say nothing about the contents.
+priv const NOTES: [str; 5] = ["com.apple.quarantine", "com.apple.provenance", "com.apple.lastuseddate#PS", "com.apple.macl", "com.apple.metadata:kMDItemWhereFroms"]
+
+/// Tags, resource forks and anything else kept beside a file's bytes. None when it can't all be read.
+priv fn extras(path: str) -> Option<Map<str, Vec<u8>>> needs { Darwin } {
+    let out: Map<str, Vec<u8>> = Map.new()
+    provide { std.mem.Arena } {
+        let .Ok(p) = try std.ffi.CStr.from_str(path) else { return .None }
+        let names: Vec<u8> = Vec.filled(65_536, 0u8)
+        let .Ok(n) = try Darwin.listxattr(p, mut names.items.slice_mut(0, 65_536), 1) else { return .None }
+        let start: u64 = 0
+        for i in 0..n.to_u64() {
+            if names[i] != 0 { continue }
+            let raw: Vec<u8> = []
+            for k in start..i { raw.push(names[k]) }
+            start = i + 1
+            let .Ok(name) = try std.text.from_utf8(raw) else { return .None }
+            if has_ext(NOTES, name) { continue }
+            let .Ok(key) = try std.ffi.CStr.from_str(name) else { return .None }
+            let value: Vec<u8> = Vec.filled(1_048_576, 0u8)
+            let .Ok(size) = try Darwin.getxattr(p, key, mut value.items.slice_mut(0, 1_048_576), 0, 1) else { return .None }
+            // A full buffer means there may be more.
+            if size >= 1_048_576 { return .None }
+            value.truncate(size.to_u64())
+            out.insert(name.clone(), move value)
+        }
+    }
+    .Some(out)
+}
+
+priv fn same_extras(a: str, b: str) -> bool needs { Darwin } {
+    let .Some(x) = extras(a) else { return false }
+    let .Some(y) = extras(b) else { return false }
+    let same = x.len() == y.len()
+    x.for_each() { k, v => if y.lookup(k) is .Some(w) { if w != v { same = false } } else { same = false } }
+    same
+}
+
+/// Whether this disk stores permissions and tags itself. USB sticks don't: there every file seems to have the
+/// same permissions, and tags live in files of their own.
+priv fn keeps_details(path: str) -> bool needs { Darwin } {
+    let into: Vec<u8> = Vec.filled(4096, 0u8)
+    provide { std.mem.Arena } {
+        let .Ok(p) = try std.ffi.CStr.from_str(path) else { return false }
+        if (try Darwin.statfs(p, mut into.items.slice_mut(0, 4096))).is_err() { return false }
+    }
+    // The name of the disk's format starts at byte 72: "apfs" or "hfs".
+    (into[72] == 97 && into[73] == 112 && into[74] == 102 && into[75] == 115) || (into[72] == 104 && into[73] == 102 && into[74] == 115)
+}
+
+/// Whether two files are exactly the same, tags and resource forks included. Large files count as different.
+priv fn same_file(a: str, b: str) -> bool needs { Darwin, std.sys.Fs } {
+    let .Ok(x) = try std.sys.Fs.lstat(a) else { return false }
+    let .Ok(y) = try std.sys.Fs.lstat(b) else { return false }
+    if !(x.kind is .File) || !(y.kind is .File) || x.len != y.len || (x.mode != y.mode && keeps_details(a) && keeps_details(b)) || x.len > 33_554_432 { return false }
+    let .Ok(one) = try std.sys.Fs.read_regular_bounded_nofollow(a, 33_554_432) else { return false }
+    let .Ok(two) = try std.sys.Fs.read_regular_bounded_nofollow(b, 33_554_432) else { return false }
+    one.view_of() == two.view_of() && same_extras(a, b)
+}
+
+/// A plain folder, not a link and not something like an app that only looks like one file.
+priv fn plain_folder(path: str) -> bool needs { std.sys.Fs } {
+    let .Ok(st) = try std.sys.Fs.lstat(path) else { return false }
+    st.kind is .Dir && !has_ext(["app", "bundle", "framework", "photoslibrary", "pages", "numbers", "key", "rtfd", "xcodeproj"], std.text.lower(std.path.extension(path) ?? ""))
+}
+
+priv fn answer_for(plan: Vec<Ruling>, path: str, seen: str) -> str {
+    for a in plan { if a.path == path && a.seen == seen { return a.how.clone() } }
+    ""
+}
+
+/// Items whose names are taken in `dir` and that nobody has decided about yet.
+priv fn clashes(paths: Vec<str>, ids: Vec<str>, dir: str, plan: Vec<Ruling>) -> Vec<Clash> needs { Darwin, std.sys.Fs } {
+    let out: Vec<Clash> = []
+    let here = identity_of(dir)
+    for i in 0..paths.len() {
+        let path = paths[i]
+        let there = std.path.join(dir, leaf(path))
+        let seen = identity_of(there)
+        let id = still(path, ids, i)
+        if seen.is_empty() || id.is_empty() || seen == id || identity_of(folder_of(path)) == here || !answer_for(plan, path, seen).is_empty() { continue }
+        let .Ok(a) = try std.sys.Fs.lstat(path) else { continue }
+        let .Ok(b) = try std.sys.Fs.lstat(there) else { continue }
+        out.push(Clash {
+            path: path.clone(), folders: plain_folder(path) && plain_folder(there), same: same_file(path, there), there, seen, mixed: plain_folder(path) != plain_folder(there) || (a.kind is .Dir) != (b.kind is .Dir)
+            bytes: if a.kind is .Dir { UNKNOWN } else { a.len }, there_bytes: if b.kind is .Dir { UNKNOWN } else { b.len }
+            modified: a.modified.ns, there_modified: b.modified.ns
+        })
+    }
+    out
+}
+
+/// One copy or move in progress.
+priv struct Haul { copy: bool, dir: str, disk: str, home: str, meter: u64, deed: Deed, stage: str = "", far: u64 = 0, left: u64 = 0, same: u64 = 0, binned: Vec<Binned> = [] }
+
+/// Moves whatever holds the name `there` to the Trash, so something else can take it.
+priv fn make_room(mut w: Haul, there: str, old: str) -> bool needs { Darwin, std.sys.Fs, std.sys.Process } {
+    let bin = discard(there, w.home, old)
+    if !bin.is_empty() { w.deed.steps.push(Step { from: there.clone(), to: move bin, identity: old.clone() }); return true }
+    let far = is_far(there, old, w.home) && system_trash(there)
+    if far { w.deed.beyond += 1 }
+    far
+}
+
+/// The new item didn't arrive after all, so what it was replacing comes back.
+priv fn give_back(mut w: Haul, there: str, old: str) needs { Darwin, std.sys.Fs } {
+    let n = w.deed.steps.len()
+    if n > 0 && w.deed.steps[n - 1].from == there && !relocate(w.deed.steps[n - 1].to, there, old).is_empty() { let _ = try w.deed.steps.pop() }
+}
+
+/// Clears away something that has been brought over, on whichever disk it is.
+priv fn clear_away(mut w: Haul, path: str, id: str) -> bool needs { Darwin, std.sys.Fs, std.sys.Process } {
+    let bin = discard(path, w.home, id)
+    if !bin.is_empty() { w.deed.steps.push(Step { from: path.clone(), to: move bin, identity: id.clone() }); return true }
+    if !is_far(path, id, w.home) || !system_trash(path) { return false }
+    w.far += 1
+    if id.split(":")[0] == w.disk { w.deed.beyond += 1 }
+    true
+}
+
+/// Replaces something on another disk with something from that same disk. The Trash there gives nothing back, so
+/// the new item first moves in under a free name, in plain sight. Only then does the old one go. There is no undo,
+/// because taking the new item away again would leave nothing in its place.
+priv fn swap_far(mut w: Haul, path: str, id: str, dir: str, there: str, old: str) -> str needs { Darwin, std.sys.Fs, std.sys.Process } {
+    let name = free_name(dir, leaf(path), "")
+    if name.is_empty() { return "" }
+    let beside = std.path.join(dir, name)
+    let now = relocate(path, beside, id)
+    if now.is_empty() { return "" }
+    if !make_room(mut w, there, old) {
+        if !relocate(beside, path, now).is_empty() { return "" }
+        w.deed.steps.push(Step { from: path.clone(), to: beside.clone(), identity: now })
+        return beside
+    }
+    if relocate(beside, there, now).is_empty() { beside } else { there }
+}
+
+/// Removes a folder that everything has moved out of. On another disk undo makes it again.
+priv fn close_folder(mut w: Haul, from: str) -> bool needs { Darwin, std.sys.Fs, std.sys.Process } {
+    let id = identity_of(from)
+    if w.disk != id.split(":")[0] || !is_far(from, id, w.home) { return clear_away(mut w, from, id) }
+    let note = std.path.join(from, ".DS_Store")
+    let plain = if (try std.sys.Fs.lstat(note)) is .Ok(st) { st.kind is .File } else { false }
+    if plain { let _ = (try std.sys.Fs.remove_tree(note)).is_ok() }
+    if !drop_empty(from) { return false }
+    w.deed.steps.push(Step { from: from.clone(), to: "", identity: "" })
+    true
+}
+
+/// macOS refuses when anything is inside.
+priv fn drop_empty(path: str) -> bool needs { Darwin } {
+    provide { std.mem.Arena } { if (try std.ffi.CStr.from_str(path)) is .Ok(p) { (try Darwin.rmdir(p)).is_ok() } else { false } }
+}
+
+/// Brings one item into `dir` and answers where it landed, or empty when it stayed put. `old` is the item it
+/// replaces, if any. That one goes to the Trash, and only once a copy of the new one is complete.
+priv fn place(mut w: Haul, path: str, id: str, dir: str, word: str, old: str) -> str needs { Darwin, std.sys.Fs, std.sys.Process } {
+    let there = std.path.join(dir, leaf(path))
+    if w.copy || id.split(":")[0] != w.disk {
+        if w.stage.is_empty() { w.stage = make_stage(w.dir) }
+        if w.stage.is_empty() { return "" }
+        let ready = std.path.join(w.stage, leaf(path))
+        let before = if w.copy { "" } else { mark_of(path) }
+        let to = ""
+        let lost = w.deed.beyond
+        if duplicate(path, ready, w.meter) && (old.is_empty() || make_room(mut w, there, old)) {
+            to = publish(ready, dir, leaf(path), word)
+            if to.is_empty() && !old.is_empty() { give_back(mut w, there, old) }
+        }
+        if to.is_empty() {
+            // Clear what was copied so far. The next item starts with a clean folder.
+            drop_stage(w.stage, w.home)
+            w.stage = ""
+            return ""
+        }
+        // When what it replaced can't return, taking the copy away would leave nothing, so undo keeps it.
+        let held = w.deed.beyond > lost
+        if !held { w.deed.steps.push(Step { from: "", to: to.clone(), identity: identity_of(to), made: true, mark: mark_of(to), pair: !w.copy }) }
+        if w.copy { return to }
+        // Between disks, the original goes to the Trash only once its copy is complete.
+        // If it changed meanwhile, the copy may be missing something, so both stay.
+        let whole = !before.is_empty() && mark_of(path) == before
+        let bin = if whole { discard(path, w.home, id) } else { "" }
+        if !bin.is_empty() && held { w.binned.push(Binned { at: move bin, home: path.clone(), identity: id.clone() }) }
+        else if !bin.is_empty() { w.deed.steps.push(Step { from: path.clone(), to: move bin, identity: id.clone() }) }
+        else if whole && is_far(path, id, w.home) && system_trash(path) {
+            // Vein can't bring that original back, so undo must never take away the copy.
+            if !held { let _ = try w.deed.steps.pop() }
+            // The copy keeps the name, so undo can't bring back what it replaced either. Put Back still can.
+            let n = w.deed.steps.len()
+            if !old.is_empty() && n > 0 && w.deed.steps[n - 1].from == there {
+                w.binned.push(Binned { at: w.deed.steps[n - 1].to.clone(), home: there.clone(), identity: old.clone() })
+                let _ = try w.deed.steps.pop()
+            }
+            w.far += 1
+        } else { w.left += 1; if !held { let at = w.deed.steps.len() - 1; w.deed.steps[at].pair = false } }
+        return to
+    }
+    if !old.is_empty() && is_far(there, old, w.home) { return swap_far(mut w, path, id, dir, there, old) }
+    if !old.is_empty() && !make_room(mut w, there, old) { return "" }
+    let name = free_name(dir, leaf(path), word)
+    if name.is_empty() { return "" }
+    let to = std.path.join(dir, name)
+    let now = relocate(path, to, id)
+    if now.is_empty() { if !old.is_empty() { give_back(mut w, there, old) }; return "" }
+    w.deed.steps.push(Step { from: path.clone(), to: to.clone(), identity: move now })
+    to
+}
+
+priv fn rides_along(names: Set<str>, name: str) -> bool { name.starts_with("._") && names.contains(name[2..name.len()].clone()) }
+
+/// Combines folder `from` with folder `to`. Nothing is ever overwritten: identical files are left as they
+/// are, and different files with one name are both kept. False when something couldn't be brought over.
+priv fn merge(mut w: Haul, from: str, to: str) -> bool needs { Darwin, std.sys.Fs, std.sys.Process } {
+    let .Ok(inside) = try std.sys.Fs.list(from) else { return false }
+    let all = true
+    let stayed = w.left
+    // On USB sticks "._x" holds the tags of "x" and travels with it.
+    let names: Set<str> = Set.new()
+    if !keeps_details(from) { for d in inside { let _ = names.insert(d.name.clone()) } }
+    for d in inside {
+        if stopped(w.meter) { return false }
+        if (d.name == ".DS_Store" && d.kind is .File) || rides_along(names, d.name) { continue }
+        let path = std.path.join(from, d.name)
+        let there = std.path.join(to, d.name)
+        let id = identity_of(path)
+        if id.is_empty() { all = false; continue }
+        if !identity_of(there).is_empty() {
+            if plain_folder(path) && plain_folder(there) { if !merge(mut w, path, there) { all = false }; continue }
+            if same_file(path, there) {
+                w.same += 1
+                if w.copy { continue }
+                if !clear_away(mut w, path, id) { all = false }
+                continue
+            }
+        }
+        if place(mut w, path, id, to, "", "").is_empty() { all = false }
+    }
+    if !w.copy && all {
+        // Undo needs the folder again, so it goes to the Trash. If something is still in it, because it
+        // changed on the way or only just appeared, the folder stays.
+        let .Ok(rest) = try std.sys.Fs.list(from) else { return false }
+        for d in rest { if !(d.name == ".DS_Store" && d.kind is .File) && !rides_along(names, d.name) { return w.left > stayed } }
+        if !close_folder(mut w, from) { return false }
+    }
+    all
+}
+
+priv fn transfer(paths: Vec<str>, ids: Vec<str>, dir: str, copy: bool, plan: Vec<Ruling>, mut h: History, home: str, store: str, meter: u64) -> Outcome needs { Darwin, std.sys.Fs, std.sys.Process } {
+    let out = Outcome {}
+    let kept: u64 = 0
+    let done: u64 = 0
+    let here: u64 = 0
+    let skipped: u64 = 0
+    let home_id = identity_of(dir)
+    let w = Haul { copy, dir: dir.clone(), disk: home_id.split(":")[0].clone(), home: home.clone(), meter, deed: Deed { title: if copy { "Copy" } else { "Move" } } }
+    if meter != 0 {
+        // Moving within a disk is instant. Everything else is measured first, so progress means something.
+        let total: u64 = 0
+        for i in 0..paths.len() {
+            let id = still(paths[i], ids, i)
+            if id.is_empty() || (!copy && id.split(":")[0] == w.disk) { continue }
+            total += weigh(paths[i], || !stopped(meter))
+        }
+        gauge_set(meter, GAUGE_TOTAL, total)
+    }
+    for i in 0..paths.len() {
+        let path = paths[i].clone()
+        // Cleared again below once it has arrived.
+        if !copy { out.left.push(path.clone()) }
+        if stopped(meter) { continue }
+        let id = still(path, ids, i)
+        if id.is_empty() || is_within(dir, id) { continue }
+        let own = identity_of(folder_of(path)) == home_id
+        if !copy && own { let _ = try out.left.pop(); here += 1; done += 1; out.select.push(path.clone()); continue }
+        let there = std.path.join(dir, leaf(path))
+        let old = if own { "" } else { identity_of(there) }
+        let how = if old.is_empty() { "" } else { answer_for(plan, path, old) }
+        // An earlier item in this group may have taken the name since. Skip still means skip.
+        if how.is_empty() { for a in plan { if a.path == path && a.how == "skip" { how = "skip" } } }
+        if how == "skip" { if !copy { let _ = try out.left.pop() }; skipped += 1; continue }
+        // Something inside a folder can't take that folder's place.
+        if (how == "replace" || how == "merge") && is_within(path, old) { continue }
+        let to = if how == "merge" { if merge(mut w, path, there) { there.clone() } else { "" } }
+            else { place(mut w, path, id, dir, if copy && own { "copy" } else { "" }, if how == "replace" { old } else { "" }) }
+        if to.is_empty() { continue }
+        if leaf(to) != leaf(path) && !own { kept += 1 }
+        out.select.push(move to)
+        if !copy { let _ = try out.left.pop() }
+        done += 1
+    }
+    if !w.stage.is_empty() { drop_stage(w.stage, home) }
+    let verb = if copy { "Copied" } else { "Moved" }
+    let wanted = paths.len() - skipped
+    if done == 0 && wanted > 0 && (!w.deed.steps.is_empty() || w.far > 0 || w.deed.beyond > 0) {
+        // A merge that ended early has already brought some things over.
+        out.problem = true
+        out.notice = "${if stopped(meter) { "Stopped partway." } else { "Only part of it was ${if copy { "copied" } else { "moved" }}." }} What had already arrived is still there."
+    } else if stopped(meter) && done < wanted { out.notice = if done == 0 { "Stopped. Nothing more was ${if copy { "copied" } else { "moved" }}." } else { "Stopped after ${count_of(done)} of $wanted." } }
+    else if done < wanted {
+        out.problem = true
+        out.notice = "$verb $done of $wanted. The rest changed or couldn’t be ${if copy { "copied" } else { "moved" }}."
+    } else if w.left > 0 { out.problem = true; out.notice = "Copied, but ${count_of(w.left)} stayed in the old place too, because it changed or couldn’t be removed." }
+    else if wanted == 0 { out.notice = "Nothing was ${if copy { "copied" } else { "moved" }}." }
+    else if here == paths.len() { out.notice = if here == 1 { "It’s already here." } else { "They’re already here." } }
+    else if w.same > 0 && w.far <= w.same { out.notice = "Merged. ${count_of(w.same)} already there, exactly the same." }
+    else if w.far > 0 { out.notice = "Moved ${count_of(done)}. ${if w.far == 1 { "The original is" } else { "The originals are" }} in the old disk’s Trash." }
+    else if w.deed.beyond > 0 { out.notice = "$verb ${count_of(done)}. What ${if w.deed.beyond == 1 { "it" } else { "they" }} replaced is in that disk’s Trash." }
+    else if kept > 0 { out.notice = "$verb ${count_of(done)}. ${count_of(kept)} renamed to keep both." }
+    else if w.same > 0 { out.notice = "Merged. ${count_of(w.same)} already there, exactly the same." }
+    else { out.notice = "$verb ${count_of(done)}" }
+    out.binned = w.binned.clone()
+    record(mut h, w.deed, store, mut out)
+    move out
+}
+
+priv const BIN_LIMIT: u64 = 5000
+
+priv fn load_binned(store: str) -> Vec<Binned> needs { std.sys.Fs } {
+    if store.is_empty() { return [] }
+    let data = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(store, "trash.json"), HISTORY_BYTES) ?? std.bytes.Bytes.new()
+    std.json.decode<Vec<Binned>>(data.to_str() ?? "") ?? []
+}
+
+/// Remembers where things in the Trash came from, for Put Back. Undo forgets after a while. This doesn't.
+priv fn note_binned(h: History, more: Vec<Binned>, home: str, store: str) needs { std.sys.Fs } {
+    if store.is_empty() { return }
+    let bin = "${trash_dir(home)}/"
+    let fresh = more.clone()
+    if h.done.len() > 0 { for s in h.done[h.done.len() - 1].steps { if s.to.starts_with(bin) && !s.from.is_empty() { fresh.push(Binned { at: s.to.clone(), home: s.from.clone(), identity: s.identity.clone() }) } } }
+    if h.undone.len() > 0 { for s in h.undone[h.undone.len() - 1].steps { if s.made && s.from.starts_with(bin) { fresh.push(Binned { at: s.from.clone(), home: s.to.clone(), identity: s.identity.clone() }) } } }
+    if fresh.is_empty() { return }
+    let seen: Set<str> = Set.new()
+    for f in fresh { let _ = seen.insert(f.at.clone()) }
+    let keep: Vec<Binned> = []
+    for b in load_binned(store) { if !seen.contains(b.at) && identity_of(b.at) == b.identity { keep.push(b.clone()) } }
+    for f in fresh { keep.push(f.clone()) }
+    while keep.len() > BIN_LIMIT { let _ = try keep.remove(0) }
+    let _ = (try std.sys.write_text(std.path.join(store, "trash.json"), std.json.encode(keep))).is_ok()
+}
+
+priv fn put_back(paths: Vec<str>, ids: Vec<str>, mut h: History, home: str, store: str) -> Outcome needs { Darwin, std.sys.Fs } {
+    let known = load_binned(store)
+    let deed = Deed { title: "Put Back" }
+    let out = Outcome {}
+    let lost: u64 = 0
+    for i in 0..paths.len() {
+        let id = still(paths[i], ids, i)
+        let to = for b in known { if b.at == paths[i] && b.identity == id { break b.home.clone() } } else { "" }
+        if id.is_empty() || to.is_empty() { continue }
+        let dir = folder_of(to)
+        if !(std.sys.Fs.exists(dir) ?? false) { lost += 1; continue }
+        let name = free_name(dir, leaf(to), "")
+        let back = std.path.join(dir, name)
+        let now = if name.is_empty() { "" } else { relocate(paths[i], back, id) }
+        if now.is_empty() { continue }
+        deed.steps.push(Step { from: paths[i].clone(), to: move back, identity: move now })
+    }
+    let n = deed.steps.len()
+    if n == paths.len() { out.notice = if n == 1 { "Put back in “${leaf(folder_of(deed.steps[0].to))}”" } else { "Put back ${count_of(n)}" } }
+    else {
+        out.problem = true
+        out.notice = if lost > 0 { "Put back $n of ${paths.len()}. The folder the rest came from is gone. Drag them where you want them." }
+            else { "Put back $n of ${paths.len()}. Vein only knows where things came from if it put them in the Trash." }
+    }
+    record(mut h, move deed, store, mut out)
+    move out
+}
+
+/// Takes one step back, or forward again. Answers false when the file was moved, changed or replaced since.
+priv fn turn(mut step: Step, undo: bool, home: str, mut lost: bool) -> bool needs { Darwin, std.sys.Fs, std.sys.Process } {
+    if undo && step.made {
+        if identity_of(step.to) != step.identity || step.mark.is_empty() || mark_of(step.to) != step.mark { return false }
+        let bin = discard(step.to, home, step.identity)
+        if !bin.is_empty() { step.from = move bin; return true }
+        // On another disk only macOS can use the Trash, and Vein can't fetch it back.
+        lost = is_far(step.to, step.identity, home) && system_trash(step.to)
+        return lost
+    }
+    if step.to.is_empty() { return if undo { (try std.sys.Fs.create_dir_mode(step.from, 493)).is_ok() } else { drop_empty(step.from) } }
+    let now = if undo { relocate(step.to, step.from, step.identity) } else { relocate(step.from, step.to, step.identity) }
+    if now.is_empty() { return false }
+    step.identity = move now
+    true
+}
+
+/// Undo and redo walk the same steps in opposite directions, checking each file is still the one Vein changed.
+/// Steps that can't be taken are dropped, so older changes can still be undone.
+priv fn rewind(mut h: History, home: str, store: str, undo: bool) -> Outcome needs { Darwin, std.sys.Fs, std.sys.Process } {
+    let last = if undo { try h.done.pop() } else { try h.undone.pop() }
+    let .Ok(deed) = move last else { return Outcome {} }
+    let word = if undo { "Undid" } else { "Redid" }
+    let verb = if undo { "undo" } else { "redo" }
+    let out = Outcome {}
+    if undo { deed.steps.reverse() }
+    let total = deed.steps.len()
+    let turned: Vec<Step> = []
+    let good: u64 = 0
+    let before = true
+    let paired = false
+    let shut: Vec<str> = []
+    for n in 0..total {
+        let step = deed.steps[n].clone()
+        // When a folder can't return, what was inside must not land in whatever now has its name.
+        let homeless = for p in shut { if step.from.starts_with(p) { break true } } else { false }
+        if homeless { before = false; continue }
+        if step.pair { paired = true }
+        let lost = false
+        // One item makes way for the next. If the next can't come, neither moves.
+        if !deed.together && n + 1 < total {
+            let next = deed.steps[n + 1]
+            let blocked = if undo { !next.made && !step.to.is_empty() && next.from == step.to && identity_of(next.to) != next.identity }
+                else { !step.from.is_empty() && next.to == step.from && identity_of(next.from) != next.identity }
+            if blocked { before = false; continue }
+        }
+        let ok = if step.pair && undo && !before { false } else { turn(mut step, undo, home, mut lost) }
+        if !ok && before && !deed.together && turned.len() > 0 {
+            // The one that made way comes back.
+            let p = turned[turned.len() - 1].clone()
+            let tied = if undo { !p.to.is_empty() && p.to == step.from } else { !p.from.is_empty() && p.from == step.to }
+            let none = false
+            if tied && turn(mut p, !undo, home, mut none) {
+                let _ = try turned.pop()
+                if !(undo && p.made) { let _ = try out.select.pop() }
+                good -= 1
+            }
+        }
+        if !ok && undo && !step.from.is_empty() { shut.push("${step.from}/") }
+        before = ok
+        if ok {
+            good += 1
+            if !(undo && step.made) && !(!undo && step.to.is_empty()) { out.select.push(if undo { step.from.clone() } else { step.to.clone() }) }
+            if !lost { turned.push(move step) }
+            continue
+        }
+        if !deed.together { continue }
+        // Put back what was already done. If even that is blocked, both directions stay possible.
+        while turned.len() > 0 {
+            let s = turned[turned.len() - 1].clone()
+            let none = false
+            if !turn(mut s, !undo, home, mut none) { break }
+            deed.steps[turned.len() - 1] = move s
+            let _ = try turned.pop()
+        }
+        out.select = []
+        out.problem = true
+        out.notice = "Couldn’t $verb ${deed.title}. A file was moved or changed since, so nothing was touched."
+        if turned.len() > 0 {
+            let rest = Deed { title: deed.title.clone(), together: true }
+            for k in turned.len()..total { rest.steps.push(deed.steps[k].clone()) }
+            let half = Deed { title: deed.title.clone(), together: true, steps: move turned }
+            if undo { rest.steps.reverse(); half.steps.reverse(); h.done.push(move rest); h.undone.push(move half) }
+            else { h.undone.push(move rest); h.done.push(move half) }
+            out.notice = "Couldn’t finish. Some files still have temporary names."
+        }
+        let _ = save_history(store, mut h)
+        return move out
+    }
+    if undo { turned.reverse() }
+    // Redoing a move between disks could bin the original without its copy, so that isn't offered.
+    if !turned.is_empty() && !(undo && paired) {
+        let next = Deed { title: deed.title.clone(), steps: move turned, together: deed.together }
+        if undo { h.undone.push(move next) } else { h.done.push(move next) }
+    }
+    let _ = save_history(store, mut h)
+    if good == total && undo && deed.beyond > 0 {
+        out.problem = true
+        out.notice = "Undid ${deed.title}, except for ${count_of(deed.beyond)} in that disk’s Trash. Use Finder to put ${if deed.beyond == 1 { "it" } else { "them" }} back."
+    } else if good == total { out.notice = "$word ${deed.title}" }
+    else {
+        out.problem = true
+        let why = if total - good == 1 { "An item was moved or changed since, so it was left alone." } else { "Some items were moved or changed since, so they were left alone." }
+        out.notice = if good == 0 { "Couldn’t $verb ${deed.title}. $why" } else { "$word $good of $total. $why" }
+    }
+    move out
+}
+
+/// Why a set of new names can't be used, or empty when it can. `homes` are the folders they are in, and
+/// `taken` holds lowercase "folder/name" for items that stay put.
+priv fn names_problem(names: Vec<str>, homes: Vec<str>, taken: Set<str>) -> str {
+    let seen: Set<str> = Set.new()
+    for i in 0..names.len() {
+        let n = names[i]
+        if !valid_name(n) { return if n.is_empty() { "A name can’t be empty." } else { "“$n” can’t be used as a name." } }
+        let low = std.text.lower("${homes[i]}/$n")
+        if taken.contains(low) { return "“$n” already exists here." }
+        if !seen.insert(low) { return "Two items would both be called “$n”." }
+    }
+    ""
+}
+
+priv fn tracked(from: str, to: str, id: str, mut deed: Deed) -> bool needs { Darwin, std.sys.Fs } {
+    let now = relocate(from, to, id)
+    if now.is_empty() { return false }
+    deed.steps.push(Step { from: from.clone(), to: to.clone(), identity: move now })
+    true
+}
+
+/// Renames a group as one undoable change. Names may be swapped within the group.
+priv fn rename_many(paths: Vec<str>, ids: Vec<str>, names: Vec<str>, mut h: History, store: str) -> Outcome needs { Darwin, std.sys.Fs } {
+    if paths.len() != names.len() { return failed("Couldn’t rename those.") }
+    for n in names { if !valid_name(n) { return failed("That name can’t be used.") } }
+    let sources: Set<str> = Set.new()
+    let now: Vec<str> = []
+    // Deepest first, so renaming a folder never moves something still waiting inside it.
+    let order: Vec<(u64, str, u64)> = []
+    for i in 0..paths.len() {
+        let _ = sources.insert(std.text.lower(paths[i]))
+        now.push(still(paths[i], ids, i))
+        if now[i].is_empty() { return failed("“${leaf(paths[i])}” was moved or replaced, so nothing was renamed.") }
+        order.push((paths[i].split("/").len(), folder_of(paths[i]), i))
+    }
+    for i in 0..paths.len() {
+        let to = std.path.join(folder_of(paths[i]), names[i])
+        if std.text.lower(to) == std.text.lower(paths[i]) { continue }
+        if !sources.contains(std.text.lower(to)) && !identity_of(to).is_empty() { return failed("“${names[i]}” already exists here.") }
+    }
+    order.sort_by(|a, b| b.0.cmp(a.0).then(std.text.cmp(a.1, b.1)).then(a.2.cmp(b.2)))
+    let deed = Deed { title: "Rename ${count_of(paths.len())}", together: true }
+    let out = Outcome {}
+    // Every step is recorded, so undo walks back through the temporary names too.
+    let ok = true
+    let start: u64 = 0
+    while ok && start < order.len() {
+        // One folder at a time.
+        let dir = order[start].1.clone()
+        let end = start
+        let swap = false
+        while end < order.len() && order[end].1 == dir {
+            let i = order[end].2
+            let to = std.text.lower(std.path.join(dir, names[i]))
+            if to != std.text.lower(paths[i]) && sources.contains(to) { swap = true }
+            end += 1
+        }
+        let at: Vec<str> = []
+        for k in start..end {
+            let i = order[k].2
+            let from = paths[i].clone()
+            if ok && swap && leaf(from) != names[i] {
+                let temp = std.path.join(dir, free_name(dir, "Renaming ${i + 1}", ""))
+                if tracked(from, temp, now[i], mut deed) { now[i] = deed.steps[deed.steps.len() - 1].identity.clone(); from = move temp } else { ok = false }
+            }
+            at.push(move from)
+        }
+        for k in start..end {
+            let i = order[k].2
+            if !ok { break }
+            if leaf(at[k - start]) == names[i] { continue }
+            let to = std.path.join(dir, names[i])
+            if tracked(at[k - start], to, now[i], mut deed) { out.select.push(move to) } else { ok = false }
+        }
+        start = end
+    }
+    if !ok {
+        // Put everything back, so a group is never left half renamed.
+        while deed.steps.len() > 0 {
+            let s = deed.steps[deed.steps.len() - 1].clone()
+            if relocate(s.to, s.from, s.identity).is_empty() { break }
+            let _ = try deed.steps.pop()
+        }
+        if deed.steps.is_empty() { return failed("Couldn’t rename those. Nothing was changed.") }
+        // Something is in the way. Keep the remaining steps, so Undo can finish the job later.
+        let stuck = failed("Couldn’t finish renaming. Choose Undo to put the old names back.")
+        record(mut h, move deed, store, mut stuck)
+        return move stuck
+    }
+    out.notice = "Renamed ${count_of(out.select.len())}"
+    record(mut h, move deed, store, mut out)
+    move out
+}

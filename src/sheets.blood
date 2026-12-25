@@ -1,0 +1,295 @@
+namespace vein
+
+/// The dimmed window and centred card behind every question.
+priv fn sheet(mut v: ui.View<Msg>, key: str, wide: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.stack(key, ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(rgb(0x0a0809).with_alpha(0.5)), fade_enter: true, transition: .Curve(ui.motion.LEAD.enter) }) }) { mut v =>
+        v.col("frame", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.num.max(v.vp().h * 0.16, 16.0), left: 16.0, right: 16.0 } }) { mut v =>
+            let style = v.style(ui.Style {
+                overlay: true, bg: .Some(rgb(0x231e1f)), border: .Some(rgb(0x433a3b)), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(20.0)
+                shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: -8.0, transition: .Curve(ui.motion.SWIFT.enter)
+            })
+            v.col("card", ui.Box { max_w: wide, gap: 12.0, style }) { mut v => v.key(.Escape, ui.Mods {}, .Escape); body(mut v) }
+        }
+    }
+}
+
+priv fn clash_side(s: State, mut v: ui.View<Msg>, key: str, title: str, path: str, folder: bool, bytes: u64, modified: i64, zone: i64, newer: bool, larger: bool) {
+    let kind = file_kind(leaf(path), if folder || bytes == UNKNOWN { .Dir } else { .File })
+    v.row(key, ui.Box { h: .Fixed(92.0), align: .Center, gap: 12.0, pad: ui.Insets.all(10.0), style: v.style(ui.Style { radius: 9.0, bg: .Some(rgb(0x1a1718)), border: .Some(rgb(LINE)), border_w: 1.0, clip_children: true }) }) { mut v =>
+        v.col("pic", ui.Box { w: .Fixed(72.0), h: .Fixed(72.0), align: .Center, justify: .Center }) { mut v =>
+            if s.pics.lookup("C$modified:$path") is .Some(p) {
+                if p.image != 0 {
+                    let k = std.num.min(std.num.min(72.0 / p.w, 72.0 / p.h), 1.0)
+                    v.image_styled("image", ui.Size { w: p.w * k, h: p.h * k }, ui.ImageId { raw: p.image }, v.style(ui.Style { radius: 4.0, fade_enter: true, overlay: true }))
+                    return
+                }
+            }
+            v.system_symbol("icon", icon_of(kind), 44.0, 36.0, 1, .Color { color: rgb(if kind == "Folder" { RED } else { 0x857b7c }) })
+        }
+        v.col("facts", ui.Box { gap: 3.0 }) { mut v =>
+            v.text("title", title, ink(mut v, SOFT, CAPTION, ui.FACE_SEMIBOLD))
+            if bytes != UNKNOWN { v.text("size", "${size_text(bytes)}${if larger { ", larger" } else { "" }}", ink(mut v, if larger { INK } else { SOFT }, DETAIL, if larger { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })) }
+            v.text("date", date_text(modified, zone, s.today), ink(mut v, if newer { INK } else { SOFT }, DETAIL, if newer { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+            if newer { v.text("newer", "Newer", ink(mut v, RED_TEXT, CAPTION, ui.FACE_SEMIBOLD)) }
+        }
+    }
+}
+
+/// Two things want one name. Both are shown, and nothing has been touched yet.
+priv fn clash_sheet(s: State, mut v: ui.View<Msg>) {
+    if s.tangles.is_empty() { return }
+    sheet(mut v, "clash", 580.0) { mut v => clash_body(s, mut v) }
+}
+
+priv fn clash_body(s: State, mut v: ui.View<Msg>) {
+    let t = s.tangles[0]
+    let c = t.list[0]
+    let left: u64 = 0
+    for o in t.list { if alike(c, o) { left += 1 } }
+    // A label about times has to agree with the times shown.
+    let apart = date_text(c.modified, c.zone, s.today) != date_text(c.there_modified, c.there_zone, s.today)
+    let copy = if t.op is .Transfer { copy, .. } { copy } else { true }
+    let main = if c.folders { "merge" } else if c.same { "skip" } else { "both" }
+    v.key(.Enter, ui.Mods {}, .Settle(main.clone()))
+    v.text("title", fit(mut v, "“${display_name(leaf(c.path))}” is already in ${display_name(title_of(s, folder_of(c.there)))}", 540.0, ui.Font.sized(TITLE, ui.FACE_SEMIBOLD)), ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
+    v.row("sides", ui.Box { h: .Fixed(92.0), gap: 10.0 }) { mut v =>
+        clash_side(s, mut v, "there", "Already there", c.there, c.folders, c.there_bytes, c.there_modified, c.there_zone, apart && c.there_modified > c.modified, !c.folders && c.there_bytes != UNKNOWN && c.there_bytes > c.bytes)
+        clash_side(s, mut v, "here", if copy { "Copying in" } else { "Moving in" }, c.path, c.folders, c.bytes, c.modified, c.zone, apart && c.modified > c.there_modified, !c.folders && c.bytes != UNKNOWN && c.bytes > c.there_bytes)
+    }
+    v.text("note", if c.folders { "Merge combines them and overwrites nothing. If two files differ, both are kept.${if c.far || c.away { " Undo can’t reverse a Replace here." } else { "" }}" } else if c.mixed && !c.far && !c.away { "One is a folder and the other isn’t. Replace moves the old one to the Trash." } else if c.same { "These two files are exactly the same." } else if c.far { "Replace moves the old one to that disk’s Trash. This can’t be undone in Vein." } else if c.away { "Replace moves the old one to the Trash. Between disks only Put Back can return it." } else { "Replace moves the old one to the Trash. Undo brings it back." }, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+    v.row("foot", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0 }) { mut v =>
+        if left > 1 {
+            v.row("all", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 7.0 }) { mut v =>
+                let box = v.style(ui.Style { radius: 4.0, bg: .Some(rgb(if s.clash_all { RED_FILL } else { 0x191617 })), border: .Some(rgb(if s.clash_all { RED } else { 0x4d4445 })), border_w: 1.0 })
+                v.row("box", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: box }) { mut v => if s.clash_all { symbol(mut v, "tick", "checkmark", 9.0, 0xffffff) } }
+                v.text("label", "For all $left ${if c.folders { "folders" } else { "files" }}", ink(mut v, INK, DETAIL, ui.FACE_REGULAR))
+            }
+            v.on_click(.SettleAll(!s.clash_all))
+            v.describe(if s.clash_all { ui.SELECTED } else { 0 }, "Do this for all of them")
+        }
+        v.space()
+        button(mut v, "cancel", "Cancel", false, true, .Escape)
+        for how in ["skip", "replace", "both", "merge"] {
+            if how == "merge" && !c.folders || how == main { continue }
+            button(mut v, how, settle_label(how), false, true, .Settle(how.clone()))
+        }
+        button(mut v, "main", settle_label(main), true, true, .Settle(main.clone()))
+    }
+}
+priv fn settle_label(how: str) -> str { match how { "skip" => "Skip", "replace" => "Replace", "merge" => "Merge", _ => "Keep Both" } }
+
+/// The one thing Vein can't undo, so it always asks.
+priv fn delete_sheet(s: State, mut v: ui.View<Msg>) {
+    if s.doomed.is_empty() { return }
+    sheet(mut v, "delete", 420.0) { mut v =>
+        let one = s.doomed.len() == 1
+        v.text("title", fit(mut v, if one { "Delete “${display_name(leaf(s.doomed[0]))}” forever?" } else { "Delete ${grouped(s.doomed.len())} items forever?" }, 380.0, ui.Font.sized(TITLE, ui.FACE_SEMIBOLD)), ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
+        v.text("note", if one { "It will be gone for good. This can’t be undone." } else { "They will be gone for good. This can’t be undone." }, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+        v.row("foot", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0 }) { mut v =>
+            v.space()
+            button(mut v, "cancel", "Cancel", false, true, .Escape)
+            button(mut v, "go", "Delete Forever", true, true, .DeleteGo)
+        }
+    }
+}
+
+/// Explains why the Trash looks short, with a way to fix it.
+priv fn trash_strip(s: State, mut v: ui.View<Msg>, width: f32) {
+    if !in_trash(s) { return }
+    v.row("trash-strip", ui.Box { h: .Fixed(TRASH_H), align: .Center, gap: 8.0, pad: ui.Insets { left: 16.0, right: 12.0 }, style: v.style(ui.Style { bg: .Some(rgb(0x1d181a)) }) }) { mut v =>
+        let text = if s.locked { if width > 700.0 { "Showing what Vein put here. macOS hides the rest until Vein has Full Disk Access." } else { "Showing what Vein put here." } } else { "Things here still take up space until you delete them." }
+        v.text("text", text, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+        v.space()
+        if s.locked {
+            button(mut v, "finder", "Open in Finder", false, true, .OpenTrash)
+            button(mut v, "allow", "Allow…", false, true, .Privacy)
+        } else { button(mut v, "empty", "Empty Trash…", false, can_empty(s), .EmptyTrash) }
+        if s.picks > 0 { button(mut v, "back", "Put Back", true, true, .PutBack) }
+    }
+}
+priv const TRASH_H: f32 = 44.0
+
+/// A vial that fills as files arrive. The bright edge is where the work is happening.
+priv fn progress(s: State, mut v: ui.View<Msg>) {
+    if !flowing(s) { return }
+    let f = s.flow
+    let wide = std.num.min(v.vp().w - 48.0, 420.0)
+    let tall: f32 = 48.0
+    let level = if f.total > 0 { v.spring("level", std.num.min((f.done.to_f64() / f.total.to_f64()).to_f32(), 1.0), ui.motion.REFLOW) } else { 0.0 }
+    v.col("progress", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: FOOT + 16.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        let glass = v.style(ui.Style {
+            overlay: true, corners: .Capsule, bg: .Some(rgb(0x1a0d10).with_alpha(0.86)), border: .Some(rgb(0x8f2a3a)), border_w: 1.0, clip_children: true, frost: 0.6
+            shadow_blur: 26.0, shadow_dy: 8.0, shadow_alpha: 0.5, fade_enter: true, fade_exit: true, enter_dy: 14.0, transition: .Curve(ui.motion.POP.enter)
+        })
+        v.stack("vial", ui.Box { w: .Fixed(wide), h: .Fixed(tall), style: glass }) { mut v =>
+            v.canvas_styled("liquid", ui.Size { w: wide, h: tall }, v.style(ui.Style { overlay: true })) { mut c, _t => let t = (c.t_ns / 1_000_000 % 600_000).to_f32() / 1000.0; liquid(mut c, wide, tall, level, f.total == 0, t) }
+            v.row("words", ui.Box { h: .Fill, align: .Center, gap: 10.0, pad: ui.Insets { left: 20.0, right: 9.0 } }) { mut v =>
+                v.col("text", ui.Box { h: .Fill, justify: .Center, gap: 1.0 }) { mut v =>
+                    let first = if f.total > 0 { "${s.doing} ${size_text(f.done)} of ${size_text(f.total)}" } else if f.items > 0 { "${s.doing} ${grouped(f.items)} items" } else { "${s.doing}…" }
+                    v.text_box("first", first, .Fill, .Fixed(17.0), ink(mut v, 0xffffff, BODY, ui.FACE_MEDIUM))
+                    let rest = pace(f)
+                    if !rest.is_empty() { v.text_box("second", rest, .Fill, .Fixed(14.0), v.style(ui.Style { font: ui.Font.sized(CAPTION, ui.FACE_REGULAR), color: .Some(rgb(0xffffff).with_alpha(0.72)) })) }
+                }
+                if s.doing == "Copying" || s.doing == "Moving" {
+                    v.row("stop", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: v.style(ui.Style { corners: .Circle, bg: .Some(rgb(0x000000).with_alpha(0.32)), hover_bg: .Some(rgb(0x000000).with_alpha(0.6)) }) }) { mut v => symbol(mut v, "x", "xmark", 11.0, 0xffffff) }
+                    v.on_click(.Stop)
+                    v.describe(0, "Cancel")
+                }
+            }
+        }
+    }
+}
+
+/// "410 MB per second, 12 seconds left".
+priv fn pace(f: Flow) -> str {
+    if f.total > 0 && f.done >= f.total { return "Finishing…" }
+    if f.total == 0 || f.rate < 1000 { return "" }
+    let left = (f.total - std.num.min(f.done, f.total)) / f.rate
+    let time = if left < 2 { "almost done" } else if left < 90 { "$left seconds left" } else if left < 5400 { "about ${(left + 30) / 60} minutes left" } else { "about ${(left + 1800) / 3600} hours left" }
+    "${size_text(f.rate)} per second, $time"
+}
+
+priv fn ripple(y: f32, t: f32) -> f32 { 4.5 * (y * 5.0 + t * 4.2).sin() + 2.5 * (y * 11.0 - t * 6.1).sin() }
+
+priv fn liquid(mut c: ui.canvas.Ctx, w: f32, h: f32, level: f32, loose: bool, t: f32) {
+    let bands: u64 = 20
+    // With nothing to measure against, the liquid rocks back and forth.
+    let front = if loose { w * (0.5 + 0.32 * (t * 1.3).sin()) } else { w * level }
+    let swell: f32 = if level > 0.985 { 0.0 } else { 1.0 }
+    let dark = rgb(0x5b0f1d)
+    let body = rgb(0xb81c33)
+    let hot = rgb(0xff4d62)
+    for k in 0..bands {
+        let y0 = k.to_f32() * h / bands.to_f32()
+        let y1 = (k + 1).to_f32() * h / bands.to_f32()
+        let a = std.num.max(front + ripple(y0 / h, t) * swell, 0.0)
+        let b = std.num.max(front + ripple(y1 / h, t) * swell, 0.0)
+        let mid_a = std.num.max(a - 60.0, 0.0)
+        let mid_b = std.num.max(b - 60.0, 0.0)
+        c.tri(ui.canvas.Pt.new(0.0, y0), ui.canvas.Pt.new(mid_a, y0), ui.canvas.Pt.new(0.0, y1), dark, body, dark, 0)
+        c.tri(ui.canvas.Pt.new(mid_a, y0), ui.canvas.Pt.new(mid_b, y1), ui.canvas.Pt.new(0.0, y1), body, body, dark, 0)
+        c.tri(ui.canvas.Pt.new(mid_a, y0), ui.canvas.Pt.new(a, y0), ui.canvas.Pt.new(mid_b, y1), body, hot, body, 0)
+        c.tri(ui.canvas.Pt.new(a, y0), ui.canvas.Pt.new(b, y1), ui.canvas.Pt.new(mid_b, y1), hot, hot, body, 0)
+        c.line(ui.canvas.Pt.new(a, y0), ui.canvas.Pt.new(b, y1), ui.canvas.StrokeStyle { width: 2.0, ..ui.canvas.StrokeStyle.plain(rgb(0xffa3ae)) })
+        c.line(ui.canvas.Pt.new(a, y0), ui.canvas.Pt.new(b, y1), ui.canvas.StrokeStyle { width: 14.0, ..ui.canvas.StrokeStyle.plain(rgb(RED).with_alpha(0.10)) })
+    }
+    for n in 0..5u64 {
+        let k = n.to_f32()
+        let age = (t * (0.35 + k * 0.07) + k * 0.23) % 1.0
+        let x = front * (0.15 + 0.17 * k)
+        if front > 40.0 { c.arc(ui.canvas.Pt.new(x + 4.0 * (t * 2.0 + k).sin(), h * (1.05 - 1.1 * age)), 1.4 + k * 0.4, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 1.0, ..ui.canvas.StrokeStyle.plain(rgb(0xffb8c0).with_alpha(0.5 * (1.0 - age))) }) }
+    }
+}
+
+/// Rings and drops where files landed.
+priv fn splash_view(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    if s.splash_n == 0 { return }
+    let p = v.spring("splash-${s.splash_n}", if s.splashing { 0.0 } else { 1.0 }, ui.motion.DRIFT)
+    if p >= 0.995 { return }
+    v.canvas("splash", ui.Size { w, h }) { mut c, _t =>
+        let mid = ui.canvas.Pt.new(s.splash_x, s.splash_y)
+        let gone = 1.0 - p
+        for r in 0..3u64 {
+            let q = std.num.clamp(p * 1.35 - r.to_f32() * 0.16, 0.0, 1.0)
+            if q > 0.0 { c.arc(mid, 6.0 + 78.0 * q, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 0.6 + 3.4 * (1.0 - q), ..ui.canvas.StrokeStyle.plain(rgb(0xff4d62).with_alpha(0.7 * (1.0 - q))) }) }
+        }
+        for n in 0..16u64 {
+            let spin = wobble("drop $n")
+            let a = n.to_f32() * 0.3927 + spin * 0.5
+            let far = (34.0 + 58.0 * spin) * p
+            // Drops fly out, then gravity takes them.
+            let at = ui.canvas.Pt.new(mid.x + a.cos() * far, mid.y + a.sin() * far * 0.8 + 46.0 * p * p - 26.0 * p)
+            let dot = (2.0 + 4.5 * spin) * gone
+            if dot > 0.3 { c.arc(at, dot / 2.0, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: dot, ..ui.canvas.StrokeStyle.plain(rgb(RED).with_alpha(std.num.min(gone * 2.0, 1.0))) }) }
+        }
+    }
+}
+
+/// Kinds whose picture is only ever their icon. Those get a small card.
+priv fn faceless(e: Entry) -> bool { has_ext(["File", "Folder", "App", "Archive", "Audio"], e.kind) }
+
+priv fn peek_key(dir: str, e: Entry) -> str { "P${e.modified}:${std.path.join(dir, e.name)}" }
+
+/// Where the selected item is on screen, inside the file area, so Peek can grow out of it.
+priv fn seat(s: State, left: f32, top: f32) -> Tile {
+    let r = chosen(s)
+    if r == UNKNOWN || mapped(s.view) { return Tile { row: r, x: left + s.wide / 2.0 - 40.0, y: top + s.page / 2.0 - 30.0, w: 80.0, h: 60.0 } }
+    let across = lanes(s.view, s.wide)
+    let y = top + (r / across).to_f32() * line_h(s.view) - s.top
+    if s.view == "Grid" { Tile { row: r, x: left + EDGE + (r % across).to_f32() * cell_w(s.wide) + (cell_w(s.wide) - 108.0) / 2.0, y: y + 12.0, w: 108.0, h: 72.0 } }
+    else { Tile { row: r, x: left + 16.0, y, w: s.wide - 32.0, h: ROW } }
+}
+
+/// A large look at the selected file, without leaving the window. It grows out of the file and back into it.
+priv fn peek(s: State, mut v: ui.View<Msg>, left: f32, top: f32) {
+    let open = v.spring("peek", if s.peek && s.picks == 1 { 1.0 } else { 0.0 }, ui.motion.MORPH)
+    if open < 0.01 || s.picks != 1 { return }
+    let vp = v.vp()
+    let e = s.items[s.rows[chosen(s)]]
+    let key = peek_key(s.path, e)
+    let big = std.num.min(vp.w - 96.0, 920.0)
+    let room = vp.h - 132.0
+    let best = if s.pics.contains(key) { key.clone() } else if s.pics.contains(picture_key(s.path, e, true)) { picture_key(s.path, e, true) } else { picture_key(s.path, e, false) }
+    let pic: Option<Pic> = s.pics.lookup(best)
+    let reads = e.kind == "Text" || e.kind == "Code"
+    let w = if reads { std.num.min(big, 760.0) } else { 340.0 }
+    let h = if reads { std.num.min(room, 560.0) } else { 240.0 }
+    if pic is .Some(p) {
+        if p.image != 0 && p.w > 0.0 && p.h > 0.0 && !faceless(e) {
+            // Small pictures aren't blown up past twice their size, except while the full one is on its way.
+            let most: f32 = if s.pics.contains(key) { 1.0 } else { 20.0 }
+            let k = std.num.min(std.num.min(big / p.w, room / p.h), most)
+            w = std.num.max(p.w * k, 240.0)
+            h = std.num.max(p.h * k, 160.0)
+        }
+    }
+    let lines = if s.page_key == key { s.page_lines } else { [] }
+    let from = seat(s, left, top)
+    let to_x = (vp.w - w) / 2.0
+    let to_y = std.num.max((vp.h - h - 44.0) / 2.0, 12.0)
+    let ease = std.num.clamp(open, 0.0, 1.0)
+    let x = from.x + (to_x - from.x) * open
+    let y = from.y + (to_y - from.y) * open
+    let pw = std.num.max(from.w + (w - from.w) * open, 1.0)
+    let ph = std.num.max(from.h + (h - from.h) * open, 1.0)
+    v.stack("peek", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(rgb(0x080607).with_alpha(0.72 * ease)), frost: 0.7 * ease }) }) { mut v =>
+        if s.peek {
+            v.rect("shade", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+            v.on_click(.Peek)
+            v.decorative()
+        }
+        v.col("frame", pinned(x, y)) { mut v =>
+            let card = v.style(ui.Style { overlay: true, bg: .Some(rgb(0x1c1819)), radius: 6.0 + 4.0 * ease, border: .Some(rgb(0x433a3b)), border_w: 1.0, clip_children: true, opacity: std.num.min(open * 3.0, 1.0), shadow_blur: 50.0, shadow_dy: 18.0, shadow_alpha: 0.6 * ease })
+            v.col("card", ui.Box { w: .Fixed(pw), h: .Fixed(ph), align: .Center, justify: .Center, style: card }) { mut v =>
+                if pic is .Some(p) {
+                    if p.image != 0 { let k = std.num.min(pw / p.w, ph / p.h) * (if faceless(e) { 0.62 } else { 1.0 }); v.image_styled("image", ui.Size { w: p.w * k, h: p.h * k }, ui.ImageId { raw: p.image }, v.style(ui.Style { overlay: true })); return }
+                }
+                if !lines.is_empty() && ease > 0.6 {
+                    v.scroll("text", ui.Box { h: .Fill, pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
+                        let number = v.style(ui.Style { font: ui.Font.sized(CAPTION, ui.FACE_MONO), color: .Some(rgb(0x5d5556)), text_align: .Some(.Right) })
+                        let words = ink(mut v, 0xe6dfdf, DETAIL, ui.FACE_MONO)
+                        for i in 0..lines.len() {
+                            v.row_ix(i, ui.Box { h: .Fixed(18.0), align: .Center, gap: 14.0 }) { mut v =>
+                                v.text_box("n", "${i + 1}", .Fixed(28.0), .Fixed(15.0), number)
+                                v.text_box("line", lines[i], .Fill, .Fixed(16.0), words)
+                            }
+                        }
+                    }
+                    return
+                }
+                v.system_symbol("icon", icon_of(e.kind), 104.0, 88.0, 1, .Color { color: rgb(if e.folder { RED } else { 0x857b7c }).with_alpha(ease) })
+            }
+        }
+        if ease > 0.7 {
+            v.col("about", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: to_y + h + 12.0 } }) { mut v =>
+                let bar = v.style(ui.Style { overlay: true, corners: .Capsule, bg: .Some(rgb(0x231e1f).with_alpha(0.92)), border: .Some(rgb(0x433a3b)), border_w: 1.0, opacity: (ease - 0.7) / 0.3 })
+                v.row("bar", ui.Box { w: .Hug, h: .Fixed(38.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 16.0, right: 5.0 }, style: bar }) { mut v =>
+                    v.text("name", fit(mut v, display_name(leaf(e.name)), 280.0, ui.Font.sized(BODY, ui.FACE_MEDIUM)), ink(mut v, INK, BODY, ui.FACE_MEDIUM))
+                    v.text("size", if e.bytes == UNKNOWN { e.kind.clone() } else { size_text(e.bytes) }, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+                    if !e.folder { button(mut v, "look", if e.kind == "Video" || e.kind == "Audio" { "Play" } else { "Quick Look" }, false, true, .Preview) }
+                    button(mut v, "open", "Open", true, true, .Open)
+                }
+            }
+        }
+    }
+}

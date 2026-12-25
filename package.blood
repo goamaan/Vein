@@ -3,6 +3,25 @@ Package {
     version: "0.1.0"
     toolchain: "0.0.22"
     entry: "vein.main"
-    ffi: .Some { value: Ffi { symbols: ["renamex_np"] } }
+    src: "src"
+    ffi: .Some { value: Ffi {
+        symbols: [
+            "renamex_np", "copyfile_state_alloc", "copyfile_state_free", "copyfile_state_set", "copyfile_state_get", "OSAtomicAdd64Barrier", "calloc", "free", "listxattr", "getxattr", "rmdir",
+            "copyfile", "getattrlistbulk", "lchflags", "opendir", "dirfd", "closedir", "statfs", "CFRelease",
+            "CFURLCreateFromFileSystemRepresentation", "CGBitmapContextCreate", "CGColorSpaceCreateDeviceRGB",
+            "CGContextDrawImage", "CGImageGetHeight", "CGImageGetWidth", "NSApplication", "NSDraggingItem",
+            "NSFilenamesPboardType", "NSMutableArray", "NSPasteboard", "NSString", "NSURL", "NSWorkspace",
+            "QLThumbnailImageCreate", "UTF8String", "addObject:", "alloc", "array", "autorelease",
+            "beginDraggingSessionWithItems:event:source:", "blood_ui_post_event", "changeCount", "class_addMethod",
+            "clearContents", "contentView", "convertPoint:fromView:", "count", "currentEvent", "draggingLocation",
+            "draggingSource", "draggingSourceOperationMask", "fileURLWithPath:", "iconForFile:",
+            "initWithPasteboardWriter:", "isKindOfClass:", "locationInWindow", "objc_autoreleasePoolPop",
+            "objc_autoreleasePoolPush", "objc_getClass", "objectAtIndex:", "pasteboardWithName:",
+            "propertyListForType:", "registerForDraggedTypes:", "sel_registerName", "setDraggingFrame:contents:",
+            "setPropertyList:forType:", "sharedApplication", "sharedWorkspace", "shellHandle",
+            "stringWithUTF8String:", "subviews", "type", "vein_*", "windows"
+        ]
+        macos: Link { frameworks: ["AppKit", "CoreGraphics", "QuickLook"] }
+    } }
     deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
 }

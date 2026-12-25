@@ -1,0 +1,300 @@
+namespace vein
+
+// The Veins view: the open folder is the heart, its largest contents branch out from it, and each branch
+// is as thick as the space it takes.
+
+priv const LIMBS: u64 = 14
+
+/// One of the open folder's own items, with the slice of the circle it gets.
+@derive(Copy)
+priv struct Limb { row: u64, angle: f32, span: f32, share: f32 }
+priv struct Node { row: u64, level: u64, path: str, name: str, bytes: u64, count: u64, folder: bool, share: f32, x: f32, y: f32, px: f32, py: f32, cx: f32, cy: f32 }
+
+/// The largest items share the circle, in name order so they stay put while sizes come in.
+priv fn limbs(s: State) -> Vec<Limb> {
+    if asks(s) { return [] }
+    let big: Vec<(u64, u64)> = []
+    for r in 0..s.rows.len() {
+        let e = s.items[s.rows[r]]
+        if e.found { continue }
+        // Folders still being counted hold a place.
+        let bytes = if e.bytes == UNKNOWN { if e.folder && s.sizing { 0 } else { continue } } else { e.bytes }
+        if big.len() == LIMBS && bytes <= big[LIMBS - 1].1 { continue }
+        big.push((r, bytes))
+        let i = big.len() - 1
+        while i > 0 && big[i].1 > big[i - 1].1 { let t = big[i]; let u = big[i - 1]; big[i] = u; big[i - 1] = t; i -= 1 }
+        if big.len() > LIMBS { let _ = try big.pop() }
+    }
+    big.sort_by(|a, b| natural(s.items[s.rows[a.0]].search, s.items[s.rows[b.0]].search))
+    let total: f32 = 0.0
+    for b in big { total += b.1.to_f32() }
+    let sum: f32 = 0.0
+    let sizes: Vec<f32> = []
+    for b in big {
+        let share = if total > 0.0 { b.1.to_f32() / total } else { 0.0 }
+        sizes.push(share)
+        sum += 0.35 + share.sqrt()
+    }
+    let out: Vec<Limb> = []
+    let at: f32 = -2.2
+    for k in 0..big.len() {
+        let span = (0.35 + sizes[k].sqrt()) / sum * 6.2831853
+        out.push(Limb { row: big[k].0, angle: at + span / 2.0, span, share: sizes[k] })
+        at += span
+    }
+    out
+}
+
+/// A steady little unevenness, so the branches look grown rather than ruled.
+priv fn wobble(text: str) -> f32 { (mix(7, text) % 1000).to_f32() / 1000.0 }
+
+priv fn nodes(from: Vec<Limb>, s: State, w: f32, h: f32) -> Vec<Node> {
+    let out: Vec<Node> = []
+    let mx = w / 2.0
+    let my = h / 2.0
+    let rx = std.num.max(mx - 74.0, 60.0)
+    let ry = std.num.max(my - 34.0, 60.0)
+    for l in from {
+        if l.row >= s.rows.len() { continue }
+        let e = s.items[s.rows[l.row]]
+        let path = std.path.join(s.path, e.name)
+        let far = 0.46 + 0.10 * wobble(e.name)
+        let c = l.angle.cos()
+        let n = l.angle.sin()
+        let x = mx + c * rx * far
+        let y = my + n * ry * far
+        let bend = l.angle - 0.32 + 0.64 * wobble(e.search)
+        let bytes = if e.bytes == UNKNOWN { 0 } else { e.bytes }
+        let kids: Vec<Twig> = if e.folder { if s.twigs.lookup(e.name) is .Some(t) { t.kids } else { [] } } else { [] }
+        let count: u64 = if s.twigs.lookup(e.name) is .Some(t) { t.count } else { 0 }
+        out.push(Node { row: l.row, level: 1, path: path.clone(), name: e.name.clone(), bytes, count, folder: e.folder, share: l.share, x, y, px: mx, py: my, cx: mx + bend.cos() * rx * far * 0.5, cy: my + bend.sin() * ry * far * 0.5 })
+        let whole = std.num.max(bytes, 1).to_f32()
+        for k in 0..kids.len() {
+            let t = kids[k]
+            let share = l.share * std.num.min(t.bytes.to_f32() / whole, 1.0)
+            let a = l.angle + ((k.to_f32() + 0.5) / kids.len().to_f32() - 0.5) * l.span * 0.92
+            let out2 = 0.76 + 0.08 * wobble(t.name)
+            let x2 = mx + a.cos() * rx * out2
+            let y2 = my + a.sin() * ry * out2
+            let sub = std.path.join(path, t.name)
+            out.push(Node { row: l.row, level: 2, path: sub.clone(), name: t.name.clone(), bytes: t.bytes, count: t.count, folder: t.folder, share, x: x2, y: y2, px: x, py: y, cx: x + (x - mx) * 0.28, cy: y + (y - my) * 0.28 })
+            for j in 0..std.num.min(t.kids.len(), 3) {
+                let u = t.kids[j]
+                let fan = l.span / kids.len().to_f32() * 0.9
+                let b = a + ((j.to_f32() + 0.5) / std.num.min(t.kids.len(), 3).to_f32() - 0.5) * fan
+                let out3 = 0.95 + 0.06 * wobble(u.name)
+                out.push(Node {
+                    row: l.row, level: 3, path: std.path.join(sub, u.name), name: u.name.clone(), bytes: u.bytes, count: u.count, folder: u.folder
+                    share: l.share * std.num.min(u.bytes.to_f32() / whole, 1.0), x: mx + b.cos() * rx * out3, y: my + b.sin() * ry * out3, px: x2, py: y2
+                    cx: x2 + (x2 - x) * 0.3, cy: y2 + (y2 - y) * 0.3
+                })
+            }
+        }
+    }
+    out
+}
+
+/// The item under a point, or none over empty space.
+priv fn node_at(s: State, x: f32, y: f32, w: f32, h: f32) -> Option<Node> {
+    let best: f32 = 22.0 * 22.0
+    let hit: Option<Node> = .None
+    for n in nodes(limbs(s), s, w, h) {
+        // Nearer levels are drawn larger, so they are easier to hit.
+        let ease: f32 = if n.level == 1 { 0.45 } else { 1.0 }
+        let d = ((n.x - x) * (n.x - x) + (n.y - y) * (n.y - y)) * ease
+        if d < best { best = d; hit = .Some(n.clone()) }
+    }
+    hit
+}
+
+priv fn vein_width(level: u64, share: f32) -> f32 { if level == 1 { 2.0 + 20.0 * share.sqrt() } else if level == 2 { 1.0 + 12.0 * share.sqrt() } else { 0.8 + 7.0 * share.sqrt() } }
+
+/// Whether the pointer is on this node's branch: the node itself, what leads to it, or what it leads to.
+priv fn on_branch(s: State, n: Node) -> bool {
+    if s.hover != n.row { return false }
+    s.twig.is_empty() || n.level == 1 || n.path == s.twig || n.path.starts_with("${s.twig}/") || s.twig.starts_with("${n.path}/")
+}
+
+/// Where the picture is looking from while it zooms.
+@derive(Copy)
+priv struct Camera { x: f32, y: f32, mx: f32, my: f32, size: f32 }
+priv fn Camera.at(c: Camera, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(c.x + (x - c.mx) * c.size, c.y + (y - c.my) * c.size) }
+
+priv fn veins_view(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let all = limbs(s)
+    let grown = v.spring("bloom-${s.path}", if s.blooming { 0.0 } else { 1.0 }, ui.motion.DRIFT)
+    if all.is_empty() { uncounted(s, mut v); return }
+    // Each branch glides to its new place as sizes come in.
+    for l in mut all {
+        let name = s.items[s.rows[l.row]].name
+        l.angle = v.spring("angle-${s.path}/$name", l.angle, ui.motion.REFLOW)
+        l.span = v.spring("span-${s.path}/$name", l.span, ui.motion.REFLOW)
+        l.share = v.spring("share-${s.path}/$name", l.share, ui.motion.REFLOW)
+    }
+    let list = nodes(all, s, w, h)
+    // A dive starts where the folder was, a rise starts from just beyond the edges.
+    let from_x = if s.dive.rising { w / 2.0 } else { s.dive.x * w }
+    let from_y = if s.dive.rising { h / 2.0 } else { s.dive.y * h }
+    let size: f32 = if s.dive.rising { 2.2 - 1.2 * grown } else { 0.08 + 0.92 * grown }
+    let hx = from_x + (w / 2.0 - from_x) * grown
+    let hy = from_y + (h / 2.0 - from_y) * grown
+    let cam = Camera { x: hx, y: hy, mx: w / 2.0, my: h / 2.0, size }
+    let busy = s.growing > 0
+    v.stack("vessels", ui.Box { h: .Fill, style: v.style(ui.Style { opacity: std.num.min(grown * 3.0, 1.0) }) }) { mut v =>
+        // The far branches first, so thicker ones lie over them. A canvas holds a limited number of strokes,
+        // so each takes a handful of branches.
+        let batch: Vec<Node> = []
+        let put: u64 = 0
+        for back in 0..3u64 {
+            let level = 3 - back
+            if level == 1 { v.canvas("glow", ui.Size { w, h }) { mut c, _t => heart_glow(mut c, cam, busy, grown) } }
+            for n in list {
+                if n.level != level { continue }
+                batch.push(n.clone())
+                if batch.len() == 24 { put += 1; vessels(s, mut v, put, batch, cam, w, h, grown, busy); batch.clear() }
+            }
+            if !batch.is_empty() { put += 1; vessels(s, mut v, put, batch, cam, w, h, grown, busy); batch.clear() }
+        }
+        if grown > 0.55 { vein_labels(s, mut v, list, w, h, std.num.clamp((grown - 0.55) * 2.6, 0.0, 1.0)) }
+        heart(s, mut v, hx, hy, w, h, size)
+    }
+}
+
+/// Light that falls off around the heart. It breathes while something is being counted.
+priv fn heart_glow(mut c: ui.canvas.Ctx, cam: Camera, busy: bool, grown: f32) {
+    let mid = cam.at(cam.mx, cam.my)
+    // Stacked discs, each a little smaller. Rings would show seams.
+    for ring in 0..26u64 {
+        let k = ring.to_f32()
+        let r = (48.0 + 3.0 * k + 0.13 * k * k) * cam.size
+        let ink = rgb(RED).with_alpha((0.002 + 0.011 * (1.0 - k / 26.0)) * grown)
+        c.arc(mid, r / 2.0, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: r, drift: if busy { .Breathe { period_ns: 1_300_000_000, low: 0.3 } } else { .Still }, ..ui.canvas.StrokeStyle.plain(ink) })
+    }
+}
+
+priv fn vessels(s: State, mut v: ui.View<Msg>, put: u64, batch: Vec<Node>, cam: Camera, w: f32, h: f32, grown: f32, busy: bool) {
+    v.canvas("vessels-$put", ui.Size { w, h }) { mut c, _t =>
+        for n in batch {
+            let end = std.num.clamp(grown * 1.9 - (n.level.to_f32() - 1.0) * 0.45, 0.0, 1.0)
+            if end <= 0.0 { continue }
+            let lit = on_branch(s, n)
+            let on = lit || (n.level == 1 && s.picked[s.rows[n.row]])
+            let fade: f32 = if s.hover != UNKNOWN && !lit { 0.35 } else { 1.0 }
+            let heat = std.num.min(n.share.sqrt() * 1.5, 1.0)
+            let ink = if on { rgb(0xff4258) } else if n.folder { ui.Color.mix_srgb(rgb(0x5e1420), rgb(0xd0243c), heat) } else { ui.Color.mix_srgb(rgb(0x463a3c), rgb(0x8a5a62), heat) }
+            let wide = vein_width(n.level, n.share) * std.num.max(cam.size, 0.3)
+            let a = cam.at(n.px, n.py)
+            let b = cam.at(n.cx, n.cy)
+            let e = cam.at(n.x, n.y)
+            let base = ui.canvas.StrokeStyle.plain(ink.with_alpha(fade))
+            // Several faint, widening strokes read as light rather than an outline.
+            if on || (n.level == 1 && n.folder) {
+                for g in 1..5u64 { c.quad_bezier(a, b, e, ui.canvas.StrokeStyle { width: wide + g.to_f32() * (if n.level == 1 { 6.0 } else if n.level == 2 { 4.0 } else { 2.5 }), ink: rgb(RED).with_alpha((if on { 0.075 } else { 0.012 + 0.03 * heat }) * fade), s1: end, caps: 1, ..base }) }
+            }
+            // Vessels narrow as they leave the heart.
+            if n.level < 3 && wide > 2.0 {
+                for q in 0..5u64 {
+                    let k = q.to_f32()
+                    if end <= k * 0.2 { break }
+                    c.quad_bezier(a, b, e, ui.canvas.StrokeStyle { width: wide * (1.22 - 0.11 * k), s0: std.num.max(k * 0.2 - 0.01, 0.0), s1: std.num.min((k + 1.0) * 0.2, end), ..base })
+                }
+            } else { c.quad_bezier(a, b, e, ui.canvas.StrokeStyle { width: wide, s1: end, ..base }) }
+            if end < 1.0 { continue }
+            // Blood only moves while something is being counted, or along the branch you point at.
+            if n.folder && ((lit && s.rested != s.stir) || busy) {
+                let period = 1_300_000_000 + (wobble(n.name) * 700_000_000.0).to_u64()
+                c.quad_bezier(a, b, e, ui.canvas.StrokeStyle { width: std.num.max(wide * 0.45, 1.2), ink: rgb(0xffb3bc).with_alpha(0.75), s1: 0.16, tail_feather_px: 16.0, caps: 1, drift: .Slide { period_ns: period }, ..base })
+            }
+            let dot: f32 = (if n.level == 1 { 5.0 + 9.0 * n.share.sqrt() } else if n.level == 2 { 3.0 + 6.0 * n.share.sqrt() } else { 2.0 + 4.0 * n.share.sqrt() }) * cam.size
+            let fill = if n.folder { rgb(if on { 0xff6072 } else { RED }) } else { rgb(if on { 0xffffff } else { 0xb3a7a8 }) }
+            // Dimmed dots must still hide the end of the line beneath them.
+            let solid = ui.Color.over_srgb(rgb(CANVAS), fill, fade)
+            c.arc(e, dot / 2.0, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: dot, ..ui.canvas.StrokeStyle.plain(solid) })
+        }
+    }
+}
+
+/// Places a box at a point in the picture.
+priv fn pinned(x: f32, y: f32) -> ui.Box { ui.Box { h: .Fill, pad: ui.Insets { left: std.num.max(x, 0.0), top: std.num.max(y, 0.0) } } }
+
+priv fn vein_labels(s: State, mut v: ui.View<Msg>, list: Vec<Node>, w: f32, h: f32, shown: f32) {
+    let font = ui.Font.sized(DETAIL, ui.FACE_MEDIUM)
+    let small = ui.Font.sized(CAPTION, ui.FACE_REGULAR)
+    let used: Vec<Tile> = [Tile { row: 0, x: w / 2.0 - 48.0, y: h / 2.0 - 48.0, w: 96.0, h: 96.0 }]
+    let put: u64 = 0
+    // The largest are named first, so they win when names would overlap.
+    let list = list.clone()
+    list.sort_by(|a, b| b.bytes.cmp(a.bytes))
+    for pass in 0..2u64 {
+        for n in list {
+            let lit = on_branch(s, n)
+            if (n.level == 1) != (pass == 0) { continue }
+            // Smaller things are named only under the pointer.
+            if n.level > 1 && !(n.path == s.twig || (n.level == 2 && (n.share > 0.035 || (lit && s.twig.is_empty())))) { continue }
+            let head = n.level == 1
+            let name = fit(mut v, display_name(leaf(n.name)), if head { 128.0 } else { 104.0 }, if head { font } else { small })
+            let size = if n.bytes == 0 && s.sizing { "…" } else { size_text(n.bytes) }
+            let line = if head { name.clone() } else { "$name  $size" }
+            let wide = std.num.max(v.measure_text(line, if head { font } else { small }), if head { v.measure_text(size, small) } else { 0.0 }) + 12.0
+            let tall: f32 = if head { 34.0 } else { 18.0 }
+            let right = n.x >= w / 2.0
+            let gap = 6.0 + 6.0 * n.share.sqrt()
+            let x = std.num.clamp(if right { n.x + gap } else { n.x - gap - wide }, 4.0, std.num.max(w - wide - 4.0, 4.0))
+            let y = std.num.clamp(n.y - tall / 2.0, 2.0, std.num.max(h - tall - 2.0, 2.0))
+            // Names never sit on top of each other or the heart. The one under the pointer always shows.
+            let must = lit && (head || n.path == s.twig)
+            let clash = for u in used { if x < u.x + u.w && u.x < x + wide && y < u.y + u.h && u.y < y + tall { break true } } else { false }
+            if clash && !must { continue }
+            used.push(Tile { row: n.row, x, y, w: wide, h: tall })
+            put += 1
+            v.col_ix(put, pinned(x, y)) { mut v =>
+                let faint = s.hover != UNKNOWN && !lit
+                let back = v.style(ui.Style { radius: 5.0, bg: .Some(rgb(CANVAS).with_alpha(if must { 0.96 } else { 0.86 })), opacity: shown * (if faint { 0.35 } else { 1.0 }) })
+                v.col("tag", ui.Box { w: .Fixed(wide), h: .Fixed(tall), justify: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
+                    v.text_box("name", line, .Fill, .Fixed(if head { 16.0 } else { 15.0 }), ink(mut v, if lit { 0xffffff } else if head { INK } else { SOFT }, if head { DETAIL } else { CAPTION }, if head { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+                    if head { v.text_box("size", size, .Fill, .Fixed(14.0), ink(mut v, if lit { RED_TEXT } else { FAINT }, CAPTION, ui.FACE_REGULAR)) }
+                }
+                if head { v.describe(ui.SELECTABLE | (if s.picked[s.rows[n.row]] { ui.SELECTED } else { 0 }), "${n.name}, $size") }
+            }
+        }
+    }
+}
+
+/// The open folder in the middle, with everything counted so far.
+priv fn heart(s: State, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, size: f32) {
+    let total: u64 = 0
+    for i in s.rows { if s.items[i].bytes != UNKNOWN { total += s.items[i].bytes } }
+    let r = 46.0 * std.num.min(size, 1.3)
+    if x < r || y < r || x > w || y > h { return }
+    let look = v.style(ui.Style {
+        corners: .Circle, gradient: .Some(ui.Gradient { from: rgb(0xe02a42), to: rgb(0x7d1124), vertical: true }), border: .Some(rgb(0xff6d7e).with_alpha(0.55)), border_w: 1.0, clip_children: true
+        shadow_blur: 26.0, shadow_dy: 4.0, shadow_alpha: 0.45
+    })
+    v.col("heart", pinned(x - r, y - r)) { mut v =>
+        v.col("disc", ui.Box { w: .Fixed(r * 2.0), h: .Fixed(r * 2.0), align: .Center, justify: .Center, style: look }) { mut v =>
+            if size < 0.8 { return }
+            let live = s.growing > 0 && s.seen > s.seen_from
+            v.text_box("size", size_text(total), .Fill, .Fixed(20.0), v.style(ui.Style { font: ui.Font.sized(TITLE, ui.FACE_SEMIBOLD), color: .Some(rgb(0xffffff)), text_align: .Some(.Center) }))
+            v.text_box("count", if live { grouped(s.seen - s.seen_from) } else { "${grouped(counted(s))} inside" }, .Fill, .Fixed(14.0), v.style(ui.Style { font: ui.Font.sized(CAPTION, ui.FACE_REGULAR), color: .Some(rgb(0xffffff).with_alpha(0.8)), text_align: .Some(.Center) }))
+        }
+    }
+}
+
+/// Everything below the open folder, as far as it has been followed.
+priv fn counted(s: State) -> u64 {
+    let n = s.rows.len()
+    s.twigs.for_each() { _k, t => n += t.count }
+    n
+}
+
+/// Shown in the picture views when there is nothing to draw yet.
+priv fn uncounted(s: State, mut v: ui.View<Msg>) {
+    v.col("waiting", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+        if sensitive(s) && s.allowed != s.path {
+            v.text("title", if s.path == "/" { "Count the whole disk?" } else { "Count everything in ${title_of(s, s.path)}?" }, ink(mut v, INK, TITLE, ui.FACE_MEDIUM))
+            v.text("why", "macOS may ask whether Vein can look in Desktop, Documents and a few others.", ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+            v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
+            button(mut v, "go", "Count It", true, true, .Count)
+        } else { v.text("text", if s.sizing { "Counting sizes…" } else { "Nothing here takes up space." }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
+    }
+}

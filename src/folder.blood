@@ -1,0 +1,384 @@
+namespace vein
+
+// Direct macOS calls, all safe to use from any thread. Listing in bulk avoids one metadata
+priv shareable extern service Darwin {
+    fn renamex_np(from: std.ffi.CStr, to: std.ffi.CStr, flags: u32) -> i32 fails { std.os.Errno } = "renamex_np"
+    fn lchflags(path: std.ffi.CStr, flags: u32) -> i32 fails { std.os.Errno } = "lchflags"
+    fn copyfile(from: std.ffi.CStr, to: std.ffi.CStr, state: u64, flags: u32) -> i32 fails { std.os.Errno } = "copyfile"
+    fn getattrlistbulk(fd: i32, @ptr attrs: [u8], mut into: [u8], options: u64) -> i32 fails { std.os.Errno } = "getattrlistbulk"
+    fn listxattr(path: std.ffi.CStr, mut into: [u8], options: i32) -> i64 fails { std.os.Errno } = "listxattr"
+    fn getxattr(path: std.ffi.CStr, name: std.ffi.CStr, mut into: [u8], at: u32, options: i32) -> i64 fails { std.os.Errno } = "getxattr"
+    fn rmdir(path: std.ffi.CStr) -> i32 fails { std.os.Errno } = "rmdir"
+    fn opendir(path: std.ffi.CStr) -> u64 = "opendir"
+    fn dirfd(dir: u64) -> i32 = "dirfd"
+    fn closedir(dir: u64) -> i32 = "closedir"
+    fn copy_state() -> u64 = "copyfile_state_alloc"
+    fn copy_state_free(state: u64) -> i32 = "copyfile_state_free"
+    fn copy_call(state: u64, what: u32, step: std.ffi.CFn<fn(i32, i32, u64, Option<std.ffi.CStr>, Option<std.ffi.CStr>, u64) -> i32>) -> i32 = "copyfile_state_set"
+    fn copy_with(state: u64, what: u32, value: u64) -> i32 = "copyfile_state_set"
+    fn copy_get(state: u64, what: u32, @ptr mut into: [u8]) -> i32 = "copyfile_state_get"
+    @c_symbol("vein_copy_step") fn copy_step_cb() -> std.ffi.CFn<fn(i32, i32, u64, Option<std.ffi.CStr>, Option<std.ffi.CStr>, u64) -> i32>
+    fn atomic_add(n: i64, at: u64) -> i64 = "OSAtomicAdd64Barrier"
+    fn blank(count: u64, size: u64) -> u64 = "calloc"
+    fn give_up(at: u64) = "free"
+    fn statfs(path: std.ffi.CStr, @ptr mut into: [u8]) -> i32 fails { std.os.Errno } = "statfs"
+}
+
+priv const UNKNOWN: u64 = 0xffff_ffff_ffff_ffff
+
+priv struct Entry {
+    name: str
+    /// Lowercase name, for searching and sorting.
+    search: str = ""
+    kind: str = "File"
+    /// Size in bytes. Folders stay UNKNOWN until counted.
+    bytes: u64 = 0
+    modified: i64 = 0
+    /// Local time offset on the day it changed, so older dates respect daylight saving.
+    zone: i64 = 0
+    folder: bool = false
+    /// Device and inode. It survives renames and edits in place.
+    identity: str = ""
+    /// Came from searching inside this folder. Its name is then a path below the open folder.
+    found: bool = false
+    /// The text around a match inside the file.
+    note: str = ""
+}
+
+priv fn has_ext(values: [str], ext: str) -> bool {
+    for value in values { if value == ext { return true } }
+    false
+}
+
+priv fn file_kind(name: str, kind: std.sys.FileKind) -> str {
+    if kind is .Symlink { return "Link" }
+    let ext = std.text.lower(std.path.extension(name) ?? "")
+    if kind is .Dir { return if ext == "app" { "App" } else { "Folder" } }
+    if has_ext(["png","jpg","jpeg","webp","heic","gif","tif","tiff","svg","avif","bmp"], ext) { return "Image" }
+    if has_ext(["mp3","m4a","wav","aiff","flac"], ext) { return "Audio" }
+    if has_ext(["mp4","mov","webm","mkv"], ext) { return "Video" }
+    if has_ext(["md","txt","rtf","log"], ext) { return "Text" }
+    if has_ext(["csv","xlsx","xls","numbers"], ext) { return "Spreadsheet" }
+    if has_ext(["doc","docx","pages"], ext) { return "Document" }
+    if has_ext(["ppt","pptx","key"], ext) { return "Presentation" }
+    if has_ext(["swift","blood","ts","tsx","js","jsx","rs","css","html","py","json","c","h","go","sh"], ext) { return "Code" }
+    if has_ext(["zip","rar","gz","dmg","tar","7z"], ext) { return "Archive" }
+    if ext == "pdf" { return "PDF" }
+    "File"
+}
+
+/// Device and inode. Empty files on USB sticks have no lasting inode, only a huge made-up one.
+priv fn identity(dev: str, inode: u64) -> str { if inode >= 0x8000_0000_0000_0000 { "$dev:empty" } else { "$dev:$inode" } }
+
+priv fn identity_of(path: str) -> str needs { std.sys.Fs } {
+    let .Ok(st) = try std.sys.Fs.lstat(path) else { return "" }
+    if st.inode == 0 { return "" }
+    identity("${st.dev}", st.inode)
+}
+
+/// Portable listing, used for in-memory tests and file systems without bulk support.
+priv fn scan(dir: str, hidden: bool) -> Vec<Entry> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries: Vec<Entry> = []
+    for d in std.sys.Fs.list(dir)? {
+        if !hidden && (d.hidden || d.name.starts_with(".")) { continue }
+        let e = Entry { name: d.name.clone(), search: std.text.lower(d.name), kind: file_kind(d.name, d.kind) }
+        e.folder = d.kind is .Dir && e.kind == "Folder"
+        if (try std.sys.Fs.lstat(std.path.join(dir, d.name))) is .Ok(st) {
+            e.bytes = if d.kind is .Dir { UNKNOWN } else { st.len }
+            e.modified = st.modified.ns
+            e.identity = identity("${st.dev}", st.inode)
+        }
+        entries.push(move e)
+    }
+    move entries
+}
+
+@overflow(wrap)
+priv fn read_u32(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+}
+@overflow(wrap)
+priv fn read_u64(b: [u8], at: u64) -> u64 { read_u32(b, at).to_u64() | (read_u32(b, at + 4).to_u64() << 32) }
+
+/// Dates before 1970 are stored as negative numbers.
+priv fn signed(v: u64) -> i64 { if v < 0x8000_0000_0000_0000 { v.to_i64() } else { -1 - (0xffff_ffff_ffff_ffff - v).to_i64() } }
+
+priv struct Raw { name: str, dev: u32, object: u32, modified: i64, flags: u32, inode: u64, bytes: u64 }
+
+/// Calls `each` for every item in `dir`. False means macOS could not list it in bulk.
+priv fn bulk(dir: str, each: |move Raw| -> ()) -> bool needs { Darwin } {
+    // struct attrlist: five attribute groups, then the common and file attributes wanted.
+    let want = std.bytes.Bytes.new()
+    want.push_u16_le(5)
+    want.push_u16_le(0)
+    let common: u32 = 0x8000_0000 | 0x1 | 0x2 | 0x8 | 0x400 | 0x40000 | 0x2000000
+    want.push_u32_le(common)
+    want.push_u32_le(0)
+    want.push_u32_le(0)
+    want.push_u32_le(0x200)
+    want.push_u32_le(0)
+    let handle = provide { std.mem.Arena } {
+        let .Ok(path) = try std.ffi.CStr.from_str(dir) else { return false }
+        Darwin.opendir(path)
+    }
+    if handle == 0 { return false }
+    let fd = Darwin.dirfd(handle)
+    let into: Vec<u8> = Vec.filled(262144, 0u8)
+    let ok = loop {
+        let .Ok(count) = try Darwin.getattrlistbulk(fd, want.view_of(), mut into.items.slice_mut(0, 262144), 0) else { break false }
+        if count <= 0 { break true }
+        let b = into.view_of()
+        let at: u64 = 0
+        for _ in 0..count {
+            let size = read_u32(b, at).to_u64()
+            // Some disks leave details out, which moves everything after them. Use the slower way there.
+            if (read_u32(b, at + 4) & common) != common { let _ = Darwin.closedir(handle); return false }
+            let file = read_u32(b, at + 16)
+            let base = at + 24
+            let start = base + read_u32(b, base).to_u64()
+            let length = read_u32(b, base + 4).to_u64()
+            if length < 2 || start + length > at + size { at += size; continue }
+            let name = std.text.from_utf8_slice(b[start..start + length - 1]) ?? ""
+            // A damaged disk can hold dates too far away to count in nanoseconds.
+            let seconds = std.num.clamp(signed(read_u64(b, base + 16)), -9_000_000_000, 9_000_000_000)
+            let raw = Raw {
+                name: move name, dev: read_u32(b, base + 8), object: read_u32(b, base + 12)
+                modified: seconds * 1_000_000_000 + read_u64(b, base + 24).to_i64()
+                flags: read_u32(b, base + 32), inode: read_u64(b, base + 36)
+                bytes: if (file & 0x200) != 0 { read_u64(b, base + 44) } else { 0 }
+            }
+            at += size
+            if !raw.name.is_empty() { each(move raw) }
+        }
+    }
+    let _ = Darwin.closedir(handle)
+    ok
+}
+
+/// Whether macOS wants a disk shown to people. System disks such as Recovery say no.
+priv fn browsable(path: str) -> bool needs { Darwin } {
+    let into: Vec<u8> = Vec.filled(4096, 0u8)
+    let read = provide { std.mem.Arena } {
+        let .Ok(p) = try std.ffi.CStr.from_str(path) else { return false }
+        (try Darwin.statfs(p, mut into.items.slice_mut(0, 4096))).is_ok()
+    }
+    read && (read_u32(into.view_of(), 64) & 0x100000) == 0
+}
+
+priv fn object_kind(object: u32) -> std.sys.FileKind {
+    match object { 1 => .File, 2 => .Dir, 5 => .Symlink, _ => .Other }
+}
+
+priv fn scan_fast(dir: str, hidden: bool) -> Vec<Entry> needs { Darwin, std.sys.Fs } fails { std.sys.IoError } {
+    let entries: Vec<Entry> = []
+    let ok = bulk(dir) { move raw =>
+        if hidden || (!raw.name.starts_with(".") && (raw.flags & 0x8000) == 0) {
+            let kind = object_kind(raw.object)
+            let label = file_kind(raw.name, kind)
+            entries.push(Entry {
+                search: std.text.lower(raw.name), folder: kind is .Dir && label == "Folder"
+                bytes: if kind is .Dir { UNKNOWN } else { raw.bytes }
+                modified: raw.modified, identity: identity("${raw.dev}", raw.inode), kind: move label, name: raw.name.clone()
+            })
+        }
+    }
+    if ok { return move entries }
+    scan(dir, hidden)?
+}
+
+/// Adds up a folder without following links or leaving its disk. None when it was cancelled.
+priv fn folder_bytes(root: str, going: || -> bool) -> Option<u64> needs { Darwin } {
+    let stack: Vec<str> = [root.clone()]
+    let total: u64 = 0
+    let disk: Option<u32> = .None
+    loop {
+        let .Ok(dir) = try stack.pop() else { return .Some(total) }
+        if !going() { return .None }
+        let _ = bulk(dir) { move raw =>
+            if disk is .None { disk = .Some(raw.dev) }
+            if disk is .Some(d) && d == raw.dev {
+                if raw.object == 2 { stack.push(std.path.join(dir, raw.name)) } else { total += raw.bytes }
+            }
+        }
+    }
+}
+
+priv fn digit(b: u8) -> bool { b >= 48 && b <= 57 }
+
+/// "file 2" sorts before "file 10".
+priv fn natural(a: str, b: str) -> Ordering {
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < a.len() && j < b.len() {
+        let x = a.byte(i)
+        let y = b.byte(j)
+        if digit(x) && digit(y) {
+            while i < a.len() && a.byte(i) == 48 { i += 1 }
+            while j < b.len() && b.byte(j) == 48 { j += 1 }
+            let p = i
+            let q = j
+            while i < a.len() && digit(a.byte(i)) { i += 1 }
+            while j < b.len() && digit(b.byte(j)) { j += 1 }
+            if i - p != j - q { return (i - p).cmp(j - q) }
+            while p < i {
+                if a.byte(p) != b.byte(q) { return a.byte(p).cmp(b.byte(q)) }
+                p += 1
+                q += 1
+            }
+        } else {
+            if x != y { return x.cmp(y) }
+            i += 1
+            j += 1
+        }
+    }
+    (a.len() - i).cmp(b.len() - j)
+}
+
+priv fn compare(a: Entry, b: Entry, key: str, down: bool) -> Ordering {
+    // Folders stay on top except when sizes are being compared.
+    if key != "Size" && a.folder != b.folder { return if a.folder { .Less } else { .Greater } }
+    let order = match key {
+        "Size" => {
+            let x = if a.bytes == UNKNOWN { 0 } else { a.bytes }
+            let y = if b.bytes == UNKNOWN { 0 } else { b.bytes }
+            x.cmp(y)
+        }
+        "Date Modified" => a.modified.cmp(b.modified)
+        "Kind" => std.text.cmp(a.kind, b.kind)
+        _ => natural(a.search, b.search)
+    }
+    let turned = if down { order.reverse() } else { order }
+    turned.then(natural(a.search, b.search)).then(std.text.cmp(a.name, b.name))
+}
+
+priv const SEEK_LIMIT: u64 = 1000
+
+/// The words around a match, on one line.
+priv fn around(text: str, at: u64, len: u64) -> str {
+    let a = text.floor_char_boundary(if at > 28 { at - 28 } else { 0 })
+    let b = text.floor_char_boundary(std.num.min(at + len + 60, text.len()))
+    let cut = text[a..b].clone().replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    "${if a > 0 { "…" } else { "" }}${cut.trim()}${if b < text.len() { "…" } else { "" }}"
+}
+
+/// Finds `q` in a text file, ignoring capitals. Empty when it isn't there or the file isn't text.
+priv fn text_match(path: str, q: str) -> str needs { std.sys.Fs } {
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded_nofollow(path, 2_097_152) else { return "" }
+    let .Ok(text) = try data.to_str() else { return "" }
+    let low = std.text.lower(text)
+    let .Ok(at) = try low.find(q) else { return "" }
+    // Lowercasing can change the length of some letters. Then show the lowercase text.
+    if low.len() == text.len() && text.is_char_boundary(at) { around(text, at, q.len()) } else { around(low, at, q.len()) }
+}
+
+/// Searches everything below `root`: names first, then the text inside files. Links are not followed.
+/// Results arrive in small groups. `give` answers false to stop.
+priv fn seek(root: str, q: str, hidden: bool, home: str, going: || -> bool, give: |move Vec<Entry>| -> bool) needs { Darwin, std.sys.Fs } {
+    let dirs: Vec<str> = [""]
+    let texts: Vec<Entry> = []
+    let batch: Vec<Entry> = []
+    let total: u64 = 0
+    let next: u64 = 0
+    while next < dirs.len() {
+        if !going() { return }
+        let below = dirs[next].clone()
+        next += 1
+        let .Ok(items) = try scan_fast(std.path.normalize(std.path.join(root, below)), hidden) else { continue }
+        for e in items {
+            if total >= SEEK_LIMIT { break }
+            let hit = e.search.contains(q)
+            let path = if below.is_empty() { e.name.clone() } else { std.path.join(below, e.name) }
+            // Library belongs to apps, and looking in it would raise permission questions.
+            if e.folder && !(e.name == "Library" && (std.path.join(root, below) == home || root == "/")) && !(root == "/" && below.is_empty() && (e.name == "System" || e.name == "Volumes" || e.name == "private")) { dirs.push(path.clone()) }
+            let readable = !e.folder && e.bytes > 0 && e.bytes <= 2_097_152 && (e.kind == "Text" || e.kind == "Code" || e.search.ends_with(".csv"))
+            if hit && !below.is_empty() {
+                let r = e.clone()
+                r.name = path.clone()
+                r.found = true
+                batch.push(move r)
+                total += 1
+            } else if !hit && readable && q.len() > 2 && texts.len() < 50_000 {
+                let r = e.clone()
+                r.name = path.clone()
+                r.found = true
+                texts.push(move r)
+            }
+        }
+        if batch.len() > 0 && (batch.len() >= 32 || next % 64 == 0 || next == dirs.len()) { if !give(std.mem.replace(mut batch, [])) { return } }
+        if total >= SEEK_LIMIT { break }
+    }
+    if batch.len() > 0 { if !give(std.mem.replace(mut batch, [])) { return } }
+    for i in 0..texts.len() {
+        if total >= SEEK_LIMIT || !going() { return }
+        let note = text_match(std.path.join(root, texts[i].name), q)
+        if note.is_empty() { continue }
+        let r = texts[i].clone()
+        r.note = move note
+        total += 1
+        if !give([move r]) { return }
+    }
+}
+
+/// One part of a folder in the Veins view: its largest contents, two levels down.
+priv struct Twig { name: str, bytes: u64 = 0, count: u64 = 0, folder: bool = false, kids: Vec<Twig> = [] }
+
+priv fn keep_largest(mut kids: Vec<Twig>, most: u64) {
+    kids.sort_by(|a, b| b.bytes.cmp(a.bytes).then(std.text.cmp(a.name, b.name)))
+    while kids.len() > most { let _ = try kids.pop() }
+}
+
+/// Adds up one folder with its largest contents, `deep` levels down. The gauges hear about
+/// every folder read. None when the view has moved on to something newer.
+priv fn grow_twig(path: str, name: str, deep: u64, disk: u32, meter: u64, gen: u64) -> Option<Twig> needs { Darwin } {
+    let twig = Twig { name: name.clone(), folder: true }
+    let below: Vec<str> = []
+    // The first item read says which disk this is, and counting stays on it.
+    let on = disk
+    if deep == 0 {
+        let stack: Vec<str> = [path.clone()]
+        loop {
+            let .Ok(dir) = try stack.pop() else { return .Some(move twig) }
+            let bytes: u64 = 0
+            let count: u64 = 0
+            let _ = bulk(dir) { move raw =>
+                if on == 0 { on = raw.dev }
+                if on == raw.dev {
+                    count += 1
+                    if raw.object == 2 { stack.push(std.path.join(dir, raw.name)) } else { bytes += raw.bytes }
+                }
+            }
+            twig.bytes += bytes
+            twig.count += count
+            if !still_growing(meter, gen, count, bytes) { return .None }
+        }
+    }
+    let _ = bulk(path) { move raw =>
+        if on == 0 { on = raw.dev }
+        if on == raw.dev {
+            twig.count += 1
+            if raw.object == 2 { below.push(raw.name.clone()) }
+            else {
+                twig.bytes += raw.bytes
+                twig.kids.push(Twig { name: raw.name.clone(), bytes: raw.bytes })
+                // A folder of a million files needs only its largest few.
+                if twig.kids.len() > 256 { keep_largest(mut twig.kids, TWIGS) }
+            }
+        }
+    }
+    if !still_growing(meter, gen, twig.count, twig.bytes) { return .None }
+    for b in below {
+        let .Some(kid) = grow_twig(std.path.join(path, b), b, deep - 1, on, meter, gen) else { return .None }
+        twig.bytes += kid.bytes
+        twig.count += kid.count
+        twig.kids.push(move kid)
+        if twig.kids.len() > 256 { keep_largest(mut twig.kids, TWIGS) }
+    }
+    keep_largest(mut twig.kids, TWIGS)
+    .Some(move twig)
+}
+priv const TWIGS: u64 = 6
+priv fn still_growing(meter: u64, gen: u64, count: u64, bytes: u64) -> bool needs { Darwin } {
+    gauge_add(meter, GAUGE_SEEN, count)
+    gauge_add(meter, GAUGE_WEIGHT, bytes)
+    meter == 0 || gauge(meter, GAUGE_GROW) == gen
+}

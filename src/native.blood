@@ -1,0 +1,292 @@
+namespace vein
+
+// The few AppKit calls the window toolkit does not offer: right-click, dragging files to and from
+// other apps, the file clipboard Finder uses, and system thumbnails. Everything here except
+// `thumbnail` runs on the window's thread.
+@derive(Copy) @repr(transparent) priv struct Obj { priv raw: u64 }
+@derive(Copy) @repr(C) priv struct Dot { x: f64, y: f64 }
+@derive(Copy) @repr(C) priv struct Area { x: f64, y: f64, w: f64, h: f64 }
+
+priv shareable extern service Mac {
+    fn find_class(name: std.ffi.CStr) -> Option<Obj> = "objc_getClass"
+    fn sel(name: std.ffi.CStr) -> Obj = "sel_registerName"
+    fn add_event(cls: Obj, sel: Obj, imp: std.ffi.CFn<fn(Obj, Obj, Option<Obj>) -> ()>, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    fn add_answer(cls: Obj, sel: Obj, imp: std.ffi.CFn<fn(Obj, Obj, Option<Obj>) -> u64>, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    fn add_mask(cls: Obj, sel: Obj, imp: std.ffi.CFn<fn(Obj, Obj, Option<Obj>, i64) -> u64>, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    fn add_end(cls: Obj, sel: Obj, imp: std.ffi.CFn<fn(Obj, Obj, Option<Obj>, f64, f64, u64) -> ()>, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    fn pool_push() -> Obj = "objc_autoreleasePoolPush"
+    fn pool_pop(p: Obj) = "objc_autoreleasePoolPop"
+    @c_symbol("vein_right_down") fn right_down_cb() -> std.ffi.CFn<fn(Obj, Obj, Option<Obj>) -> ()>
+    @c_symbol("vein_right_up") fn right_up_cb() -> std.ffi.CFn<fn(Obj, Obj, Option<Obj>) -> ()>
+    @c_symbol("vein_drag_over") fn over_cb() -> std.ffi.CFn<fn(Obj, Obj, Option<Obj>) -> u64>
+    @c_symbol("vein_drag_left") fn left_cb() -> std.ffi.CFn<fn(Obj, Obj, Option<Obj>) -> ()>
+    @c_symbol("vein_drag_drop") fn drop_cb() -> std.ffi.CFn<fn(Obj, Obj, Option<Obj>) -> u64>
+    @c_symbol("vein_drag_mask") fn mask_cb() -> std.ffi.CFn<fn(Obj, Obj, Option<Obj>, i64) -> u64>
+    @c_symbol("vein_drag_end") fn end_cb() -> std.ffi.CFn<fn(Obj, Obj, Option<Obj>, f64, f64, u64) -> ()>
+
+    @objc_class("NSApplication") fn app_class() -> Obj
+    @objc_class("NSPasteboard") fn board_class() -> Obj
+    @objc_class("NSMutableArray") fn array_class() -> Obj
+    @objc_class("NSString") fn string_class() -> Obj
+    @objc_class("NSURL") fn url_class() -> Obj
+    @objc_class("NSDraggingItem") fn item_class() -> Obj
+    @objc_class("NSWorkspace") fn space_class() -> Obj
+    @objc("sharedApplication") fn app(c: Obj) -> Obj
+    @objc("windows") fn windows(a: Obj) -> Obj
+    @objc("currentEvent") fn event(a: Obj) -> Option<Obj>
+    @objc("contentView") fn content(w: Obj) -> Option<Obj>
+    @objc("subviews") fn children(v: Obj) -> Obj
+    @objc("isKindOfClass:") fn is_a(o: Obj, c: Obj) -> u8
+    @objc("shellHandle") fn host(v: Obj) -> u64
+    @objc("registerForDraggedTypes:") fn accept(v: Obj, kinds: Obj)
+    @objc("type") fn kind(e: Obj) -> u64
+    @objc("locationInWindow") fn place(e: Obj) -> Dot
+    @objc("draggingLocation") fn drag_place(i: Obj) -> Dot
+    @objc("draggingSource") fn source(i: Obj) -> Option<Obj>
+    @objc("draggingSourceOperationMask") fn allowed(i: Obj) -> u64
+    @objc("convertPoint:fromView:") fn local(v: Obj, move p: Dot, from: Option<Obj>) -> Dot
+    @objc("array") fn array(c: Obj) -> Obj
+    @objc("addObject:") fn add(a: Obj, o: Obj)
+    @objc("count") fn count(a: Obj) -> u64
+    @objc("objectAtIndex:") fn at(a: Obj, i: u64) -> Obj
+    @objc("UTF8String") fn utf8(s: Obj) -> Option<str>
+    @objc("stringWithUTF8String:") fn text(c: Obj, s: std.ffi.CStr) -> Option<Obj>
+    @objc("pasteboardWithName:") fn board(c: Obj, name: Obj) -> Obj
+    @objc("clearContents") fn clear(b: Obj) -> i64
+    @objc("changeCount") fn changes(b: Obj) -> i64
+    @objc("setPropertyList:forType:") fn put(b: Obj, list: Obj, kind: Obj) -> u8
+    @objc("propertyListForType:") fn read(b: Obj, kind: Obj) -> Option<Obj>
+    @objc("fileURLWithPath:") fn file_url(c: Obj, path: Obj) -> Obj
+    @objc("alloc") fn alloc(c: Obj) -> Obj
+    @objc("initWithPasteboardWriter:") fn item(i: Obj, writer: Obj) -> Obj
+    @objc("autorelease") fn later(o: Obj) -> Obj
+    @objc("setDraggingFrame:contents:") fn face(i: Obj, move frame: Area, image: Obj)
+    @objc("sharedWorkspace") fn workspace(c: Obj) -> Obj
+    @objc("iconForFile:") fn icon(w: Obj, path: Obj) -> Obj
+    @objc("beginDraggingSessionWithItems:event:source:") fn begin(v: Obj, items: Obj, event: Obj, source: Obj) -> Option<Obj>
+
+    fn post(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
+    fn url(alloc: u64, path: std.ffi.CStr, len: i64, dir: u8) -> Option<Obj> = "CFURLCreateFromFileSystemRepresentation"
+    fn thumb(alloc: u64, url: Obj, move size: Dot, opts: u64) -> Option<Obj> = "QLThumbnailImageCreate"
+    fn wide(i: Obj) -> u64 = "CGImageGetWidth"
+    fn high(i: Obj) -> u64 = "CGImageGetHeight"
+    fn space() -> Obj = "CGColorSpaceCreateDeviceRGB"
+    fn bitmap(@ptr mut data: [u8], w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Option<Obj> = "CGBitmapContextCreate"
+    fn paint(c: Obj, move r: Area, i: Obj) = "CGContextDrawImage"
+    fn drop(o: Obj) = "CFRelease"
+}
+
+// Dragging speaks to the app through key codes no keyboard can send.
+priv const KEY_START: u32 = 0xe100
+priv const KEY_DRAG_IN: u32 = 0xe101
+priv const KEY_DRAG_OUT: u32 = 0xe102
+priv const KEY_DROP_MOVE: u32 = 0xe103
+priv const KEY_DROP_COPY: u32 = 0xe104
+priv const KEY_DRAG_END: u32 = 0xe105
+priv const FILES: str = "NSFilenamesPboardType"
+
+priv fn sixteenths(v: f64) -> i64 { (v * 16.0).to_i64() }
+
+priv fn tell(view: Obj, kind: u64, mods: u64, p: Dot) needs { Mac } {
+    let q = Mac.local(view, p, .None)
+    let _ = Mac.post(Mac.host(view), kind, mods, sixteenths(q.x), sixteenths(q.y))
+}
+priv fn signal(view: Obj, key: u32) needs { Mac } { let _ = Mac.post(Mac.host(view), 7, 0, key.to_i64(), 0) }
+
+// Button 1 in bits 16 and 17 means the right button.
+@c_fn("vein_right_down") pub fn right_down(view: Obj, cmd: Obj, e: Option<Obj>) {
+    let _ = cmd
+    provide { Mac } { if e is .Some(event) { tell(view, 3, 0, Mac.place(event)); tell(view, 4, 0x10000, Mac.place(event)) } }
+}
+@c_fn("vein_right_up") pub fn right_up(view: Obj, cmd: Obj, e: Option<Obj>) {
+    let _ = cmd
+    provide { Mac } { if e is .Some(event) { tell(view, 5, 0x10000, Mac.place(event)) } }
+}
+
+/// 16 is a move and 1 is a copy. Vein's own files move unless Option is held. Files from other apps are copied.
+priv fn answer(info: Obj) -> u64 needs { Mac } {
+    let can = Mac.allowed(info)
+    if Mac.source(info).is_some() && (can & 16) != 0 { 16 } else if (can & 1) != 0 { 1 } else { 0 }
+}
+@c_fn("vein_drag_over") pub fn drag_over(view: Obj, cmd: Obj, info: Option<Obj>) -> u64 {
+    let _ = cmd
+    provide { Mac } {
+        let .Some(i) = info else { return 0 }
+        signal(view, KEY_DRAG_IN)
+        tell(view, 3, 0, Mac.drag_place(i))
+        answer(i)
+    }
+}
+@c_fn("vein_drag_left") pub fn drag_left(view: Obj, cmd: Obj, info: Option<Obj>) {
+    let _ = cmd
+    let _ = info
+    provide { Mac } { signal(view, KEY_DRAG_OUT) }
+}
+@c_fn("vein_drag_drop") pub fn drag_drop(view: Obj, cmd: Obj, info: Option<Obj>) -> u64 {
+    let _ = cmd
+    provide { Mac } {
+        let .Some(i) = info else { return 0 }
+        let how = answer(i)
+        if how == 0 { return 0 }
+        tell(view, 3, 0, Mac.drag_place(i))
+        signal(view, if how == 16 { KEY_DROP_MOVE } else { KEY_DROP_COPY })
+        1
+    }
+}
+/// Inside Vein files can move or copy. Other apps only get copies, so a drag never empties a folder.
+@c_fn("vein_drag_mask") pub fn drag_mask(view: Obj, cmd: Obj, session: Option<Obj>, context: i64) -> u64 {
+    let _ = view
+    let _ = cmd
+    let _ = session
+    if context == 1 { 17 } else { 1 }
+}
+@c_fn("vein_drag_end") pub fn drag_end(view: Obj, cmd: Obj, session: Option<Obj>, x: f64, y: f64, op: u64) {
+    let _ = cmd
+    let _ = session
+    let _ = x
+    let _ = y
+    let _ = op
+    // macOS keeps the mouse release during a drag, so the window is told here.
+    provide { Mac } { let _ = Mac.post(Mac.host(view), 5, 0, -16, -16); signal(view, KEY_DRAG_END) }
+}
+
+priv fn ns(text: str) -> Option<Obj> needs { Mac } {
+    provide { std.mem.Arena } {
+        let .Ok(c) = try std.ffi.CStr.from_str(text) else { return .None }
+        Mac.text(Mac.string_class(), c)
+    }
+}
+
+priv fn find_view(root: Obj, cls: Obj) -> Option<Obj> needs { Mac } {
+    if Mac.is_a(root, cls) != 0 { return .Some(root) }
+    let inside = Mac.children(root)
+    for i in 0..Mac.count(inside) { if find_view(Mac.at(inside, i), cls) is .Some(v) { return .Some(v) } }
+    .None
+}
+
+priv fn window_view(host: u64) -> Option<Obj> needs { Mac } {
+    let .Some(cls) = Mac.find_class(c"UiMetalView") else { return .None }
+    let all = Mac.windows(Mac.app(Mac.app_class()))
+    for i in 0..Mac.count(all) {
+        if Mac.content(Mac.at(all, i)) is .Some(root) { if find_view(root, cls) is .Some(v) { if Mac.host(v) == host { return .Some(v) } } }
+    }
+    .None
+}
+
+/// Teaches the window about right-click and file drags. Answers false when there is no real window.
+priv fn connect(host: u64) -> bool needs { Mac } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let .Some(cls) = Mac.find_class(c"UiMetalView") else { return false }
+    let .Some(view) = window_view(host) else { return false }
+    let _ = Mac.add_event(cls, Mac.sel(c"rightMouseDown:"), Mac.right_down_cb(), c"v@:@")
+    let _ = Mac.add_event(cls, Mac.sel(c"rightMouseUp:"), Mac.right_up_cb(), c"v@:@")
+    let _ = Mac.add_answer(cls, Mac.sel(c"draggingEntered:"), Mac.over_cb(), c"Q@:@")
+    let _ = Mac.add_answer(cls, Mac.sel(c"draggingUpdated:"), Mac.over_cb(), c"Q@:@")
+    let _ = Mac.add_event(cls, Mac.sel(c"draggingExited:"), Mac.left_cb(), c"v@:@")
+    let _ = Mac.add_answer(cls, Mac.sel(c"performDragOperation:"), Mac.drop_cb(), c"B@:@")
+    let _ = Mac.add_mask(cls, Mac.sel(c"draggingSession:sourceOperationMaskForDraggingContext:"), Mac.mask_cb(), c"Q@:@q")
+    let _ = Mac.add_end(cls, Mac.sel(c"draggingSession:endedAtPoint:operation:"), Mac.end_cb(), c"v@:@{CGPoint=dd}Q")
+    let kinds = Mac.array(Mac.array_class())
+    if ns(FILES) is .Some(k) { Mac.add(kinds, k) }
+    if ns("public.file-url") is .Some(k) { Mac.add(kinds, k) }
+    Mac.accept(view, kinds)
+    true
+}
+
+/// Starts dragging files out of the window. The mouse must be down.
+priv fn drag_files(host: u64, paths: Vec<str>) -> bool needs { Mac } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let .Some(view) = window_view(host) else { return false }
+    let .Some(event) = Mac.event(Mac.app(Mac.app_class())) else { return false }
+    // Left button down or dragged. macOS rejects any other event here.
+    if Mac.kind(event) != 1 && Mac.kind(event) != 6 { return false }
+    let p = Mac.local(view, Mac.place(event), .None)
+    let items = Mac.array(Mac.array_class())
+    let space = Mac.workspace(Mac.space_class())
+    let shown: f64 = 0.0
+    for path in paths {
+        let .Some(text) = ns(path) else { continue }
+        let item = Mac.later(Mac.item(Mac.alloc(Mac.item_class()), Mac.file_url(Mac.url_class(), text)))
+        Mac.face(item, Area { x: p.x - 16.0 + shown * 3.0, y: p.y - 16.0 + shown * 3.0, w: 32.0, h: 32.0 }, Mac.icon(space, text))
+        if shown < 4.0 { shown += 1.0 }
+        Mac.add(items, item)
+    }
+    if Mac.count(items) == 0 || Mac.begin(view, items, event, view).is_none() { return false }
+    // The list still holds the pointer from the press. Release it, so what is under the drag can answer.
+    let _ = Mac.post(host, 5, 0, -16, -16)
+    true
+}
+
+priv const CLIPBOARD: str = "Apple CFPasteboard general"
+priv const DRAGGED: str = "Apple CFPasteboard drag"
+
+/// Puts files on a pasteboard and answers its change number, or -1.
+priv fn board_put(name: str, paths: Vec<str>) -> i64 needs { Mac } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let .Some(n) = ns(name) else { return -1 }
+    let .Some(kind) = ns(FILES) else { return -1 }
+    let list = Mac.array(Mac.array_class())
+    for p in paths { if ns(p) is .Some(t) { Mac.add(list, t) } }
+    let b = Mac.board(Mac.board_class(), n)
+    let _ = Mac.clear(b)
+    if Mac.put(b, list, kind) == 0 { return -1 }
+    Mac.changes(b)
+}
+
+priv fn board_files(name: str) -> Vec<str> needs { Mac } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let out: Vec<str> = []
+    let .Some(n) = ns(name) else { return move out }
+    let .Some(kind) = ns(FILES) else { return move out }
+    let .Some(list) = Mac.read(Mac.board(Mac.board_class(), n), kind) else { return move out }
+    // Any app can put anything here, so check before treating it as a list of paths.
+    let .Some(array) = Mac.find_class(c"NSArray") else { return move out }
+    if Mac.is_a(list, array) == 0 { return move out }
+    for i in 0..Mac.count(list) {
+        if Mac.is_a(Mac.at(list, i), Mac.string_class()) == 0 { continue }
+        if Mac.utf8(Mac.at(list, i)) is .Some(p) { if p.starts_with("/") { out.push(std.path.normalize(p)) } }
+    }
+    move out
+}
+
+priv fn board_version(name: str) -> i64 needs { Mac } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let .Some(n) = ns(name) else { return -1 }
+    Mac.changes(Mac.board(Mac.board_class(), n))
+}
+
+priv struct Painted { w: u64 = 0, h: u64 = 0, pixels: Vec<u8> = [] }
+
+/// The preview macOS would show for a file, at most `side` pixels wide or high. Safe on any thread.
+priv fn thumbnail(path: str, side: u64) -> Painted needs { Mac } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let got: Option<Obj> = provide { std.mem.Arena } {
+        let .Ok(c) = try std.ffi.CStr.from_str(path) else { return Painted {} }
+        Mac.url(0, c, path.len().to_i64(), 0)
+    }
+    let .Some(url) = got else { return Painted {} }
+    defer Mac.drop(url)
+    let .Some(image) = Mac.thumb(0, url, Dot { x: side.to_f64(), y: side.to_f64() }, 0) else { return Painted {} }
+    defer Mac.drop(image)
+    let w = Mac.wide(image)
+    let h = Mac.high(image)
+    if w == 0 || h == 0 || w > 4096 || h > 4096 { return Painted {} }
+    let pixels: Vec<u8> = Vec.filled(w * h * 4, 0u8)
+    let space = Mac.space()
+    defer Mac.drop(space)
+    let .Some(canvas) = Mac.bitmap(mut pixels.items.slice_mut(0, w * h * 4), w, h, 8, w * 4, space, 1) else { return Painted {} }
+    Mac.paint(canvas, Area { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() }, image)
+    Mac.drop(canvas)
+    // Core Graphics multiplies colour by alpha. The window wants it separate.
+    for i in 0..w * h {
+        let a = pixels[i * 4 + 3].to_u64()
+        if a > 0 && a < 255 { for k in 0..3u64 { pixels[i * 4 + k] = std.num.min(pixels[i * 4 + k].to_u64() * 255 / a, 255).to_u8() } }
+    }
+    Painted { w, h, pixels: move pixels }
+}

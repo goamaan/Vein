@@ -4,6 +4,7 @@ namespace vein
 priv struct Filter {
     text: str = ""
     problem: str = ""
+    hint: str = ""
     kind: str = ""
     tag: str = ""
     ext: str = ""
@@ -32,13 +33,53 @@ priv fn file_size(word: str) -> Option<u64> {
     .Some(n * scale)
 }
 
+priv const SEARCH_KINDS: [str; 17] = ["file","folder","image","photo","pdf","movie","video","music","audio","text","code","archive","document","presentation","spreadsheet","app","link"]
+
+/// Don't flash an error while the last token can still become valid.
+priv fn partial_filter(word: str) -> str {
+    if word.starts_with("kind:") {
+        let prefix = word[5..].clone()
+        if !has_ext(SEARCH_KINDS, prefix) {
+            for kind in SEARCH_KINDS { if kind.starts_with(prefix) { return "Try kind:image, kind:pdf or kind:folder" } }
+        }
+    }
+    if word == "ext:" { return "Try ext:csv" }
+    if word == "size:" || word == "size:>" || word == "size:<" { return "Try size:>5mb" }
+    if word.starts_with("size:>") || word.starts_with("size:<") {
+        let rest = word[6..].clone()
+        if file_size(rest).is_none() && file_size("${rest}b").is_some() { return "Try size:>5mb" }
+    }
+    if word.starts_with("modified:") {
+        for value in ["modified:today", "modified:yesterday", "modified:week"] {
+            if word != value && value.starts_with(word) { return "Try modified:today or modified:week" }
+        }
+    }
+    if word.starts_with("before:") || word.starts_with("after:") {
+        let start: u64 = if word.starts_with("before:") { 7 } else { 6 }
+        if word.len() >= start + 10 { return "" }
+        for i in start..word.len() {
+            let c = word.byte(i)
+            if i == start + 4 || i == start + 7 { if c != 45 { return "" } }
+            else if c < 48 || c > 57 { return "" }
+        }
+        return "Use a date like 2025-01-31"
+    }
+    ""
+}
+
 priv fn read_filter(query: str, today: i64) -> Filter {
     let f = Filter {}
     let lower = std.text.lower(query.trim())
     if !lower.contains(":") { f.text = move lower; return f }
     if lower.starts_with("name:") { f.text = lower[5..].trim(); return f }
     let words: Vec<str> = []
-    for word in filter_words(lower) {
+    let tokens = filter_words(lower)
+    for i in 0..tokens.len() {
+        let word = tokens[i]
+        if i + 1 == tokens.len() && !query.ends_with(" ") {
+            f.hint = partial_filter(word)
+            if !f.hint.is_empty() { continue }
+        }
         if word.starts_with("tag:") {
             let value = word[4..].clone()
             if value.starts_with("\"") {
@@ -52,7 +93,7 @@ priv fn read_filter(query: str, today: i64) -> Filter {
         }
         if word.starts_with("kind:") {
             let kind = word[5..].clone()
-            if !has_ext(["file","folder","image","photo","pdf","movie","video","music","audio","text","code","archive","document","presentation","spreadsheet","app","link"], kind) {
+            if !has_ext(SEARCH_KINDS, kind) {
                 f.problem = "Unknown kind “${display_name(kind)}”. Try kind:pdf."
             } else if !f.kind.is_empty() && kind != f.kind { f.problem = "Choose one kind." }
             f.kind = move kind
@@ -93,7 +134,7 @@ priv fn read_filter(query: str, today: i64) -> Filter {
         if word.starts_with("after:") || word.starts_with("before:") { f.problem = "Enter a date like after:2025-01-31." }
         words.push(word.clone())
     }
-    if f.minimum > f.maximum || f.since >= f.until { f.problem = "These filters don’t overlap." }
+    if f.minimum == UNKNOWN || f.minimum > f.maximum || f.since >= f.until { f.problem = "These filters don’t overlap." }
     f.text = std.text.join(words, " ").trim()
     move f
 }
@@ -133,6 +174,11 @@ priv fn attributes_match(f: Filter, e: Entry) -> bool {
 @derive(std.Json)
 priv struct SavedSearch { path: str, query: str }
 
+priv fn complete_query(s: State) -> bool {
+    let f = read_filter(s.query, s.today)
+    f.hint.is_empty() && f.problem.is_empty()
+}
+
 priv fn saved_index(s: State) -> u64 {
     for i in 0..s.saved.len() {
         if s.saved[i].path == s.path && s.saved[i].query == s.query { return i }
@@ -141,7 +187,7 @@ priv fn saved_index(s: State) -> u64 {
 }
 
 priv fn remember_search(mut s: State) {
-    if s.query.trim().is_empty() || s.loading || s.path.is_empty() || !read_filter(s.query, s.today).problem.is_empty() { return }
+    if s.query.trim().is_empty() || s.loading || s.path.is_empty() || !complete_query(s) { return }
     let i = saved_index(s)
     if i != UNKNOWN {
         if (try s.saved.remove(i)).is_err() { return }
@@ -164,7 +210,7 @@ priv fn recall_search(mut s: State, saved: SavedSearch) {
 }
 
 priv fn search_commands(s: State, mut list: Vec<Choice>) {
-    if !s.query.trim().is_empty() && !s.loading && read_filter(s.query, s.today).problem.is_empty() {
+    if !s.query.trim().is_empty() && !s.loading && complete_query(s) {
         list.push(Choice { title: if saved_index(s) == UNKNOWN { "Save Search" } else { "Remove Saved Search" }, note: "", icon: "bookmark", msg: .RememberSearch })
     }
     for q in s.saved {

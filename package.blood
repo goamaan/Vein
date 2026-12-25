@@ -6,7 +6,7 @@ Package {
     src: "src"
     ffi: .Some { value: Ffi {
         symbols: [
-            "fgetxattr", "fsetxattr", "fremovexattr", "CFDataCreate", "CFDataGetLength", "CFDataGetBytes",
+            "fstatfs", "fgetxattr", "fsetxattr", "fremovexattr", "CFDataCreate", "CFDataGetLength", "CFDataGetBytes",
             "CFPropertyListCreateWithData", "CFPropertyListCreateData", "CFGetTypeID", "CFArrayGetTypeID", "CFStringGetTypeID",
             "CFArrayGetCount", "CFArrayGetValueAtIndex", "CFStringGetLength", "CFStringGetCString",
             "CFStringCreateWithBytes", "CFArrayCreateMutable", "CFArrayAppendValue",

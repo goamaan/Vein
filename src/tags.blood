@@ -122,7 +122,7 @@ priv fn can_tag(s: State) -> bool {
 }
 
 priv fn show_tags(mut s: State) {
-    if !can_tag(s) { return }
+    if !can_tag(s) || s.renaming { return }
     s.tag_path = full(s, s.rows[chosen(s)])
     s.tag_id = s.items[s.rows[chosen(s)]].identity.clone()
     s.inspection = Inspection { serial: s.inspection.serial }

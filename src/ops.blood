@@ -486,6 +486,10 @@ priv fn keeps_details(path: str) -> bool needs { Darwin } {
         let .Ok(p) = try std.ffi.CStr.from_str(path) else { return false }
         if (try Darwin.statfs(p, mut into.items.slice_mut(0, 4096))).is_err() { return false }
     }
+    supports_details(into)
+}
+
+priv fn supports_details(into: [u8]) -> bool {
     // The name of the disk's format starts at byte 72: "apfs" or "hfs".
     (into[72] == 97 && into[73] == 112 && into[74] == 102 && into[75] == 115) || (into[72] == 104 && into[73] == 102 && into[74] == 115)
 }
@@ -1022,7 +1026,8 @@ priv fn write_tags(path: str, id: str, before: Vec<u8>, after: Vec<u8>) -> bool 
     defer std.sys.Fs.close_quiet(move fd)
     if !tag_identity(fd, id) { return false }
     let raw = fd.borrow().raw_fd()
-    if keeps_details(path) {
+    let disk = Vec.filled(4096, 0u8)
+    if (try Darwin.fstatfs(raw, mut disk.items.slice_mut(0, 4096))).is_ok() && supports_details(disk) {
         let .Some(old) = decode_tags(before) else { return false }
         let .Some(next) = decode_tags(after) else { return false }
         if !keeps_label(raw, old, next) { return false }

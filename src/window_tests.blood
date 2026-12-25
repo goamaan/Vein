@@ -895,3 +895,22 @@ test "Get Info follows the selection, ignores late permissions and refreshes on 
     inspect(mut s)
     assert s.inspection.path.is_empty() && !s.inspection.waiting
 }
+
+test "largest items match a stable sort even across ties and pending folders" {
+    let s = sample(500)
+    s.sizing = true
+    for r in 1..s.rows.len() { s.items[r].bytes = (r * 151) % 17 }
+    s.items[3].found = true
+    for branches in [true, false] {
+        let expected: Vec<(u64, u64)> = []
+        for r in 0..s.rows.len() {
+            let size = if r == 0 { 0 } else { s.items[r].bytes }
+            if r != 3 && (branches || size > 0) { expected.push((r, size)) }
+        }
+        expected.sort_by(|a, b| if a.1 == b.1 { a.0.cmp(b.0) } else { b.1.cmp(a.1) })
+        for k in [1u64, 14, 40, 501] {
+            let actual = largest(s, k, branches)
+            assert actual == expected.slice(0, std.num.min(k, expected.len()))
+        }
+    }
+}

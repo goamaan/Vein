@@ -396,19 +396,52 @@ priv fn row_at(s: State, x: f32, y: f32, w: f32, h: f32) -> u64 {
     if at < s.rows.len() { at } else { UNKNOWN }
 }
 
-/// Lays the largest items out as areas in proportion to their size, keeping each close to square.
-priv fn tiles(s: State, w: f32, h: f32) -> Vec<Tile> {
-    if asks(s) { return [] }
-    let big: Vec<(u64, u64)> = []
+/// A bounded min-heap keeps increasing sizes from shifting every slot on
+/// every row. At equal size the earlier row wins, as in a stable sort.
+priv fn smaller(a: (u64, u64), b: (u64, u64)) -> bool {
+    a.1 < b.1 || (a.1 == b.1 && a.0 > b.0)
+}
+
+priv fn largest(s: State, count: u64, branches: bool) -> Vec<(u64, u64)> {
+    let big: Vec<(u64, u64)> = Vec.with_capacity<(u64, u64)>(count)
+    if count == 0 || asks(s) { return big }
     for r in 0..s.rows.len() {
         let e = s.items[s.rows[r]]
-        if e.bytes == UNKNOWN || e.bytes == 0 || e.found { continue }
-        if big.len() == 40 && e.bytes <= big[39].1 { continue }
-        big.push((r, e.bytes))
-        let i = big.len() - 1
-        while i > 0 && big[i].1 > big[i - 1].1 { let t = big[i]; let u = big[i - 1]; big[i] = u; big[i - 1] = t; i -= 1 }
-        if big.len() > 40 { let _ = try big.pop() }
+        if e.found { continue }
+        let bytes = if e.bytes == UNKNOWN { if branches && e.folder && s.sizing { 0 } else { continue } } else { e.bytes }
+        if !branches && bytes == 0 { continue }
+        let item = (r, bytes)
+        if big.len() < count {
+            let i = big.len()
+            big.push(item)
+            while i > 0 {
+                let parent = (i - 1) / 2
+                if !smaller(item, big[parent]) { break }
+                let p = big[parent]
+                big[i] = p
+                i = parent
+            }
+            big[i] = item
+        } else if bytes > big[0].1 {
+            let i: u64 = 0
+            while 2 * i + 1 < count {
+                let child = 2 * i + 1
+                if child + 1 < count && smaller(big[child + 1], big[child]) { child += 1 }
+                if !smaller(big[child], item) { break }
+                let next = big[child]
+                big[i] = next
+                i = child
+            }
+            big[i] = item
+        }
     }
+    big.sort_by(|a, b| if a.1 == b.1 { a.0.cmp(b.0) } else { b.1.cmp(a.1) })
+    move big
+}
+
+/// Lays the largest items out as areas in proportion to their size, keeping each close to square.
+priv fn tiles(s: State, w: f32, h: f32) -> Vec<Tile> {
+    let big = largest(s, 40, false)
     let out: Vec<Tile> = []
     let left: f64 = 0.0
     for b in big { left += b.1.to_f64() }

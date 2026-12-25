@@ -1,4 +1,5 @@
-# Every surface once, at rest. dump.blood checks that all text and symbols on it can be read.
+# Every surface once, at rest. dump.blood checks that the text and symbols on it can be read.
+# "expect shows" proves each step reached its surface, rather than checking the previous one again.
 dir Projects
 dir Reports
 dir Shut
@@ -8,43 +9,54 @@ file code.py print(1)
 file notes.txt one
 file Projects/notes.txt three
 settle
+expect shows Date Modified
 key End
 settle
 move 500 110
 settle
 key i c
 settle
+expect shows POSIX permissions
 key Home
 settle
 key i c
 key 2 co
 settle
+expect shows Projects
 key 3 co
 settle
+expect shows Largest first. Double-click a folder to look inside.
 key 4 co
 settle
+expect shows The thicker the vein, the more space it takes. Double-click a folder to follow it.
 key 1 co
 settle
 key End
 key Space
 settle
+expect peek one
 key Esc
 settle
 key k c
 settle
+expect shows Find a command, file, folder or path
 type zzz
 settle
+expect shows Nothing matches
 key Esc
 settle
 key f c
 type zzz
 settle
+expect rows 0
+expect shows Nothing named “zzz”
 key Esc
 settle
 key a c
 settle
 key F2
 settle
+expect shows Rename 7 items
 key Esc
 settle
 key End
@@ -56,44 +68,55 @@ key c c
 key Home
 key Enter
 settle
+expect path Projects
 key v c
 settle
+expect clash
 key Esc
 settle
 key t c
 settle
+expect shows plus
 key w c
 settle
 key Up c
 settle
+expect path .
 key Home
 menu 400 150 0
 settle
+expect shows Move to Trash
 move 440 170
 settle
 key Esc
 settle
 menu 600 500
 settle
+expect shows New Folder
 key Esc
 settle
 key End
 key Delete c
 settle
+expect shows Moved 1 item to the Trash
 key h cs
 settle
+expect rows 2
 # Editing the sidebar
 move 178 64
 down 178 64
 up 178 64
 settle
+expect shows Done
 down 178 64
 up 178 64
 settle
+expect shows Edit
 # The Trash, one item in it, and the question before deleting for good
 down 62 274
 up 62 274
 settle
+expect shows Empty Trash…
 key Down
 settle
 key i c
@@ -101,6 +124,7 @@ settle
 key i c
 key Delete co
 settle
+expect shows Delete Forever
 key Esc
 settle
 key [ c
@@ -121,12 +145,24 @@ settle
 size 1120 720
 key [ c
 settle
+# The line under the toolbar pulses while a folder opens, so the screen never comes to rest: check it anyway.
 stall Slow
 key Down
 key Enter
-frames 40
+frames 60
 expect opening
+expect shows Opening “Slow”…
+readable
 key Esc
 settle
 release Slow
 settle
+# A folder of your own in the sidebar has a small cross to remove it
+key k c
+settle
+type Add to Sidebar
+settle
+key Enter
+settle
+expect says Added “Slow” to the sidebar
+expect shows xmark

@@ -148,6 +148,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "opening" => assert s.slow
                 "says" => assert s.toast == line[12..]
                 "quit" => assert scene.quit
+                "shows" => stop_at(shows(scene, line[13..]))
                 "rows" => assert "${s.rows.len()}" == p[2]
                 "peek" => assert s.peek && s.page_lines[0] == p[2]
                 "clash" => assert !s.tangles.is_empty()
@@ -174,6 +175,10 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             assert surface.screenshot("$out/${p[1]}.png")
             continue
         }
+        if op == "readable" {
+            stop_at(too_faint(scene, line))
+            continue
+        }
         if op == "motion" {
             scene.prefer(match p[1] { "reduced" => .Reduced, "instant" => .Instant, "full" => .Full, _ => { assert false; .Full } })
             continue
@@ -182,6 +187,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             // Input has no right button, so send what the list makes of one.
             let msg: Msg = .Press { x: std.num.parse_f32(p[1]) ?? 0.0, y: std.num.parse_f32(p[2]) ?? 0.0, wx: std.num.parse_f32(p[1]) ?? 0.0, wy: std.num.parse_f32(p[2]) ?? 0.0, row: if p.len() > 3 { std.num.parse_u64(p[3]) ?? UNKNOWN } else { UNKNOWN }, clicks: 1, toggle: false, range: false, menu: true }
             change(mut s, move msg)
+            scene.invalidate()
             continue
         }
         let settle = op == "settle"
@@ -241,8 +247,9 @@ priv fn blank_thumbs(q: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
     }
 }
 
-priv fn verify_scene(scene: ui.Scene<Msg>, s: State, name: str) needs { std.sys.Stdio } {
-    let problems = check(scene, s, name)
+priv fn verify_scene(scene: ui.Scene<Msg>, s: State, name: str) needs { std.sys.Stdio } { stop_at(check(scene, s, name)) }
+
+priv fn stop_at(problems: Vec<str>) needs { std.sys.Stdio } {
     for problem in problems { std.sys.Stdio.eprintln(problem) }
     assert problems.is_empty()
 }

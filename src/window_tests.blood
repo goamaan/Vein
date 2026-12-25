@@ -59,10 +59,10 @@ test "the old folder stays until the new one arrives, and a late reply is ignore
     assert s.path == "/demo/Work" && s.forward.len() == 1
 }
 
-test "a folder that can't be opened leaves you where you were" {
+test "a folder that isn't there leaves you where you were" {
     let s = sample(3)
     change(mut s, .Go("/demo/Locked"))
-    hear(mut s, .Listed { gen: s.gen, path: "/demo/Locked", items: [], ok: false, stamp: 0, locked: false, took: 1 })
+    hear(mut s, .Listed { gen: s.gen, path: "/demo/Locked", items: [], ok: false, stamp: 0, locked: false, took: 1, why: .Gone })
     assert s.path == "/demo/Work" && s.rows.len() == 4 && s.toast_bad && s.back.is_empty()
 }
 
@@ -732,6 +732,7 @@ test "leaving a folder that is being counted never leaves the count running" {
     t.sizing = true
     t.growing = 1
     t.gen = 5
+    t.went = true
     hear(mut t, .Listed { gen: 5, path: "/demo/gone", items: [], ok: false, stamp: 0, locked: false, took: 0 })
     assert t.growing == 20 && t.outbox.len() == 20
 }

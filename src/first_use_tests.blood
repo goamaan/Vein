@@ -1,0 +1,367 @@
+namespace vein
+
+// What someone meets in the first minute: a folder macOS won't show, one that takes its time, a small window,
+// ⌘W, and changing their mind about a paste. Folders here are stubs, so nothing waits and no permission is needed.
+
+/// Answers the last request for a folder.
+priv fn answer_with(mut s: State, path: str, items: Vec<Entry>, why: Unread) {
+    hear(mut s, .Listed { gen: s.gen, path: path.clone(), items: items.clone(), ok: why is .None, stamp: 2, locked: false, took: 1, why })
+}
+priv fn one_file(name: str) -> Vec<Entry> { [Entry { name: name.clone(), search: name.clone(), kind: "Text", identity: "7:7" }] }
+
+priv fn drawn(s: State, w: f32, h: f32) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(w, h)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    move scene
+}
+
+/// Everything written in the window.
+priv fn words(scene: ui.Scene<Msg>) -> str {
+    let d = scene.slab.v.decl
+    let out = ""
+    for i in 0..d.text_len.len() {
+        let at = d.text_at[i].to_u64()
+        let len = d.text_len[i].to_u64()
+        if len > 0 { out.push(std.text.from_utf8_slice(d.bytes.view_of()[at..at + len]) ?? ""); out.push("\n") }
+    }
+    out
+}
+
+priv fn pane() -> ui.Id { list_id().child("unread") }
+priv fn way(key: str) -> ui.Id { pane().child("ways").child(key) }
+priv fn opening_id() -> ui.Id { ui.key("vein").child("opening").child("card") }
+
+priv fn activate(mut s: State, id: ui.Id) {
+    let scene = drawn(s, 1120.0, 720.0)
+    assert scene.rect_of(id).is_some()
+    scene.input_with(mut s, .Activate { id }, draw, |mut s, move msg, move cmds| { change(mut s, move msg); move cmds })
+}
+
+/// Runs the app's own update without a window, and says whether it asked to quit.
+priv fn run_update(mut s: State, move msg: Msg, on: Lines) -> bool needs { std.sys.Clock, Mac, Darwin, ui.WindowHost } {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, move msg, mut cmds, on)
+    let quit = false
+    while (cmds.pop()) is .Some(e) { if e is .Quit { quit = true } }
+    quit
+}
+test "a folder macOS keeps from Vein says so, and never looks empty" {
+    let s = sample(3)
+    change(mut s, .Go("/demo/Documents"))
+    answer_with(mut s, "/demo/Documents", [], .Private)
+    assert s.path == "/demo/Documents" && s.unread is .Private && s.rows.is_empty() && !s.loading && s.toast.is_empty()
+    let scene = drawn(s, 1120.0, 720.0)
+    let text = words(scene)
+    assert text.contains("Vein can’t open “Documents”") && text.contains("Files & Folders") && text.contains("Can’t be opened")
+    assert !text.contains("empty") && !text.contains("0 items")
+    s.details = true
+    assert !words(drawn(s, 1120.0, 720.0)).contains("0 B")
+    s.details = false
+    assert scene.rect_of(way("again")).is_some()
+    s.outbox = []
+    activate(mut s, way("allow"))
+    assert s.outbox[0] is .Launch { paths, .. } && paths[0].ends_with("?Privacy_FilesAndFolders")
+    // Other protected places need Full Disk Access instead.
+    s.path = "/demo/Library/Mail"
+    s.outbox = []
+    change(mut s, .Privacy)
+    assert s.outbox[0] is .Launch { paths, .. } && paths[0].ends_with("?Privacy_AllFiles")
+    s.path = "/demo/Documents"
+    // Trying again and failing again is answered. Then it works.
+    activate(mut s, way("again"))
+    assert s.loading
+    // The explanation stays while it looks.
+    assert words(drawn(s, 1120.0, 720.0)).contains("Vein can’t open")
+    answer_with(mut s, "/demo/Documents", [], .Private)
+    assert words(drawn(s, 1120.0, 720.0)).contains("Vein still can’t open “Documents”") && s.toast.is_empty()
+    change(mut s, .Refresh)
+    answer_with(mut s, "/demo/Documents", one_file("letter.txt"), .None)
+    assert s.unread is .None && s.rows.len() == 1 && drawn(s, 1120.0, 720.0).rect_of(pane()).is_none()
+    // Back still leads to where it was opened from.
+    change(mut s, .Back)
+    assert s.going.path == "/demo/Work"
+}
+
+test "each reason a folder can't be shown gets its own words, at every size" {
+    for why in [Unread.Private, Unread.Denied, Unread.Gone, Unread.Broken] {
+        let s = State { home: "/demo" }
+        request(mut s, Spot { path: "/demo/A folder with quite a long name that has to be shortened" })
+        answer_with(mut s, "/demo/A folder with quite a long name that has to be shortened", [], why)
+        for w in [480.0f32, 640.0, 1120.0] { for side in [false, true] {
+            s.details = side
+            let scene = drawn(s, w, 320.0)
+            let text = words(scene)
+            assert text.contains(if why is .Gone { "Vein can’t find" } else { "Vein can’t open" }) && !text.contains("empty")
+            // Only macOS privacy can be put right in Privacy & Security.
+            assert scene.rect_of(way("allow")).is_some() == (why is .Private)
+            let room = scene.rect_of(list_id()) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+            for id in [pane().child("title"), pane().child("why"), pane().child("ways")] {
+                let r = scene.rect_of(id) ?? ui.Rect.new(-1.0, -1.0, 0.0, 0.0)
+                assert r.x >= room.x && r.x + r.w <= room.x + room.w && r.y >= room.y && r.y + r.h <= room.y + room.h
+            }
+        } }
+    }
+    assert refusal(1) is .Private && refusal(13) is .Denied && refusal(2) is .Gone
+}
+
+test "real refusals are told apart" {
+    provide { std.sys.Host, Darwin } {
+        let .Ok(root) = try std.r#test.TempDir.with_prefix("vein-refused") else { assert false; return }
+        defer root.close_quiet()
+        let shut = std.path.join(root.path(), "shut")
+        assert (try std.sys.Fs.create_dir_mode(shut, 0)).is_ok()
+        assert (try scan_fast(shut, false)) is .Err(e) && why_unread(shut, e) is .Denied
+        let none = std.path.join(root.path(), "none")
+        assert (try scan_fast(none, false)) is .Err(e) && why_unread(none, e) is .Gone
+        assert (try std.sys.write_text(none, "a file")).is_ok()
+        assert (try scan_fast(none, false)) is .Err(e) && why_unread(none, e) is .Gone
+    }
+}
+
+test "a refusal leaves nothing from before to act on" {
+    let s = sample(3)
+    change(mut s, .Query("file"))
+    let old = s.seek
+    hear(mut s, .Found { gen: s.seek, items: [found("Below/file.txt")] })
+    change(mut s, .SelectAll)
+    reload(mut s)
+    s.outbox = []
+    answer_with(mut s, "/demo/Work", [], .Denied)
+    assert s.items.is_empty() && s.picks == 0 && !s.seeking && s.seek > old
+    for j in s.outbox { assert !(j is .Seek { q, .. } && !q.is_empty()) }
+    // A late find from the old search doesn't appear under the explanation.
+    hear(mut s, .Found { gen: old, items: [found("Below/file.txt")] })
+    assert s.items.is_empty() && drawn(s, 1120.0, 720.0).rect_of(pane()).is_some()
+}
+
+test "a slow folder leaves the old one working, and Cancel puts everything back" {
+    let s = sample(60)
+    s.back = [Spot { path: "/demo" }]
+    s.forward = [Spot { path: "/demo/Later" }]
+    change(mut s, .Go("/Volumes/Backup"))
+    // Quick folders never get as far as saying so.
+    assert drawn(s, 1120.0, 720.0).rect_of(opening_id()).is_none()
+    let asked = s.gen
+    change(mut s, .Slow(asked - 1))
+    assert !s.slow
+    change(mut s, .Slow(asked))
+    let scene = drawn(s, 1120.0, 720.0)
+    assert scene.rect_of(opening_id()).is_some() && words(scene).contains("Opening “Backup”…")
+    // The old folder still scrolls, selects and copies.
+    pick(mut s, 2, false, false)
+    change(mut s, .Copy)
+    change(mut s, .Wheel(40.0))
+    assert s.path == "/demo/Work" && s.picks == 1 && s.clip == ["/demo/Work/file 1.txt"] && s.top == 40.0
+    change(mut s, .Rename)
+    assert !s.renaming && s.toast.contains("Press Esc")
+    activate(mut s, opening_id().child("stop"))
+    assert !leaving(s) && !s.slow && s.path == "/demo/Work" && s.going.path == "/demo/Work"
+    assert s.back.len() == 1 && s.back[0].path == "/demo" && s.forward.len() == 1 && s.picks == 1
+    // The late answer is ignored, and the old folder is read again.
+    hear(mut s, .Listed { gen: asked, path: "/Volumes/Backup", items: one_file("late"), ok: true, stamp: 9, locked: false, took: 1 })
+    assert s.path == "/demo/Work" && s.rows.len() == 61
+    let items = s.items.clone()
+    answer_with(mut s, "/demo/Work", items, .None)
+    assert s.picks == 1 && s.top == 40.0
+}
+
+test "a search belongs to the folder it was typed in" {
+    let s = sample(12)
+    change(mut s, .Query("file 1"))
+    let hits = s.rows.len()
+    change(mut s, .Go("/demo/Slow"))
+    let gen = s.gen
+    change(mut s, .Slow(gen))
+    // The box and the list agree while the old folder is still in use.
+    assert s.query == "file 1" && s.rows.len() == hits
+    change(mut s, .Query("file 2"))
+    answer_with(mut s, "/demo/Slow", one_file("other.txt"), .None)
+    assert s.query.is_empty() && s.rows.len() == 1
+    // Going to a folder that turns out to be gone, or cancelling, keeps what was typed last.
+    let t = sample(12)
+    change(mut t, .Query("file 1"))
+    for gone in [true, false] {
+        change(mut t, .Go("/demo/Slow"))
+        let asked = t.gen
+        change(mut t, .Slow(asked))
+        change(mut t, .Query(if gone { "" } else { "file 2" }))
+        if gone { answer_with(mut t, "/demo/Slow", [], .Gone) } else { change(mut t, .StopOpening) }
+        assert t.query == (if gone { "" } else { "file 2" }) && t.path == "/demo/Work" && !t.slow
+    }
+}
+
+test "Escape cancels a slow folder only after whatever is in front of it" {
+    let s = sample(3)
+    pick(mut s, 1, false, false)
+    change(mut s, .Go("/demo/Slow"))
+    // Not said yet, so Escape means what it always does.
+    change(mut s, .Escape)
+    assert s.loading && s.picks == 0
+    let gen = s.gen
+    change(mut s, .Slow(gen))
+    pick(mut s, 1, false, false)
+    s.menu = true
+    change(mut s, .Escape)
+    assert !s.menu && s.slow && s.picks == 1
+    // Clearing the search is not cancelling.
+    change(mut s, .Query("file"))
+    change(mut s, .ClearSearch)
+    assert s.slow && s.query.is_empty()
+    change(mut s, .Escape)
+    assert !s.slow && !leaving(s) && s.picks == 1
+}
+
+test "going somewhere else from a slow folder works, again and again" {
+    let s = sample(3)
+    for path in ["/demo/One", "/demo/Two", "/demo/Three"] {
+        change(mut s, .Go(path.clone()))
+        let gen = s.gen
+        change(mut s, .Slow(gen))
+        assert s.slow
+    }
+    change(mut s, .Go("/demo/Quick"))
+    assert !s.slow
+    answer_with(mut s, "/demo/Quick", [], .None)
+    assert s.path == "/demo/Quick" && s.back.len() == 1 && s.back[0].path == "/demo/Work"
+}
+
+test "choosing the folder on screen stays there" {
+    let s = sample(3)
+    change(mut s, .Go("/demo/Slow"))
+    change(mut s, .Go("/demo/Work"))
+    assert !leaving(s) && s.back.is_empty() && s.path == "/demo/Work"
+}
+
+test "going on from a tab that never opened keeps that tab's own way back" {
+    let s = sample(3)
+    change(mut s, .GoTab("/demo/Slow"))
+    change(mut s, .Go("/demo/Next"))
+    change(mut s, .Go("/demo/Last"))
+    answer_with(mut s, "/demo/Last", [], .None)
+    assert s.back.len() == 1 && s.back[0].path == "/demo/Slow"
+}
+
+test "nothing can be made or pasted before a folder has opened" {
+    let s = State { home: "/demo", clip: ["/a/one"] }
+    request(mut s, Spot { path: "/demo" })
+    s.outbox = []
+    change(mut s, .NewFolder)
+    change(mut s, .Paste(false))
+    assert s.outbox.is_empty() && s.acting == 0
+}
+
+test "cancelling a slow tab returns to the tab on screen" {
+    let s = sample(3)
+    s.sort = "Kind"
+    change(mut s, .GoTab("/Volumes/Backup"))
+    s.sort = "Size"
+    let gen = s.gen
+    change(mut s, .Slow(gen))
+    assert s.tab == 1 && s.shown == 0
+    // The tab strip names the tab for where it is going, not for the folder still on screen.
+    assert words(drawn(s, 1120.0, 720.0)).contains("Backup\n")
+    change(mut s, .StopOpening)
+    assert s.tab == 0 && s.path == "/demo/Work" && s.sort == "Kind" && s.tabs.len() == 2 && s.tabs[1].here.path == "/Volumes/Backup"
+    let items = s.items.clone()
+    answer_with(mut s, "/demo/Work", items, .None)
+    // The tab on screen can be closed while another one opens. Then there is nowhere else to return to.
+    change(mut s, .TabPick(1))
+    change(mut s, .TabClose(0))
+    assert s.tab == 0 && s.shown == UNKNOWN
+    let later = s.gen
+    change(mut s, .Slow(later))
+    change(mut s, .StopOpening)
+    assert s.tab == 0 && s.path == "/demo/Work" && !s.slow
+}
+
+test "a tab whose folder has gone says so instead of showing another folder" {
+    let s = sample(3)
+    change(mut s, .GoTab("/demo/Gone"))
+    answer_with(mut s, "/demo/Gone", [], .Gone)
+    assert s.path == "/demo/Gone" && s.unread is .Gone && words(drawn(s, 1120.0, 720.0)).contains("Vein can’t find “Gone”")
+}
+
+test "at launch a slow first folder says what it is waiting for" {
+    let s = State { home: "/demo" }
+    request(mut s, Spot { path: "/demo" })
+    let gen = s.gen
+    change(mut s, .Slow(gen))
+    let scene = drawn(s, 1120.0, 720.0)
+    assert words(scene).contains("Opening “Home”…") && scene.rect_of(opening_id().child("stop")).is_none() && !words(scene).contains("0 items")
+    change(mut s, .Escape)
+    assert s.loading
+}
+
+test "every toolbar control stays inside the window" {
+    let s = sample(3)
+    s.path = "/demo/A folder with quite a long name/And another one that is even longer than that"
+    s.back = [Spot { path: "/demo" }]
+    // Every width, because the breakpoints are where things go wrong.
+    for points in 480..1000u64 { for rail in [true, false] {
+        let w = points.to_f32()
+        s.rail = rail
+        let scene = drawn(s, w, 420.0)
+        let tools = browser_id().child("tools")
+        let seen: u64 = 0
+        let last: f32 = 0.0
+        for key in ["Show Sidebar", "Back", "Forward", "crumbs", "views", "New Folder", "Show Details", "search"] {
+            if scene.rect_of(tools.child(key)) is .Some(r) {
+                assert r.x >= last && r.x + r.w <= w - 11.0 && r.w > 0.0
+                last = r.x + r.w
+                seen += 1
+            }
+        }
+        assert seen >= 6
+        // The folder's name keeps enough room to be read.
+        assert scene.rect_of(tools.child("crumbs")) is .Some(r) && r.w >= 80.0
+    } }
+}
+
+test "⌘W closes tabs, then the window" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        let s = sample(3)
+        s.tabs = [Tab { here: Spot { path: "/demo/Work" } }]
+        change(mut s, .TabNew)
+        assert !run_update(mut s, .TabClose(1), on) && s.tabs.len() == 1
+        // The shortcut itself, on the last tab.
+        let scene = drawn(s, 1120.0, 720.0)
+        s.toast = ""
+        scene.input_with(mut s, .Key { key: .Char('w'), mods: ui.Mods { cmd: true } }, draw, |mut s, move msg, move cmds| { if msg is .TabClose(0) { s.toast = "heard" }; move cmds })
+        assert s.toast == "heard"
+        // A name being typed is saved first. If that fails the window stays to say so.
+        pick(mut s, 1, false, false)
+        s.loading = false
+        begin_edit(mut s, 1)
+        s.edit.set("taken.txt")
+        assert !run_update(mut s, .TabClose(0), on) && s.closing && s.acting == 1
+        assert on.replies.try_send(.Acted { out: Outcome { notice: "Couldn’t rename it", problem: true } }).is_ok()
+        assert !run_update(mut s, .Poll, on) && !s.closing && s.toast_bad
+        s.loading = false
+        begin_edit(mut s, 1)
+        s.edit.set("free.txt")
+        assert !run_update(mut s, .TabClose(0), on)
+        assert on.replies.try_send(.Acted { out: Outcome { did: true } }).is_ok()
+        assert run_update(mut s, .Poll, on)
+        assert run_update(mut s, .TabClose(0), on)
+        release_lines(move on)
+    }
+}
+
+test "cancelling a paste never reads as if it happened" {
+    for copy in [true, false] {
+        let s = sample(3)
+        pick(mut s, 1, false, false)
+        change(mut s, if copy { .Copy } else { .Cut })
+        assert !s.toast.is_empty()
+        change(mut s, .Paste(false))
+        assert s.toast.is_empty() && s.acting == 1
+        let op: Op = .Transfer { paths: ["/a/one"], ids: ["1"], dir: "/demo/Work", copy, cut: !copy, ask: true, plan: [] }
+        hear(mut s, .Tangled { op, list: [one_clash("/a/one", false)] })
+        change(mut s, .Escape)
+        assert s.tangles.is_empty() && s.toast == (if copy { "Nothing was copied." } else { "Nothing was moved." }) && !s.toast_undo
+        // A cut that was cancelled is still ready to paste.
+        assert s.cut == !copy
+    }
+}

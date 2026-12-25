@@ -32,5 +32,4 @@ jobs:
           echo "$PWD/toolchain" >> "$GITHUB_PATH"
       - run: blood pkg fetch
       - run: git diff --exit-code -- package.lock
-      - run: make check
-      - run: make smoke
+      - run: make check smoke

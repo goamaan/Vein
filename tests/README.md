@@ -9,3 +9,12 @@ The separate Blood driver replaces the native entry point in a disposable build 
 - Each input advances one frame. `frames N` advances N ticks of 16,666,667 ns. `settle` waits for jobs and motion, failing after 240 ticks. Check the scene at each settle and shot in dump.blood.
 - Use `stall PATH`, `release PATH`, and `refuse PATH` for slow and inaccessible folders. The examples exercise the assertions. Encode spaces in file assertion paths as %20.
 - In a local replay, `shot NAME` saves a Metal PNG and `dump NAME` saves JSON with node count and row names. The external requests go to helpers.log.
+
+# Budgets
+
+Run `blood pkg fetch` after cloning. `make budgets` builds the release app, then runs the release-mode Blood benchmark twice in separate processes. `make check smoke` runs the complete CI suite. Each process rejects missing or unknown metrics and proves that increasing any one reading to its limit plus one fails the corresponding check. The printed change is the signed difference from the baseline in budgets.conf. A change to a limit needs a measured reason and a council review.
+
+- Binary and bundle measurements count logical file bytes, including the ad hoc signature. Startup measures three complete launches of that bundle, from creating the synthetic home through listing, rendering an offscreen frame and exiting. It includes the shell and PNG write. Peak RSS is the benchmark process high-water mark in bytes.
+- Frames at 1120 × 720 use the production scene and OutlineText. List and Grid scroll across 100,000 rows. Sizes and Veins fit their viewport, so each sample forces a full redraw. Test both ascending and mixed file sizes against a complete sort. Discard three warm-up frames, then take the median of eleven timings and the highest node, allocation and allocated-byte counts.
+- Read and sort 100,000 synthetic files with the native fast reader. Search ten nested directories with 1,010 text files and require all 110 matching names and contents. Report median microseconds and maximum per-thread allocation costs over three runs. Fixture creation and cleanup are outside these measurements.
+- Timing limits allow for shared runners. Compare against main on the same machine. Counts and size constrain changes even on fast hardware. These checks do not measure thread scheduling races, live progress during long copies or GPU presentation latency.

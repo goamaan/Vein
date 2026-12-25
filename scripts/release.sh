@@ -25,8 +25,7 @@ mkdir "$stage/source" "$stage/artifacts"
 git archive "$commit" | tar -x -C "$stage/source"
 cd "$stage/source"
 blood pkg fetch
-make check
-make app SIGN=-
+make check SIGN=-
 app=dist/Vein.app
 codesign --force --options runtime --timestamp --sign "$identity" "$app"
 bash scripts/smoke.sh "$app"

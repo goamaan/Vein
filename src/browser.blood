@@ -434,6 +434,15 @@ priv fn row_at(s: State, x: f32, y: f32, w: f32, h: f32) -> u64 {
     if at < s.rows.len() { at } else { UNKNOWN }
 }
 
+/// Stable insertion for the few items we draw. Leave full listings to the
+/// standard library. This avoids specializing a full sort for each UI type.
+priv fn sort_short<T>(mut list: Vec<T>, before: |T, T| -> bool) {
+    for at in 1..list.len() {
+        let i = at
+        while i > 0 && before(list[i], list[i - 1]) { list.swap(i, i - 1); i -= 1 }
+    }
+}
+
 /// A bounded min-heap keeps increasing sizes from shifting every slot on
 /// every row. At equal size the earlier row wins, as in a stable sort.
 priv fn smaller(a: (u64, u64), b: (u64, u64)) -> bool {
@@ -473,7 +482,7 @@ priv fn largest(s: State, count: u64, branches: bool) -> Vec<(u64, u64)> {
             big[i] = item
         }
     }
-    big.sort_by(|a, b| if a.1 == b.1 { a.0.cmp(b.0) } else { b.1.cmp(a.1) })
+    sort_short(mut big, |a, b| smaller(b, a))
     move big
 }
 
@@ -1552,8 +1561,13 @@ priv fn suggestions(s: State) -> Vec<Choice> {
             if n >= 40 { break }
         }
     }
-    ranked.sort_by(|a, b| b.0.cmp(a.0))
+    // Only nine results fit. Keep equal scores in command order.
     let out: Vec<Choice> = []
-    for r in ranked { if out.len() < 9 { out.push(r.1.clone()) } }
+    for _ in 0..std.num.min(ranked.len(), 9) {
+        let best: u64 = 0
+        for i in 1..ranked.len() { if ranked[i].0 > ranked[best].0 { best = i } }
+        let .Ok(entry) = try ranked.remove(best) else { break }
+        out.push(entry.1.clone())
+    }
     out
 }

@@ -80,6 +80,7 @@ priv struct State {
     view: str = "List"
     details: bool = false
     favorites: Vec<str> = []
+    arranging: bool = false
     hover: u64 = UNKNOWN
     query: str = ""
     sort: str = "Name"
@@ -242,7 +243,7 @@ priv enum Msg {
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
     Drag { x: f32, y: f32 }, Release
     DragIn, DragOut, Drop { copy: bool }, DragEnd, Over(str), Outside
-    View(str), Details, Pin, Unpin(str), Compress
+    View(str), Details, Pin, Unpin(str), Arrange, Reorder { path: str, up: bool }, Compress
     Enclose, Show(str), Many, ManyNumber(bool), ManyFind(str), ManyTo(str), ManyGo
     Hover(u64), Wheel(f32), ScrollTo(f32), Grab(f32), Move { by: i64, extend: bool }, Edge { end: bool, extend: bool }
     SelectAll, Type { text: str, at: u64 }, Open, Preview, Rename, Edit(ui.FieldChange), CommitEdit, NewFolder, Trash
@@ -806,20 +807,6 @@ priv fn commit_edit(mut s: State) {
     if name != leaf(path) { act(mut s, .Rename { path: move path, id: move id, name: move name }) }
 }
 
-/// The sidebar in order: folders everyone has, folders you added, then disks and the Trash.
-priv fn sidebar_places(s: State) -> Vec<Place> {
-    let out: Vec<Place> = []
-    let pinned = false
-    for p in s.places {
-        if !pinned && (p.eject || p.title == "iCloud Drive" || p.title == "Trash") {
-            pinned = true
-            for f in s.favorites { out.push(Place { title: leaf(f), path: f.clone(), icon: "folder", pin: true }) }
-        }
-        out.push(p.clone())
-    }
-    out
-}
-
 /// Where a drop would land: a sidebar place, the folder under the pointer, or the open folder.
 /// Empty when the pointer is over something that can't take files.
 priv fn drop_target(s: State) -> str {
@@ -972,11 +959,18 @@ priv fn change(mut s: State, move msg: Msg) {
             s.hover = UNKNOWN
             if s.view == "Veins" && s.twigs.len() == 0 && !s.loading { count_folders(mut s) } }
         .Details => { s.details = !s.details; s.refocus = true; s.save = true }
+        .Arrange => { s.arranging = !s.arranging; s.refocus = true }
+        .Reorder { path, up } => reorder(mut s, path, up)
         .Pin => {
-            let one = chosen(s)
-            let path = if s.picks == 1 && s.items[s.rows[one]].folder { full(s, s.rows[one]) } else { s.path.clone() }
+            let path = favorite_target(s)
+            if path.is_empty() { return }
             let there = for p in sidebar_places(s) { if p.path == path { break true } } else { false }
-            if !there { say(mut s, "Added “${leaf(path)}” to the sidebar", false, false); s.favorites.push(move path); s.save = true }
+            if !there {
+                say(mut s, "Added “${display_name(leaf(path))}” to the sidebar", false, false)
+                s.favorites.push(move path)
+                s.rail = true
+                s.save = true
+            } else { say(mut s, "Already in the sidebar", false, false) }
         }
         .Unpin(path) => {
             let keep: Vec<str> = []
@@ -1175,6 +1169,7 @@ priv fn change(mut s: State, move msg: Msg) {
             else if s.many { s.many = false }
             else if s.renaming { s.renaming = false }
             else if s.peek { s.peek = false }
+            else if s.arranging { s.arranging = false }
             else if !s.query.is_empty() {
                 let name = spot(s).name
                 s.query = ""
@@ -1257,8 +1252,7 @@ priv fn commands(s: State) -> Vec<Choice> {
     list.push(Choice { title: "View as Grid", note: "⌥⌘2", icon: "square.grid.2x2", msg: .View("Grid") })
     list.push(Choice { title: "View by Size", note: "⌥⌘3", icon: "square.split.2x2", msg: .View("Sizes") })
     list.push(Choice { title: "View as Veins", note: "⌥⌘4", icon: "point.3.connected.trianglepath.dotted", msg: .View("Veins") })
-    list.push(Choice { title: "Add to Sidebar", note: "", icon: "pin", msg: .Pin })
-    if s.favorites.contains(s.path) { list.push(Choice { title: "Remove from Sidebar", note: "", icon: "pin.slash", msg: .Unpin(s.path.clone()) }) }
+    favorite_commands(s, mut list)
     for key in ["Name", "Date Modified", "Size", "Kind"] {
         list.push(Choice { title: "Sort by $key", note: "", icon: "arrow.up.arrow.down", msg: .Sort(key.clone()) })
     }

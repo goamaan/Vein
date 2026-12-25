@@ -12,7 +12,8 @@ priv fn rename_id(s: State) -> ui.Id {
     rows.index(row).child("cell").child("edit")
 }
 
-priv fn place_row(s: State, mut v: ui.View<Msg>, i: u64, p: Place) {
+priv fn place_row(s: State, mut v: ui.View<Msg>, i: u64, p: Place, last: bool) {
+    let editing = s.arranging && !location(p)
     let active = s.path == p.path
     let target = s.dropping && s.over == p.path
     let style = v.style(ui.Style {
@@ -20,11 +21,16 @@ priv fn place_row(s: State, mut v: ui.View<Msg>, i: u64, p: Place) {
         hover_bg: .Some(rgb(if active { PICKED_SIDE } else { RAISED })), animate: true
         border: if target { .Some(rgb(RED)) } else { .None }, border_w: if target { 1.0 } else { 0.0 }
     })
-    v.row("place-$i", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 8.0, right: 4.0 }, style }) { mut v =>
-        v.on_click(.Go(p.path.clone()))
+    v.row("place-${p.path}", ui.Box { h: .Fixed(28.0), gap: if editing { 2.0 } else { 8.0 }, align: .Center, pad: ui.Insets { left: 8.0, right: 4.0 }, style }) { mut v =>
+        if !editing { v.on_click(.Go(p.path.clone())) }
         symbol(mut v, "icon", p.icon, 14.0, if active { RED } else { SOFT })
-        v.text_box("title", fit(mut v, display_name(p.title), 134.0, ui.Font.sized(BODY, ui.FACE_MEDIUM)), .Fill, .Fixed(17.0),
+        v.text_box("title", fit(mut v, display_name(p.title), if editing { 70.0 } else if p.pin || p.eject { 108.0 } else { 134.0 }, ui.Font.sized(BODY, ui.FACE_MEDIUM)), .Fill, .Fixed(17.0),
             ink(mut v, if active { INK } else { 0xd8d2d2 }, BODY, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+        if editing {
+            tool(mut v, "Move Up", "chevron.up", i > 0, .Reorder { path: p.path.clone(), up: true })
+            tool(mut v, "Move Down", "chevron.down", !last, .Reorder { path: p.path.clone(), up: false })
+            if !p.pin { v.spacer("end", .Fixed(22.0), .Fixed(1.0)) }
+        }
         if p.eject {
             v.row("eject", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 5.0, hover_bg: .Some(rgb(LINE)) }) }) { mut v =>
                 symbol(mut v, "icon", "eject.fill", 10.0, SOFT)
@@ -56,17 +62,22 @@ priv fn sidebar(s: State, mut v: ui.View<Msg>) {
             tool(mut v, "Hide Sidebar", "sidebar.left", true, .Rail)
         }
         v.scroll("places", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-            caption_row(mut v, "favorites", "Favorites")
+            v.row("favorites", ui.Box { h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                v.text("title", "Favorites", ink(mut v, FAINT, CAPTION, ui.FACE_SEMIBOLD))
+                v.space()
+                v.text("edit", if s.arranging { "Done" } else { "Edit" }, ink(mut v, if s.arranging { RED_TEXT } else { SOFT }, DETAIL, ui.FACE_MEDIUM))
+                v.on_click(.Arrange)
+            }
             let split = false
             let all = sidebar_places(s)
             for i in 0..all.len() {
                 let p = all[i]
-                if !split && (p.eject || p.title == "iCloud Drive" || p.title == "Trash") {
+                if !split && location(p) {
                     split = true
                     v.spacer("gap", .Fill, .Fixed(12.0))
                     caption_row(mut v, "locations", "Locations")
                 }
-                place_row(s, mut v, i, p)
+                place_row(s, mut v, i, p, i + 1 == all.len() || location(all[i + 1]))
             }
         }
     }
@@ -474,7 +485,8 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
     for c in commands(s) {
         let wanted = if any { has_ext(["Open", "Open With…", "Peek", "Put Back", "Delete Forever…", "Rename", "Duplicate", "Copy", "Cut", "Copy Path", "Show in Finder", "Open in Terminal", "Move to Trash"], c.title) }
             else { has_ext(["New Folder", "Empty Trash…", "Copy Path", "Show in Finder", "Open in Terminal", "Show Hidden Files", "Hide Hidden Files"], c.title) }
-        if wanted || c.title.starts_with("Paste ") || (any && s.picks > 1 && c.title.starts_with("Rename ")) { items.push(c.clone()) }
+        let folder = s.picks == 0 || (s.picks == 1 && s.items[s.rows[chosen(s)]].folder)
+        if wanted || (folder && (c.msg is .Pin || c.msg is .Unpin(_))) || c.title.starts_with("Paste ") || (any && s.picks > 1 && c.title.starts_with("Rename ")) { items.push(c.clone()) }
     }
     let vp = v.vp()
     let tall = items.len().to_f32() * 28.0 + 12.0
@@ -606,6 +618,7 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
     v.key(.Char('r'), cmd, .Refresh)
     v.key(.Char('b'), cmd, .Rail)
     v.key(.Char('t'), cmd, .TabNew)
+    v.key(.Char('t'), ui.Mods { cmd: true, ctrl: true }, .Pin)
     v.key(.Char('w'), cmd, .TabClose(s.tab))
     v.key(.Tab, ui.Mods { ctrl: true }, .TabStep(1))
     v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .TabStep(-1))

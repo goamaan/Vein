@@ -28,6 +28,8 @@ This builds `dist/Vein.app` and opens it. Drag the app to Applications to keep i
 
 **Look without opening.** Space shows a picture, the start of a text file, or the facts about anything else. Use the arrow keys to step through pictures. The last picture stays on screen until the next is ready.
 
+**Keep folders close.** Right-click a folder and choose Add to Sidebar, or press ⌃⌘T. Edit next to Favorites lets you reorder your folders and the standard ones. In ⌘K, use Move Favorite Up or Down. Removing a shortcut leaves the folder alone.
+
 **Choose an app.** Right-click up to 20 files and choose Open With, or find it in ⌘K. Type to filter the apps macOS lists for all the selected files. This opens them once without changing the default.
 
 **Find things.** ⌘F filters the open folder as you type, then looks through every folder below it, first at names and then inside text and code files up to 2 MB. ⌘K runs any command, jumps to a folder, or opens a path you type.

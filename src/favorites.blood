@@ -1,0 +1,62 @@
+namespace vein
+
+priv fn location(p: Place) -> bool {
+    p.eject || p.icon == "icloud" || p.icon == "trash"
+}
+
+/// Older settings store just the user's pins. On the first reorder, remember the
+/// full order, including the standard folders. Mounted disks stay separate.
+priv fn favorite_places(s: State) -> Vec<Place> {
+    let out: Vec<Place> = []
+    for p in s.places {
+        if !location(p) && !s.favorites.contains(p.path) { out.push(p.clone()) }
+    }
+    for path in s.favorites {
+        let existing: Option<Place> = for p in s.places { if path == p.path { break .Some(p.clone()) } } else { .None }
+        if existing is .Some(p) {
+            if !location(p) { out.push(p.clone()) }
+        } else { out.push(Place { title: leaf(path), path: path.clone(), icon: "folder", pin: true }) }
+    }
+    move out
+}
+
+priv fn sidebar_places(s: State) -> Vec<Place> {
+    let out = favorite_places(s)
+    for p in s.places { if location(p) { out.push(p.clone()) } }
+    move out
+}
+
+priv fn favorite_target(s: State) -> str {
+    if s.picks == 1 && s.items[s.rows[chosen(s)]].folder { full(s, s.rows[chosen(s)]) } else { s.path.clone() }
+}
+
+priv fn reorder(mut s: State, path: str, up: bool) {
+    let places = favorite_places(s)
+    let i = for i in 0..places.len() { if places[i].path == path { break i } } else { return }
+    if (up && i == 0) || (!up && i + 1 == places.len()) { return }
+    let other = if up { i - 1 } else { i + 1 }
+    let paths: Vec<str> = []
+    for j in 0..places.len() {
+        let at = if j == i { other } else if j == other { i } else { j }
+        paths.push(places[at].path.clone())
+    }
+    s.favorites = move paths
+    s.save = true
+    s.rail = true
+}
+
+priv fn favorite_commands(s: State, mut list: Vec<Choice>) {
+    let path = favorite_target(s)
+    if path.is_empty() { return }
+    let places = favorite_places(s)
+    for i in 0..places.len() {
+        let p = places[i]
+        if p.path != path { continue }
+        if p.pin { list.push(Choice { title: "Remove from Sidebar", note: "", icon: "pin.slash", msg: .Unpin(path.clone()) }) }
+        if i > 0 { list.push(Choice { title: "Move Favorite Up", note: "", icon: "arrow.up", msg: .Reorder { path: path.clone(), up: true } }) }
+        if i + 1 < places.len() { list.push(Choice { title: "Move Favorite Down", note: "", icon: "arrow.down", msg: .Reorder { path: path.clone(), up: false } }) }
+        return
+    }
+    for p in s.places { if p.path == path { return } }
+    list.push(Choice { title: "Add to Sidebar", note: "⌃⌘T", icon: "pin", msg: .Pin })
+}

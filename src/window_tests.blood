@@ -849,3 +849,26 @@ test "Terminal gets the selected folder or the containing folder, never a file" 
     change(mut s, .Terminal)
     assert s.outbox[0] is .Launch { paths, app, .. } && app == TERMINAL && paths == ["/demo/Work/Art"]
 }
+
+test "favorites reorder around built-ins, survive settings and never move files" {
+    let s = sample(1)
+    s.favorites = ["/offline/Trash"]
+    pick(mut s, 0, false, false)
+    change(mut s, .Pin)
+    change(mut s, .Pin)
+    let path = "/demo/Work/Archive"
+    assert s.favorites == ["/offline/Trash", path.clone()]
+    change(mut s, .Reorder { path: path.clone(), up: true })
+    change(mut s, .Reorder { path: path.clone(), up: true })
+    change(mut s, .Reorder { path: path.clone(), up: true })
+    let saved = std.json.decode<Settings>(std.json.encode(settings_of(s))) ?? Settings {}
+    assert saved.favorites == [path.clone(), "/demo", "/offline/Trash"]
+    let fresh = sample(1)
+    fresh.favorites = saved.favorites.clone()
+    let places = sidebar_places(fresh)
+    assert places[0].pin && !places[1].pin && !location(places[2]) && places[3].eject
+    change(mut fresh, .Reorder { path: path.clone(), up: false })
+    assert fresh.favorites[1] == path
+    change(mut fresh, .Unpin(path.clone()))
+    assert fresh.favorites == ["/demo", "/offline/Trash"] && s.outbox.is_empty() && fresh.outbox.is_empty()
+}

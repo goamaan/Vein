@@ -243,6 +243,13 @@ priv fn hear(mut s: State, move reply: Reply) {
                 s.inspection.mode = mode
             }
         }
+        .Indexed { serial, paths, note } => {
+            if s.finder && s.indexed.waiting && s.indexed.serial == serial {
+                s.indexed.paths = move paths
+                s.indexed.note = move note
+                s.indexed.waiting = false
+            }
+        }
         .Handlers { serial, apps } => {
             if s.finder && s.picker.waiting && s.picker.serial == serial {
                 s.picker.waiting = false
@@ -338,6 +345,7 @@ priv struct Lines {
     help: std.sync.Channel<Job>
     watch: std.sync.Channel<Job>
     find: std.sync.Channel<Job>
+    index: std.sync.Channel<Job>
     paint: std.sync.Channel<Job>
     enlarge: std.sync.Channel<Job>
     info: std.sync.Channel<Job>
@@ -349,13 +357,13 @@ priv struct Lines {
 /// The same queues drive native workers and synchronous scripted input.
 priv fn new_lines() -> Lines {
     Lines {
-        read: std.sync.Channel.new<Job>(0), work: std.sync.Channel.new<Job>(0), find: std.sync.Channel.new<Job>(0)
+        read: std.sync.Channel.new<Job>(0), work: std.sync.Channel.new<Job>(0), find: std.sync.Channel.new<Job>(0), index: std.sync.Channel.new<Job>(0)
         paint: std.sync.Channel.new<Job>(0), enlarge: std.sync.Channel.new<Job>(0), info: std.sync.Channel.new<Job>(0), grow: std.sync.Channel.new<Job>(0), help: std.sync.Channel.new<Job>(0), count: std.sync.Channel.new<Job>(0), watch: std.sync.Channel.new<Job>(0), looks: std.sync.Channel.new<str>(1), replies: std.sync.Channel.new<Reply>(0)
     }
 }
 
 priv fn release_lines(move on: Lines) {
-    let Lines { read, count, work, help, watch, find, paint, enlarge, info, grow, looks, replies } = on
+    let Lines { read, count, work, help, watch, find, index, paint, enlarge, info, grow, looks, replies } = on
     std.sync.Channel.release(move looks)
     std.sync.Channel.release(move read)
     std.sync.Channel.release(move count)
@@ -363,6 +371,7 @@ priv fn release_lines(move on: Lines) {
     std.sync.Channel.release(move help)
     std.sync.Channel.release(move watch)
     std.sync.Channel.release(move find)
+    std.sync.Channel.release(move index)
     std.sync.Channel.release(move paint)
     std.sync.Channel.release(move enlarge)
     std.sync.Channel.release(move info)
@@ -532,7 +541,11 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
         }
         .AskPick(i) => {
             let list = suggestions(s)
-            if !s.picker.files.is_empty() {
+            if s.indexed.active { index_pick(mut s, i) }
+            else if i < list.len() && (list[i].msg is .SearchMac || list[i].msg is .SearchDocs) {
+                start_indexed(mut s, list[i].msg is .SearchDocs)
+                cmds.focus(ask_id())
+            } else if !s.picker.files.is_empty() {
                 if i < list.len() && list[i].msg is .UseApp(p) { use_app(mut s, p) }
             } else if i < list.len() && list[i].msg is .OpenWith {
                 // This command replaces the palette in place. Sending focus to
@@ -550,6 +563,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             change(mut s, move other)
         }
     }
+    if !s.finder && s.indexed.active { reset_indexed(mut s) }
     if copying && s.host != 0 { s.clip_seen = board_put(CLIPBOARD, s.clip) }
     if s.lifting && !was_lifting && s.host != 0 { if !drag_files(s.host, s.lift) { s.lifting = false; s.lift = []; s.lift_ids = [] } }
     if s.save { s.save = false; s.outbox.push(.Save { text: std.json.encode(settings_of(s)) }) }
@@ -568,6 +582,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
                 on.read.try_send(job.clone())
             }
             .Size { .. } => on.count.try_send(job.clone())
+            .Index { .. } => on.index.try_send(job.clone())
             .Seek { .. } => on.find.try_send(job.clone())
             .Thumb { key, .. } => if key.starts_with("P") { on.enlarge.try_send(job.clone()) } else { on.paint.try_send(job.clone()) }
             .Act { .. } => on.work.try_send(job.clone())
@@ -584,7 +599,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     else if s.refocus && !s.renaming && !s.many && !s.finder { cmds.focus(list_id()) }
     s.refocus = false
     if s.toast_n != old_toast { cmds.after(std.time.millis(if s.toast_bad { 7000 } else { 4500 }), .Dismiss(s.toast_n)) }
-    if !s.polling && (s.other.loading || s.inspection.waiting || (s.finder && s.picker.waiting) || s.loading || s.acting > 0 || s.sizing || s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0) {
+    if !s.polling && (s.indexed.waiting || s.other.loading || s.inspection.waiting || (s.finder && s.picker.waiting) || s.loading || s.acting > 0 || s.sizing || s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0) {
         s.polling = true
         cmds.after(std.time.millis(if s.loading { 4 } else if flowing(s) || s.growing > 0 { 16 } else if s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0 { 16 } else { 40 }), .Poll)
     }
@@ -698,6 +713,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             let spare = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.read, on.replies, home, store, false) } }
             let sizes = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.count, on.replies, home, store, false) } }
             let two = fork { provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Live, Darwin } { mover(on.work, on.replies, home, store, meter, false) } }
+            let indexed = fork { provide { std.sys.SystemProcess } { index_worker(on.index, on.replies) } }
             let three = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { seeker(on.find, on.replies, home, false) } }
             let five = fork { provide { Mac, std.sys.SystemProcess, std.sys.SystemFs } { helper(on.help, on.replies, store) } }
             let six = fork { provide { std.sys.SystemFs, Darwin } { watcher(on.watch, on.replies, home) } }
@@ -741,6 +757,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             on.read.close()
             on.count.close()
             on.work.close()
+            on.index.close()
             on.find.close()
             on.paint.close()
             on.enlarge.close()
@@ -753,6 +770,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             std.tasks.Task.cancel(move spare)
             std.tasks.Task.cancel(move sizes)
             std.tasks.Task.cancel(move two)
+            std.tasks.Task.cancel(move indexed)
             std.tasks.Task.cancel(move three)
             std.tasks.Task.cancel(move four)
             std.tasks.Task.cancel(move large)

@@ -1,0 +1,48 @@
+dir Archive
+file Archive/Invoice.pdf synthetic
+file Archive/Brief.txt invoice
+file Report.pdf pdf
+settle
+key f c
+type kind:pdf size:>4b
+settle
+expect rows 1
+expect selected Archive/Invoice.pdf
+key k c
+type Save Search
+key Enter
+settle
+key Esc
+settle
+expect rows 2
+key k c
+type Saved Search
+key Enter
+settle
+expect rows 1
+key Esc
+settle
+key k c
+type Search Document Contents
+key Enter
+type invoice
+key Enter
+settle
+expect log spotlight invoice
+key Enter
+settle
+expect path Archive
+expect selected Invoice.pdf
+key Up c
+settle
+key k c
+type Search This Mac
+key Enter
+type Invoice
+key Enter
+settle
+expect log spotlight Invoice
+key Enter
+settle
+expect path Archive
+expect selected Invoice.pdf

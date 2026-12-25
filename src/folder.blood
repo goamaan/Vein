@@ -271,6 +271,10 @@ priv fn text_match(path: str, q: str) -> str needs { std.sys.Fs } {
     if low.len() == text.len() && text.is_char_boundary(at) { around(text, at, q.len()) } else { around(low, at, q.len()) }
 }
 
+priv fn seek(root: str, q: str, hidden: bool, home: str, going: || -> bool, give: |move Vec<Entry>| -> bool) needs { Darwin, std.sys.Fs, std.sys.Clock } {
+    seek_filtered(root, read_filter(q, 0), hidden, home, going, give)
+}
+
 /// Searches everything below `root`: names first, then the text inside files. Links are not followed.
 /// Results arrive in small groups. `give` answers false to stop.
 priv fn seek_filtered(root: str, f: Filter, hidden: bool, home: str, going: || -> bool, give: |move Vec<Entry>| -> bool) needs { Darwin, std.sys.Fs, std.sys.Clock } {

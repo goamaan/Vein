@@ -29,3 +29,49 @@ test "search settings load older preferences and recall only a folder and a quer
     change(mut s, .RememberSearch)
     assert s.saved.is_empty()
 }
+
+test "indexed search runs only on submit, ignores stale replies and reveals without opening" {
+    let s = sample(4)
+    change(mut s, .SearchMac)
+    change(mut s, .Ask("invoice"))
+    assert s.outbox.is_empty() && s.indexed.active
+    index_pick(mut s, 0)
+    assert s.outbox[0] is .Index { folder, query, .. } && folder.is_empty() && query == "invoice"
+    let first = s.indexed.serial
+    change(mut s, .Ask("bill"))
+    hear(mut s, .Indexed { serial: first, paths: ["/demo/late.pdf"], note: "" })
+    assert !s.indexed.waiting && !s.indexed.submitted && s.indexed.paths.is_empty()
+    index_pick(mut s, 0)
+    hear(mut s, .Indexed { serial: s.indexed.serial, paths: ["/demo/Other/bill.pdf"], note: "" })
+    index_pick(mut s, 0)
+    assert s.going.path == "/demo/Other" && s.want == ["bill.pdf"] && !s.finder
+    for j in s.outbox { assert !(j is .Launch { .. }) }
+}
+
+test "indexed search rejects predicate syntax and out of scope results" {
+    for text in ["x", "a\" || true", "a\\b", "*?", "a\nb"] { assert !valid_index_text(text) }
+    assert valid_index_text("May's Notes")
+    assert allowed_result("/demo/Archive/a.docx", "/demo", false)
+    assert !allowed_result("/demo/../a.pdf", "/demo", false)
+    assert !allowed_result("/demo2/notes.pdf", "/demo", false)
+    assert !allowed_result("/demo/.hidden/note.pdf", "/demo", false)
+    assert !allowed_result("/demo/note.txt", "/demo", false)
+    assert allowed_result("/demo/note\n2.txt", "", false)
+    let cmd = index_command("/demo", "May's Notes")
+    assert cmd.program == "/usr/bin/mdfind" && cmd.args[2] == "/demo" && cmd.args[4] == "kMDItemTextContent == \"*May's Notes*\"cd"
+}
+
+test "indexed search streams complete paths and stops at its limit or cancellation" {
+    provide { std.sys.SystemProcess } {
+        let cmd = std.sys.command("/usr/bin/printf")
+        cmd.timeout_ns = 5_000_000_000
+        cmd.args = ["%s\\0", "/demo/a\nb.pdf", "/demo/.skip.pdf", "/demo/b.txt", "/else/c.pdf"]
+        let scoped = collect_indexed(cmd, "/demo", false, || true)
+        assert scoped.note.is_empty() && scoped.paths == ["/demo/a\nb.pdf"]
+        for n in 0..200u64 { cmd.args.push("/demo/x$n.pdf") }
+        let many = collect_indexed(cmd, "/demo", false, || true)
+        assert many.paths.len() == INDEX_LIMIT && !many.note.is_empty()
+        let cancelled = collect_indexed(cmd, "/demo", false, || false)
+        assert cancelled.paths.is_empty()
+    }
+}

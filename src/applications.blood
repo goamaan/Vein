@@ -1,0 +1,77 @@
+namespace vein
+
+priv struct Applications {
+    paths: Vec<str> = []
+    preferred: str = ""
+}
+
+priv struct AppPicker {
+    serial: u64 = 0
+    files: Vec<str> = []
+    ids: Vec<str> = []
+    waiting: bool = false
+    apps: Applications = Applications {}
+}
+
+/// Only offer applications that macOS associates with every selected file.
+priv fn common_apps(a: Applications, b: Applications) -> Applications {
+    let out = Applications {}
+    for p in a.paths { if b.paths.contains(p) { out.paths.push(p.clone()) } }
+    if a.preferred == b.preferred { out.preferred = a.preferred.clone() }
+    move out
+}
+
+priv fn apps_for(paths: Vec<str>) -> Applications needs { Mac } {
+    let apps = Applications {}
+    for i in 0..paths.len() {
+        let next = registered_apps(paths[i])
+        apps = if i == 0 { move next } else { common_apps(apps, next) }
+        if apps.paths.is_empty() { break }
+    }
+    move apps
+}
+
+priv fn can_choose_app(s: State) -> bool {
+    if s.picks == 0 || s.picks > 20 { return false }
+    if s.picks == 1 { return !s.items[s.rows[chosen(s)]].folder }
+    for i in s.rows { if s.picked[i] && s.items[i].folder { return false } }
+    true
+}
+
+priv fn choose_app(mut s: State) {
+    if !can_choose_app(s) { return }
+    let serial = s.picker.serial + 1
+    s.picker = AppPicker { serial, files: selected(s), ids: selected_ids(s), waiting: true }
+    s.outbox.push(.Handlers { serial, paths: s.picker.files.clone() })
+    s.peek = false
+    s.ask = ""
+    s.ask_at = 0
+    s.finder = true
+}
+
+priv fn app_choices(picker: AppPicker, q: str) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    for p in picker.apps.paths {
+        let name = leaf(p)
+        let title = if name.ends_with(".app") { name[0..name.len() - 4].clone() } else { name.clone() }
+        if !q.is_empty() && score(title, q) == 0 { continue }
+        let duplicate = for other in picker.apps.paths { if other != p && leaf(other) == name { break true } } else { false }
+        if duplicate { title.push("  ·  ${folder_of(p)}") }
+        out.push(Choice { title, note: if p == picker.apps.preferred { "Default" } else { "" }, icon: "app", msg: .UseApp(p.clone()) })
+    }
+    move out
+}
+
+priv fn use_app(mut s: State, app: str) {
+    if !s.finder || s.picker.waiting || !s.picker.apps.paths.contains(app) { return }
+    s.finder = false
+    s.refocus = true
+    s.outbox.push(.Launch { paths: s.picker.files.clone(), ids: s.picker.ids.clone(), app: app.clone() })
+    s.picker = AppPicker { serial: s.picker.serial }
+}
+
+priv fn still_there(paths: Vec<str>, ids: Vec<str>) -> bool needs { std.sys.Fs } {
+    if paths.len() != ids.len() { return false }
+    for i in 0..paths.len() { if ids[i].is_empty() || identity_of(paths[i]) != ids[i] { return false } }
+    true
+}

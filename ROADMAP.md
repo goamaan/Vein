@@ -4,7 +4,7 @@ The order reflects how often we expect a feature to help, the time it saves and 
 
 | Priority | Work | Expected use | Benefit | Cost |
 | --- | --- | --- | --- | --- |
-| 1 | Open With, sidebar ordering, path shortcuts and permission details | Daily | Fewer trips back to Finder | Small to medium |
+| 1 | Sidebar ordering, path shortcuts and permission details | Daily | Fewer trips back to Finder | Small to medium |
 | 2 | Two folders side by side, with keyboard copy and move | Daily for people moving files | See both destinations and keep your place | Large |
 | 3 | Filter by kind, size and date, save searches, then find names across the Mac and text in PDFs and Office documents | Frequent | Narrow large folders and find misplaced files | Medium to large |
 | 4 | Read, filter and edit Finder tags, then edit permissions | Frequent for some workflows | Keep existing organization and access settings | Large, including undo and conflict handling |

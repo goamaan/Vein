@@ -11,7 +11,7 @@ Package {
             "CFURLCreateFromFileSystemRepresentation", "CGBitmapContextCreate", "CGColorSpaceCreateDeviceRGB",
             "CGContextDrawImage", "CGImageGetHeight", "CGImageGetWidth", "NSApplication", "NSDraggingItem",
             "NSFilenamesPboardType", "NSMutableArray", "NSPasteboard", "NSString", "NSURL", "NSWorkspace",
-            "QLThumbnailImageCreate", "UTF8String", "addObject:", "alloc", "array", "autorelease",
+            "QLThumbnailImageCreate", "UTF8String", "URLsForApplicationsToOpenURL:", "URLForApplicationToOpenURL:", "path", "addObject:", "alloc", "array", "autorelease",
             "beginDraggingSessionWithItems:event:source:", "blood_ui_post_event", "changeCount", "class_addMethod",
             "clearContents", "contentView", "convertPoint:fromView:", "count", "currentEvent", "draggingLocation",
             "draggingSource", "draggingSourceOperationMask", "fileURLWithPath:", "iconForFile:",

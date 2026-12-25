@@ -2,7 +2,7 @@ namespace vein
 
 // The few AppKit calls the window toolkit does not offer: right-click, dragging files to and from
 // other apps, the file clipboard Finder uses, and system thumbnails. Everything here except
-// `thumbnail` runs on the window's thread.
+// thumbnail and application discovery runs on the window's thread.
 @derive(Copy) @repr(transparent) priv struct Obj { priv raw: u64 }
 @derive(Copy) @repr(C) priv struct Dot { x: f64, y: f64 }
 @derive(Copy) @repr(C) priv struct Area { x: f64, y: f64, w: f64, h: f64 }
@@ -62,6 +62,9 @@ priv shareable extern service Mac {
     @objc("autorelease") fn later(o: Obj) -> Obj
     @objc("setDraggingFrame:contents:") fn face(i: Obj, move frame: Area, image: Obj)
     @objc("sharedWorkspace") fn workspace(c: Obj) -> Obj
+    @objc("URLsForApplicationsToOpenURL:") fn handlers(w: Obj, url: Obj) -> Obj
+    @objc("URLForApplicationToOpenURL:") fn preferred(w: Obj, url: Obj) -> Option<Obj>
+    @objc("path") fn path(url: Obj) -> Option<Obj>
     @objc("iconForFile:") fn icon(w: Obj, path: Obj) -> Obj
     @objc("beginDraggingSessionWithItems:event:source:") fn begin(v: Obj, items: Obj, event: Obj, source: Obj) -> Option<Obj>
 
@@ -289,4 +292,30 @@ priv fn thumbnail(path: str, side: u64) -> Painted needs { Mac } {
         if a > 0 && a < 255 { for k in 0..3u64 { pixels[i * 4 + k] = std.num.min(pixels[i * 4 + k].to_u64() * 255 / a, 255).to_u8() } }
     }
     Painted { w, h, pixels: move pixels }
+}
+
+/// Launch Services supplies file URLs. Copy the bundle paths before leaving the pool.
+priv fn app_path(url: Obj) -> str needs { Mac } {
+    let .Some(value) = Mac.path(url) else { return "" }
+    let path = Mac.utf8(value) ?? ""
+    if path.starts_with("/") && std.text.lower(path).ends_with(".app") { path.clone() } else { "" }
+}
+
+priv fn registered_apps(path: str) -> Applications needs { Mac } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let .Some(file) = ns(path) else { return Applications {} }
+    let url = Mac.file_url(Mac.url_class(), file)
+    let space = Mac.workspace(Mac.space_class())
+    let apps = Applications {}
+    if Mac.preferred(space, url) is .Some(default_app) {
+        apps.preferred = app_path(default_app)
+        if !apps.preferred.is_empty() { apps.paths.push(apps.preferred.clone()) }
+    }
+    let urls = Mac.handlers(space, url)
+    for i in 0..Mac.count(urls) {
+        let p = app_path(Mac.at(urls, i))
+        if !p.is_empty() && !apps.paths.contains(p) { apps.paths.push(move p) }
+    }
+    move apps
 }

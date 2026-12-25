@@ -472,7 +472,7 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
     let items: Vec<Choice> = []
     let any = s.picks > 0
     for c in commands(s) {
-        let wanted = if any { has_ext(["Open", "Peek", "Put Back", "Delete Forever…", "Rename", "Duplicate", "Copy", "Cut", "Copy Path", "Show in Finder", "Move to Trash"], c.title) }
+        let wanted = if any { has_ext(["Open", "Open With…", "Peek", "Put Back", "Delete Forever…", "Rename", "Duplicate", "Copy", "Cut", "Copy Path", "Show in Finder", "Move to Trash"], c.title) }
             else { has_ext(["New Folder", "Empty Trash…", "Copy Path", "Show in Finder", "Open in Terminal", "Show Hidden Files", "Hide Hidden Files"], c.title) }
         if wanted || c.title.starts_with("Paste ") || (any && s.picks > 1 && c.title.starts_with("Rename ")) { items.push(c.clone()) }
     }
@@ -489,7 +489,7 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
                 overlay: true, bg: .Some(rgb(0x272223)), border: .Some(rgb(0x433a3b)), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(5.0)
                 shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.45, fade_enter: true, transition: .Curve(ui.motion.LEAD.enter)
             })
-            v.col("card", ui.Box { w: .Fixed(224.0), style }) { mut v =>
+            v.scroll("card", ui.Box { w: .Fixed(224.0), h: .Fixed(std.num.min(tall, vp.h - 16.0)), style }) { mut v =>
                 v.key(.Escape, ui.Mods {}, .Escape)
                 let hover = v.style(ui.Style { radius: 5.0, hover_bg: .Some(rgb(RED_FILL)) })
                 for i in 0..items.len() {
@@ -508,6 +508,9 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
 priv fn finder(s: State, mut v: ui.View<Msg>) {
     if !s.finder { return }
     let list = suggestions(s)
+    let apps = !s.picker.files.is_empty()
+    let room = std.num.clamp((v.height() * 0.86 - (if apps { 145.0 } else { 82.0 })) / 34.0, 1.0, 9.0).to_u64()
+    let first = (s.ask_at / room) * room
     v.stack("finder", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(rgb(0x0a0809).with_alpha(0.45)), fade_enter: true, transition: .Curve(ui.motion.LEAD.enter) }) }) { mut v =>
         v.rect("shade", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
         v.on_click(.Escape)
@@ -524,20 +527,26 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                 v.key(.Down, ui.Mods {}, .AskMove(1))
                 v.key(.Up, ui.Mods {}, .AskMove(-1))
                 v.key(.Enter, ui.Mods {}, .AskPick(s.ask_at))
+                if apps {
+                    let name = if s.picker.files.len() == 1 { display_name(leaf(s.picker.files[0])) } else { count_of(s.picker.files.len()) }
+                    v.row("subject", ui.Box { h: .Fixed(32.0), align: .End, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                        v.text("name", fit(mut v, "Open $name with", std.num.min(v.vp().w - 70.0, 520.0), ui.Font.sized(BODY, ui.FACE_MEDIUM)), ink(mut v, INK, BODY, ui.FACE_MEDIUM))
+                    }
+                }
                 v.row("top", ui.Box { h: .Fixed(48.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
                     symbol(mut v, "glass", "magnifyingglass", 15.0, FAINT)
                     let field = v.style(ui.Style {
                         bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), caret_ink: .Some(rgb(RED))
                         font: ui.Font.sized(TITLE, ui.FACE_REGULAR), color: .Some(rgb(if s.ask.is_empty() { FAINT } else { INK }))
                     })
-                    v.field("ask", "Find a command, file, folder or path", s.ask, ui.FieldSpec { h: .Fixed(28.0), style: field }, |move q| .Ask(move q))
+                    v.field("ask", if apps { "Filter applications" } else { "Find a command, file, folder or path" }, s.ask, ui.FieldSpec { h: .Fixed(28.0), style: field }, |move q| .Ask(move q))
                 }
                 rule(mut v, "line")
                 v.col("results", ui.Box { pad: ui.Insets.all(6.0) }) { mut v =>
                     if list.is_empty() {
-                        v.row("none", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", "Nothing matches", ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
+                        v.row("none", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", if apps && s.picker.waiting { "Finding applications…" } else if apps && s.picker.apps.paths.is_empty() { "No registered app opens the selection" } else { "Nothing matches" }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
                     }
-                    for i in 0..list.len() {
+                    for i in first..std.num.min(first + room, list.len()) {
                         let on = i == s.ask_at
                         let look = v.style(ui.Style { radius: 7.0, bg: if on { .Some(rgb(PICKED)) } else { .None }, hover_bg: .Some(rgb(if on { PICKED } else { RAISED })) })
                         v.row_ix(i, ui.Box { h: .Fixed(34.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
@@ -545,6 +554,18 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                             symbol(mut v, "icon", list[i].icon, 14.0, if on { RED_TEXT } else { SOFT })
                             v.text_box("title", fit(mut v, display_name(list[i].title), 380.0, ui.Font.sized(BODY, ui.FACE_REGULAR)), .Fill, .Fixed(17.0), ink(mut v, INK, BODY, ui.FACE_REGULAR))
                             v.text("note", list[i].note, ink(mut v, if on { 0xdcc6c9 } else { FAINT }, DETAIL, ui.FACE_REGULAR))
+                        }
+                    }
+                }
+                if apps && s.ask_at < list.len() && list[s.ask_at].msg is .UseApp(path) {
+                    rule(mut v, "bottom")
+                    v.row("location", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                        let label = fit(mut v, display_name(short_path(s, path)), std.num.min(v.vp().w - 214.0, 372.0), ui.Font.sized(DETAIL, ui.FACE_REGULAR))
+                        v.text_box("path", label, .Fill, .Fixed(16.0), ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+                        if list.len() > room {
+                            tool(mut v, "Previous applications", "chevron.up", first > 0, .AskMove(first.to_i64() - 1 - s.ask_at.to_i64()))
+                            v.text("count", "${first + 1}–${std.num.min(first + room, list.len())} of ${list.len()}", ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+                            tool(mut v, "Next applications", "chevron.down", first + room < list.len(), .AskMove((first + room - s.ask_at).to_i64()))
                         }
                     }
                 }

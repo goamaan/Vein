@@ -18,7 +18,8 @@ priv enum Job {
     List { path: str, gen: u64, hidden: bool, sort: str, down: bool }
     Size { gen: u64, dir: str, names: Vec<str> }
     Act { op: Op }
-    Launch { paths: Vec<str>, app: str }
+    Handlers { serial: u64, paths: Vec<str> }
+    Launch { paths: Vec<str>, app: str, ids: Vec<str> = [] }
     Eject { path: str }
     CopyText { text: str }
     Seek { gen: u64, dir: str, q: str, hidden: bool }
@@ -50,6 +51,7 @@ priv enum Reply {
     Sized { gen: u64, name: str, bytes: u64 }
     Counted { gen: u64 }
     Acted { out: Outcome }
+    Handlers { serial: u64, apps: Applications }
     Note { text: str }
     Found { gen: u64, items: Vec<Entry> }
     Sought { gen: u64 }
@@ -126,6 +128,7 @@ priv struct State {
     /// The selection was changed by hand since the last file change began, so its reply leaves it alone.
     touched: bool = false
     cut: bool = false
+    picker: AppPicker = AppPicker {}
     finder: bool = false
     ask: str = ""
     ask_at: u64 = 0
@@ -244,7 +247,7 @@ priv enum Msg {
     Hover(u64), Wheel(f32), ScrollTo(f32), Grab(f32), Move { by: i64, extend: bool }, Edge { end: bool, extend: bool }
     SelectAll, Type { text: str, at: u64 }, Open, Preview, Rename, Edit(ui.FieldChange), CommitEdit, NewFolder, Trash
     Copy, Cut, Paste(bool), Duplicate, Undo, Redo, CopyPath, Reveal, Terminal
-    Finder, Ask(str), AskMove(i64), AskPick(u64), Escape, CloseMenu
+    OpenWith, UseApp(str), Finder, Ask(str), AskMove(i64), AskPick(u64), Escape, CloseMenu
     TabNew, TabClose(u64), TabPick(u64), TabStep(i64), Eject(str), Dismiss(u64)
     Settle(str), SettleAll(bool), Stop, PutBack, Delete, DeleteGo, EmptyTrash, Privacy, OpenTrash
     Peek, Twig { row: u64, path: str }, Count, Bloomed, Faded, Splashed(u64), Rested(u64)
@@ -1158,7 +1161,9 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .Reveal => { let paths = subject(s); s.outbox.push(.Launch { paths: move paths, app: "-R" }) }
         .Terminal => { let paths: Vec<str> = [s.path.clone()]; s.outbox.push(.Launch { paths: move paths, app: "Terminal" }) }
-        .Finder => { commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
+        .OpenWith => choose_app(mut s)
+        .UseApp(p) => use_app(mut s, p)
+        .Finder => { s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
         .Ask(q) => { s.ask = move q; s.ask_at = 0 }
         .AskMove(by) => {
             let n = suggestions(s).len()
@@ -1169,7 +1174,7 @@ priv fn change(mut s: State, move msg: Msg) {
             if s.menu { s.menu = false }
             else if !s.doomed.is_empty() { s.doomed = []; s.doomed_ids = [] }
             else if !s.tangles.is_empty() { untangle(mut s) }
-            else if s.finder { s.finder = false }
+            else if s.finder { s.finder = false; s.picker = AppPicker { serial: s.picker.serial } }
             else if s.many { s.many = false }
             else if s.renaming { s.renaming = false }
             else if s.peek { s.peek = false }
@@ -1223,6 +1228,7 @@ priv fn commands(s: State) -> Vec<Choice> {
     ]
     if any {
         list.push(Choice { title: "Open", note: "Return", icon: "arrow.up.forward", msg: .Open })
+        if can_choose_app(s) { list.push(Choice { title: "Open With…", note: "", icon: "app", msg: .OpenWith }) }
         list.push(Choice { title: "Peek", note: "Space", icon: "eye", msg: .Peek })
         list.push(Choice { title: "Quick Look", note: "⌥Space", icon: "play.rectangle", msg: .Preview })
         let one = s.items[s.rows[chosen(s)]].found
@@ -1279,6 +1285,7 @@ priv fn resolve(s: State, text: str) -> str {
 
 priv fn suggestions(s: State) -> Vec<Choice> {
     let q = std.text.lower(s.ask.trim())
+    if !s.picker.files.is_empty() { return app_choices(s.picker, q) }
     let typed = resolve(s, s.ask)
     if !typed.is_empty() { return [Choice { title: "Go to ${s.ask.trim()}", note: "Folder", icon: "arrow.right", msg: .Go(move typed) }] }
     let ranked: Vec<(u64, Choice)> = []

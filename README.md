@@ -28,6 +28,8 @@ This builds `dist/Vein.app` and opens it. Drag the app to Applications to keep i
 
 **Look without opening.** Space shows a picture, the start of a text file, or the facts about anything else. Use the arrow keys to step through pictures. The last picture stays on screen until the next is ready.
 
+**Choose an app.** Right-click up to 20 files and choose Open With, or find it in ⌘K. Type to filter the apps macOS lists for all the selected files. This opens them once without changing the default.
+
 **Find things.** ⌘F filters the open folder as you type, then looks through every folder below it, first at names and then inside text and code files up to 2 MB. ⌘K runs any command, jumps to a folder, or opens a path you type.
 
 **Copy without surprises.** When a name is taken, choose Replace, Merge, Keep Both or Skip, for one item or all of them. Merge never overwrites. Cancelling a copy never leaves a half-copied file.

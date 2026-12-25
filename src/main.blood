@@ -118,11 +118,16 @@ priv fn mover(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, hom
 }
 
 /// Everything that asks another program for something, so a long copy never holds up opening a file.
-priv fn helper(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, store: str) needs { std.sys.Fs, std.sys.Process } {
+priv fn helper(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, store: str) needs { Mac, std.sys.Fs, std.sys.Process } {
     loop {
         let .Ok(job) = try jobs.recv() else { break }
         match move job {
-            .Launch { paths, app } => {
+            .Handlers { serial, paths } => { let _ = replies.send(.Handlers { serial, apps: apps_for(paths) }) }
+            .Launch { paths, app, ids } => {
+                if !ids.is_empty() && !still_there(paths, ids) {
+                    let _ = replies.send(.Note { text: "Couldn’t open the selection. A file changed or moved." })
+                    continue
+                }
                 let cmd = std.sys.command("/usr/bin/open")
                 if app == "-R" { cmd.args.push("-R") } else if !app.is_empty() { cmd.args.push("-a"); cmd.args.push(app.clone()) }
                 for p in paths { cmd.args.push(p.clone()) }
@@ -224,6 +229,12 @@ priv fn find_places(home: str, disks: bool) -> Vec<Place> needs { std.sys.Fs, Da
 
 priv fn hear(mut s: State, move reply: Reply) {
     match move reply {
+        .Handlers { serial, apps } => {
+            if s.finder && s.picker.waiting && s.picker.serial == serial {
+                s.picker.waiting = false
+                s.picker.apps = move apps
+            }
+        }
         .Checked { path, stamp, places } => {
             s.places = move places
             // Wait for anything in progress, then pick up changes made by other apps.
@@ -465,9 +476,13 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
         }
         .AskPick(i) => {
             let list = suggestions(s)
-            s.finder = false
-            s.refocus = true
-            if i < list.len() { cmds.send(list[i].msg.clone()) }
+            if !s.picker.files.is_empty() {
+                if i < list.len() && list[i].msg is .UseApp(p) { use_app(mut s, p) }
+            } else {
+                s.finder = false
+                s.refocus = true
+                if i < list.len() { cmds.send(list[i].msg.clone()) }
+            }
         }
         other => {
             if other is .Finder || other is .Press { menu: true, .. } { read_clipboard(mut s) }
@@ -503,7 +518,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     else if s.refocus && !s.renaming && !s.many && !s.finder { cmds.focus(list_id()) }
     s.refocus = false
     if s.toast_n != old_toast { cmds.after(std.time.millis(if s.toast_bad { 7000 } else { 4500 }), .Dismiss(s.toast_n)) }
-    if !s.polling && (s.loading || s.acting > 0 || s.sizing || s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0) {
+    if !s.polling && ((s.finder && s.picker.waiting) || s.loading || s.acting > 0 || s.sizing || s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0) {
         s.polling = true
         cmds.after(std.time.millis(if s.loading { 4 } else if flowing(s) || s.growing > 0 { 16 } else if s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0 { 16 } else { 40 }), .Poll)
     }
@@ -620,7 +635,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             let sizes = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.count, on.replies, home, store) } }
             let two = fork { provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Live, Darwin } { mover(on.work, on.replies, home, store, meter) } }
             let three = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { seeker(on.find, on.replies, home) } }
-            let five = fork { provide { std.sys.SystemProcess, std.sys.SystemFs } { helper(on.help, on.replies, store) } }
+            let five = fork { provide { Mac, std.sys.SystemProcess, std.sys.SystemFs } { helper(on.help, on.replies, store) } }
             let six = fork { provide { std.sys.SystemFs, Darwin } { watcher(on.watch, on.replies, home) } }
             let four = fork { provide { Mac } { painter(on.paint, on.replies) } }
             let large = fork { provide { Mac } { painter(on.enlarge, on.replies) } }

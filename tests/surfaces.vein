@@ -1,0 +1,132 @@
+# Every surface once, at rest. dump.blood checks that all text and symbols on it can be read.
+dir Projects
+dir Reports
+dir Shut
+dir Slow
+file budget.csv two
+file code.py print(1)
+file notes.txt one
+file Projects/notes.txt three
+settle
+key End
+settle
+move 500 110
+settle
+key i c
+settle
+key Home
+settle
+key i c
+key 2 co
+settle
+key 3 co
+settle
+key 4 co
+settle
+key 1 co
+settle
+key End
+key Space
+settle
+key Esc
+settle
+key k c
+settle
+type zzz
+settle
+key Esc
+settle
+key f c
+type zzz
+settle
+key Esc
+settle
+key a c
+settle
+key F2
+settle
+key Esc
+settle
+key End
+key F2
+settle
+key Esc
+settle
+key c c
+key Home
+key Enter
+settle
+key v c
+settle
+key Esc
+settle
+key t c
+settle
+key w c
+settle
+key Up c
+settle
+key Home
+menu 400 150 0
+settle
+move 440 170
+settle
+key Esc
+settle
+menu 600 500
+settle
+key Esc
+settle
+key End
+key Delete c
+settle
+key h cs
+settle
+# Editing the sidebar
+move 178 64
+down 178 64
+up 178 64
+settle
+down 178 64
+up 178 64
+settle
+# The Trash, one item in it, and the question before deleting for good
+down 62 274
+up 62 274
+settle
+key Down
+settle
+key i c
+settle
+key i c
+key Delete co
+settle
+key Esc
+settle
+key [ c
+settle
+key [ c
+settle
+expect path .
+# A folder macOS keeps from Vein, and one that is slow
+refuse Shut
+key Home
+key Down
+key Down
+key Enter
+settle
+expect refused
+size 480 320
+settle
+size 1120 720
+key [ c
+settle
+stall Slow
+key Down
+key Enter
+frames 40
+expect opening
+key Esc
+settle
+release Slow
+settle

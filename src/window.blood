@@ -39,7 +39,7 @@ priv fn place_row(s: State, mut v: ui.View<Msg>, i: u64, p: Place, last: bool) {
             v.describe(0, "Eject")
         } else if p.pin {
             v.row("unpin", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 5.0, hover_bg: .Some(rgb(LINE)) }) }) { mut v =>
-                symbol(mut v, "icon", "xmark", 8.0, 0x5d5556)
+                symbol(mut v, "icon", "xmark", 8.0, FAINT)
             }
             v.on_click(.Unpin(p.path.clone()))
             v.describe(0, "Remove from Sidebar")
@@ -439,7 +439,7 @@ priv fn rows(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32, col
 priv fn nothing(s: State, mut v: ui.View<Msg>) {
     v.col("nothing", ui.Box { h: .Fill, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
         let searched = !s.query.is_empty()
-        v.system_symbol("drop", if searched { "magnifyingglass" } else { "drop" }, 40.0, 28.0, 1, .Color { color: rgb(0x7c2835) })
+        v.system_symbol("drop", if searched { "magnifyingglass" } else { "drop" }, 40.0, 28.0, 1, .Color { color: rgb(0xb83a4c) })
         v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
         v.text("title", if searched { "Nothing named “${display_name(s.query.trim())}”" } else { if in_trash(s) && !s.locked { "The Trash is empty" } else if s.locked { "Nothing to show" } else { "This folder is empty" } }, ink(mut v, INK, TITLE, ui.FACE_MEDIUM))
         v.text("hint", if searched { "Press Esc to clear the search." } else { if s.locked { "Vein hasn’t put anything here yet." } else if in_trash(s) { "" } else { "Paste files here with ⌘V, or press ⇧⌘N for a new folder." } }, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
@@ -519,7 +519,7 @@ priv fn status(s: State, mut v: ui.View<Msg>) {
         if s.cut && !s.clip.is_empty() { v.text("cut", "${count_of(s.clip.len())} ready to move", ink(mut v, RED_TEXT, DETAIL, ui.FACE_MEDIUM)) }
         // Only worth saying when there was a lot to read.
         if s.picks == 0 && s.query.is_empty() && total >= 1000 && s.took > 0 { v.text("took", "Read in ${took_text(s.took)}", ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR)) }
-        v.text("hint", "⌘K for commands", ink(mut v, 0x968c8d, DETAIL, ui.FACE_REGULAR))
+        v.text("hint", "⌘K for commands", ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR))
     }
 }
 
@@ -560,7 +560,7 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
             })
             v.scroll("card", ui.Box { w: .Fixed(224.0), h: .Fixed(std.num.min(tall, vp.h - 16.0)), style }) { mut v =>
                 v.key(.Escape, ui.Mods {}, .Escape)
-                let hover = v.style(ui.Style { radius: 5.0, hover_bg: .Some(rgb(RED_FILL)) })
+                let hover = v.style(ui.Style { radius: 5.0, hover_bg: .Some(rgb(PICKED)) })
                 for i in 0..items.len() {
                     v.row_ix(i, ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: hover }) { mut v =>
                         v.on_click(items[i].msg.clone())

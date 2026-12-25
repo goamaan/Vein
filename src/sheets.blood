@@ -283,7 +283,7 @@ priv fn peek(s: State, mut v: ui.View<Msg>, left: f32, top: f32) {
                 }
                 if !lines.is_empty() && ease > 0.6 {
                     v.scroll("text", ui.Box { h: .Fill, pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
-                        let number = v.style(ui.Style { font: ui.Font.sized(CAPTION, ui.FACE_MONO), color: .Some(rgb(0x5d5556)), text_align: .Some(.Right) })
+                        let number = v.style(ui.Style { font: ui.Font.sized(CAPTION, ui.FACE_MONO), color: .Some(rgb(FAINT)), text_align: .Some(.Right) })
                         let words = ink(mut v, 0xe6dfdf, DETAIL, ui.FACE_MONO)
                         for i in 0..lines.len() {
                             v.row_ix(i, ui.Box { h: .Fixed(18.0), align: .Center, gap: 14.0 }) { mut v =>

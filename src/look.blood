@@ -9,7 +9,8 @@ priv const HOVER: u32 = 0x201d1e
 priv const LINE: u32 = 0x2b2728
 priv const INK: u32 = 0xf3efef
 priv const SOFT: u32 = 0xaaa2a3
-priv const FAINT: u32 = 0x827a7b
+// The quietest text, and still 4.5:1 on every surface. A replay of the whole window checks this.
+priv const FAINT: u32 = 0x948c8d
 priv const RED: u32 = 0xec2f45
 priv const RED_FILL: u32 = 0xcf2139
 priv const RED_TEXT: u32 = 0xff7484
@@ -52,7 +53,7 @@ priv fn rule(mut v: ui.View<Msg>, key: str) {
 /// A quiet square button holding one symbol.
 priv fn tool(mut v: ui.View<Msg>, key: str, icon: str, enabled: bool, move msg: Msg) {
     let style = v.style(ui.Style {
-        radius: 6.0, opacity: if enabled { 1.0 } else { 0.32 }
+        radius: 6.0, opacity: if enabled { 1.0 } else { 0.38 }
         hover_bg: if enabled { .Some(rgb(RAISED)) } else { .None }, pressed_bg: if enabled { .Some(rgb(LINE)) } else { .None }
     })
     v.row(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style }) { mut v =>

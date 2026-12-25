@@ -7,8 +7,21 @@ priv fn dump(scene: ui.Scene<Msg>, s: State, path: str) needs { std.sys.Fs } fai
     std.sys.write_text(path, "{\"nodes\":${scene.node_count()},\"rows\":${std.json.encode(names)}}\n")?
 }
 
+/// Problems on a screen at rest. Text must reach 4.5:1 and symbols 3:1 against what is really behind them.
+/// Moving screens are skipped, because fades are meant to pass through low contrast.
 priv fn check(scene: ui.Scene<Msg>, s: State, name: str) -> Vec<str> {
     if scene.node_count() == 0 { return ["$name drew no controls"] }
     if s.picks > s.rows.len() { return ["$name selected more items than are visible"] }
-    []
+    let out: Vec<str> = []
+    if scene.wants_frame_now() { return out }
+    let found: Vec<ui.LayoutFinding> = []
+    ui.lint_contrast(scene, ui.ContrastConfig {}, mut found)
+    let d = scene.slab.v.decl
+    for f in found {
+        let i = f.node.to_u64()
+        let at = d.text_at[i].to_u64()
+        let text = std.text.from_utf8_slice(d.bytes.view_of()[at..at + d.text_len[i].to_u64()]) ?? ""
+        out.push("LOW $name: \"$text\" is ${f.measured}:1, needs ${f.limit}:1, alpha ${scene.slab.shown.alpha[i]}")
+    }
+    out
 }

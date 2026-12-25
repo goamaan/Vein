@@ -178,6 +178,12 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             scene.prefer(match p[1] { "reduced" => .Reduced, "instant" => .Instant, "full" => .Full, _ => { assert false; .Full } })
             continue
         }
+        if op == "menu" {
+            // Input has no right button, so send what the list makes of one.
+            let msg: Msg = .Press { x: std.num.parse_f32(p[1]) ?? 0.0, y: std.num.parse_f32(p[2]) ?? 0.0, wx: std.num.parse_f32(p[1]) ?? 0.0, wy: std.num.parse_f32(p[2]) ?? 0.0, row: if p.len() > 3 { std.num.parse_u64(p[3]) ?? UNKNOWN } else { UNKNOWN }, clicks: 1, toggle: false, range: false, menu: true }
+            change(mut s, move msg)
+            continue
+        }
         let settle = op == "settle"
         let frames = if settle { 240u64 } else if op == "frames" { std.num.parse_u64(p[1]) ?? 0 } else { 1 }
         assert frames > 0
@@ -201,7 +207,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 assert n + 1 < frames
             }
         }
-        if settle { verify_scene(scene, s, line) }
+        if settle || op == "frames" { verify_scene(scene, s, line) }
     }
     assert begun
     if !out.is_empty() { std.sys.write_text("$out/helpers.log", std.text.join(log, "\n"))? }

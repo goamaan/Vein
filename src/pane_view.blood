@@ -47,11 +47,25 @@ priv fn inactive(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
             }
         }
         v.stack("contents", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, border: if target { .Some(rgb(RED)) } else { .None }, border_w: if target { 1.0 } else { 0.0 } }) }) { mut v =>
+            if s.other.slow {
+                v.col("waiting", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+                    v.text("message", "Opening folder…", ink(mut v, SOFT, BODY, ui.FACE_REGULAR))
+                    button(mut v, "cancel", "Cancel", false, true, .CancelOther)
+                }
+                return
+            }
             if s.other.failed || n == 0 {
                 v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
                     if s.other.failed {
                         let name = fit(mut v, pane_title(s, s.other.path), width - 132.0, ui.Font.sized(BODY, ui.FACE_MEDIUM))
-                        v.text("issue", "Vein can’t read “$name”", ink(mut v, INK, BODY, ui.FACE_MEDIUM))
+                        v.text("issue", "Vein can’t open “$name”", ink(mut v, INK, BODY, ui.FACE_MEDIUM))
+                        let why = match s.other.unread {
+                            .Private => "macOS hasn’t given Vein access."
+                            .Denied => "Your account doesn’t have permission."
+                            .Gone => "The folder may have moved or its disk disconnected."
+                            _ => "Check that the disk is connected."
+                        }
+                        v.text_box("why", why, .Fixed(width - 32.0), .Hug, v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(rgb(SOFT)), text_align: .Some(.Center) }))
                         button(mut v, "retry", "Try Again", false, !s.other.loading, .SwitchPane)
                     } else if !s.other.loading {
                         v.text("title", if !s.other.query.is_empty() { "No matches" } else { "Empty folder" }, ink(mut v, SOFT, BODY, ui.FACE_MEDIUM))
@@ -83,7 +97,7 @@ priv fn inactive(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
             match e.kind {
                 .Wheel { dy, .. } => .Send(.OtherWheel { dy, height: page })
                 .Down { button, .. } => {
-                    if s.other.failed { return .Pass }
+                    if s.other.failed || s.other.slow { return .Pass }
                     let row = ((e.y + top) / ROW).to_u64()
                     .Send(.OtherPress { row, toggle: e.mods.cmd, range: e.mods.shift, menu: button is .Right || e.mods.ctrl, x: e.x + e.rect.x, y: e.y + e.rect.y })
                 }

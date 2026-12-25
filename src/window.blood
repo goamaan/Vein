@@ -473,7 +473,7 @@ priv fn unreadable(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
         v.spacer("gap-2", .Fixed(1.0), .Fixed(8.0))
         v.row("ways", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
             button(mut v, "again", "Try Again", !private, !s.loading, .Refresh)
-            if private { button(mut v, "allow", if room < 280.0 { "Allow…" } else { "Open Privacy & Security" }, true, true, .Privacy) }
+            if private { button(mut v, "allow", "Open Privacy & Security", true, true, .Privacy) }
         }
     }
 }
@@ -695,8 +695,9 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
 priv fn draw(s: State, mut v: ui.View<Msg>) {
     let wide = v.width()
     let rail = s.rail && wide >= 640.0
-    let side = s.details
     let whole = if rail { wide - RAIL - 1.0 } else { wide }
+    // Details has nothing to say about a folder that can't be shown, so the way to fix it gets the room.
+    let side = s.details && (s.unread is .None || whole - INFO - 1.0 >= 320.0)
     let width = if side { whole - INFO - 1.0 } else { whole }
     let page = std.num.max(v.height() - TOP - 2.0 - HEAD - FOOT - 1.0 - (if s.tabs.len() > 1 { STRIP } else { 0.0 }) - (if in_trash(s) { TRASH_H } else { 0.0 }), 0.0)
     let foot = v.height() - FOOT - 1.0 - page

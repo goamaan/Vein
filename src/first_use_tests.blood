@@ -86,11 +86,12 @@ test "a folder macOS keeps from Vein says so, and never looks empty" {
 }
 
 test "each reason a folder can't be shown gets its own words, at every size" {
-    for why in [Unread.Private, Unread.Denied, Unread.Gone, Unread.Broken] {
+    for why in [Unread.Private, Unread.Denied, Unread.Gone, Unread.Broken] { for path in ["/demo/Documents", "/demo/.Trash", "/demo/A folder with quite a long name that has to be shortened"] { for tabs in 1..3u64 {
         let s = State { home: "/demo" }
-        request(mut s, Spot { path: "/demo/A folder with quite a long name that has to be shortened" })
-        answer_with(mut s, "/demo/A folder with quite a long name that has to be shortened", [], why)
-        for w in [480.0f32, 640.0, 1120.0] { for side in [false, true] {
+        for _ in 0..tabs { s.tabs.push(Tab { here: Spot { path: path.clone() } }) }
+        request(mut s, Spot { path: path.clone() })
+        answer_with(mut s, path, [], why)
+        for w in [480.0f32, 639.0, 640.0, 720.0, 800.0, 1120.0] { for side in [false, true] {
             s.details = side
             let scene = drawn(s, w, 320.0)
             let text = words(scene)
@@ -103,7 +104,7 @@ test "each reason a folder can't be shown gets its own words, at every size" {
                 assert r.x >= room.x && r.x + r.w <= room.x + room.w && r.y >= room.y && r.y + r.h <= room.y + room.h
             }
         } }
-    }
+    } } }
     assert refusal(1) is .Private && refusal(13) is .Denied && refusal(2) is .Gone
 }
 
@@ -218,6 +219,15 @@ test "a server that has stopped answering is only asked once" {
     assert t.path == "/demo/Work"
     change(mut t, .Go("/Volumes/Server"))
     assert asked(t, "/Volumes/Server") == 2
+    // A server chosen again after it came back isn't judged by the failure from before.
+    let again = t.gen
+    change(mut t, .StopOpening)
+    hear(mut t, .Listed { gen: t.gen, path: "/demo/Work", items: one_file("a.txt"), ok: true, stamp: 2, locked: false, took: 1 })
+    change(mut t, .Go("/Volumes/Server"))
+    hear(mut t, .Listed { gen: again, path: "/Volumes/Server", items: [], ok: false, stamp: 0, locked: false, took: 1, why: .Broken })
+    assert t.path == "/demo/Work" && leaving(t) && asked(t, "/Volumes/Server") == 3
+    answer_with(mut t, "/Volumes/Server", one_file("plans.txt"), .None)
+    assert t.path == "/Volumes/Server" && t.unread is .None && !t.loading
 }
 
 test "refreshing a folder that has stopped answering leaves room for others" {

@@ -269,7 +269,7 @@ priv fn hear(mut s: State, move reply: Reply) {
                 s.indexed.note = move note
                 s.indexed.groups = move groups
                 s.indexed.waiting = false
-                if s.indexed.duplicates { s.previous_scan = s.indexed.clone() }
+                if s.indexed.duplicates && !s.indexed.invalidated { s.previous_scan = s.indexed.clone() }
             }
         }
         .Handlers { serial, apps } => {
@@ -359,6 +359,7 @@ priv fn hear(mut s: State, move reply: Reply) {
         .Note { text } => { if !text.is_empty() { say(mut s, text, text.starts_with("Couldn"), false) } }
         .Acted { out } => {
             s.previous_scan = Indexed {}
+            if s.indexed.duplicates && s.indexed.waiting { s.indexed.invalidated = true }
             acted(mut s)
             // Stay open to show what went wrong.
             if out.problem { s.closing = false }

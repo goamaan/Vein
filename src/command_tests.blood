@@ -1261,3 +1261,23 @@ test "opening a sheet keeps the selection and ends only the pending gesture" {
         }
     }
 }
+
+test "a second Return that opens a sheet takes the message about the first one with it" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(5)
+        s.meter = Darwin.blank(8, 8)
+        defer Darwin.give_up(s.meter)
+        pick(mut s, 1, false, false)
+        pick(mut s, 2, true, false)
+        let _ = run_update(mut s, .Finder, on)
+        let _ = run_update(mut s, .Ask("Rename 2"), on)
+        assert lit(s).starts_with("Rename 2")
+        s.ask_look = true
+        let _ = run_update(mut s, .AskPick(""), on)
+        assert s.finder && !s.many && s.toast == ASK_AGAIN
+        let _ = run_update(mut s, .AskPick(""), on)
+        assert !s.finder && s.many && s.toast.is_empty()
+    }
+}

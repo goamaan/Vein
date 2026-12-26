@@ -189,6 +189,7 @@ priv fn answer(info: Obj) -> u64 needs { Mac } {
     provide { Mac } { let _ = Mac.post(Mac.host(view), 5, 0, -16, -16); signal(view, KEY_DRAG_END) }
 }
 
+@inline(never)
 priv fn ns(text: str) -> Option<Obj> needs { Mac } {
     provide { std.mem.Arena } {
         let .Ok(c) = try std.ffi.CStr.from_str(text) else { return .None }

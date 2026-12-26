@@ -45,6 +45,7 @@ priv struct Binned { at: str, home: str, identity: str }
 priv struct Outcome { notice: str = "", select: Vec<str> = [], problem: bool = false, did: bool = false, undo: str = "", redo: str = "", folder: str = "", left: Vec<str> = [], left_ids: Vec<str> = [], binned: Vec<Binned> = [], clashes: Vec<Clash> = [] }
 
 /// The identity of the file at `path`, or empty when it isn't the one that was chosen.
+@inline(never)
 priv fn still(path: str, ids: Vec<str>, i: u64) -> str needs { std.sys.Fs } {
     let now = identity_of(path)
     if i < ids.len() && !ids[i].is_empty() && ids[i] != now { "" } else { now }
@@ -98,7 +99,9 @@ priv fn valid_name(name: str) -> bool {
     true
 }
 
+@inline(never)
 priv fn leaf(path: str) -> str { std.path.file_name(path) ?? path }
+@inline(never)
 priv fn folder_of(path: str) -> str { std.path.parent(path) ?? "/" }
 priv fn count_of(n: u64) -> str { if n == 1 { "1 item" } else { "$n items" } }
 
@@ -209,6 +212,7 @@ priv fn publish(ready: str, dir: str, name: str, word: str) -> str needs { Darwi
     ""
 }
 
+@inline(never)
 priv fn trash_dir(home: str) -> str { std.path.join(home, ".Trash") }
 
 // Shared numbers a copy keeps up to date while the window reads them: bytes finished, bytes of the file being
@@ -295,8 +299,10 @@ priv fn perform_with(move op: Op, mut h: History, home: str, store: str, meter: 
     move out
 }
 
+@inline(never)
 priv fn failed(text: str) -> Outcome { Outcome { notice: text.clone(), problem: true } }
 
+@inline(never)
 priv fn record(mut h: History, move deed: Deed, store: str, mut out: Outcome) needs { std.sys.Fs } {
     out.did = !deed.steps.is_empty()
     if !commit(mut h, move deed, store) && !out.problem { out.problem = true; out.notice = "Done, but the undo history couldn’t be saved." }

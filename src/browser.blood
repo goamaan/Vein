@@ -25,11 +25,13 @@ priv enum Job {
     Launch { paths: Vec<str>, app: str, ids: Vec<str> = [] }
     Eject { path: str }
     CopyText { text: str }
+    Duplicates { serial: u64, folder: str, home: str, hidden: bool }
     Index { serial: u64, folder: str, query: str, hidden: bool }
     Seek { gen: u64, dir: str, q: str, hidden: bool, today: i64 = 0 }
     Check { path: str, other: str = "" }
     Thumb { key: str, path: str, side: u64 }
     Save { text: str }
+    SaveOptions(str)
     /// Follows one folder down for the Veins view.
     Grow { gen: u64, dir: str, name: str }
     /// The first lines of a text file, for Peek.
@@ -55,10 +57,11 @@ priv enum Reply {
     Sized { gen: u64, name: str, bytes: u64 }
     Counted { gen: u64 }
     Acted { out: Outcome }
-    Inspected { serial: u64, mode: u64 }
+    Inspected { serial: u64, mode: u64, tags: Tags = Tags {} }
     Handlers { serial: u64, apps: Applications }
     Note { text: str }
-    Indexed { serial: u64, paths: Vec<str>, note: str }
+    ScanProgress { serial: u64, files: u64, bytes: u64 }
+    Indexed { serial: u64, paths: Vec<str>, note: str, groups: Vec<DuplicateRow> = [] }
     Found { gen: u64, items: Vec<Entry> }
     Sought { gen: u64 }
     Drawn { key: str, pic: Painted }
@@ -66,6 +69,9 @@ priv enum Reply {
 
 priv struct State {
     home: str
+    options: Options = Options {}
+    preferences: bool = false
+    system_reduced: bool = false
     directory: str = ""
     other: Pane = Pane {}
     // Disjoint generations let either side adopt a read from the other.
@@ -92,6 +98,9 @@ priv struct State {
     view: str = "List"
     details: bool = false
     inspection: Inspection = Inspection {}
+    tag_highlight: bool = false
+    tag_path: str = ""
+    tag_id: str = ""
     saved: Vec<SavedSearch> = []
     favorites: Vec<str> = []
     arranging: bool = false
@@ -163,6 +172,8 @@ priv struct State {
     touched: bool = false
     cut: bool = false
     indexed: Indexed = Indexed {}
+    pending_duplicate: Option<Candidate> = .None
+    previous_scan: Indexed = Indexed {}
     picker: AppPicker = AppPicker {}
     finder: bool = false
     ask: str = ""
@@ -211,6 +222,12 @@ priv struct State {
     many_items: Vec<Entry> = []
     many_dir: str = ""
     many_number: bool = false
+    many_add: bool = false
+    many_prefix: str = ""
+    many_suffix: str = ""
+    many_base: str = ""
+    start_at: str = "1"
+    pad_to: str = ""
     many_find: str = ""
     many_to: str = ""
     clip_seen: i64 = -1
@@ -274,13 +291,13 @@ priv struct State {
 
 priv enum Msg {
     Split, CancelOther, RetryOther, OtherPrivacy, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
-    SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
+    Preferences, Option { key: str, value: str }, Tags, Tag(str), Duplicates, ShowDuplicates, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
     Drag { x: f32, y: f32 }, Release
     DragIn, DragOut, Drop { copy: bool }, DragEnd, Over(str), Outside
     View(str), Details, Pin, Unpin(str), Arrange, Reorder { path: str, up: bool }, Compress
-    Enclose, Show(str), Many, ManyNumber(bool), ManyFind(str), ManyTo(str), ManyGo
+    Enclose, Show(str), Many, ManyNumber(bool), ManyAdd, ManyStart(str), ManyWidth(str), ManyFind(str), ManyTo(str), ManyGo
     Hover(u64), Wheel(f32), ScrollTo(f32), Grab(f32), Move { by: i64, extend: bool }, Edge { end: bool, extend: bool }
     SelectAll, Type { text: str, at: u64 }, Open, Preview, Rename, Edit(ui.FieldChange), CommitEdit, NewFolder, Trash
     Copy, Cut, Paste(bool), Duplicate, Undo, Redo, CopyPath, CopyAs(PathStyle), Reveal, Terminal
@@ -430,6 +447,15 @@ priv fn row_at(s: State, x: f32, y: f32, w: f32, h: f32) -> u64 {
     if at < s.rows.len() { at } else { UNKNOWN }
 }
 
+/// Stable insertion for the few items we draw. Leave full listings to the
+/// standard library. This avoids specializing a full sort for each UI type.
+priv fn sort_short<T>(mut list: Vec<T>, before: |T, T| -> bool) {
+    for at in 1..list.len() {
+        let i = at
+        while i > 0 && before(list[i], list[i - 1]) { list.swap(i, i - 1); i -= 1 }
+    }
+}
+
 /// A bounded min-heap keeps increasing sizes from shifting every slot on
 /// every row. At equal size the earlier row wins, as in a stable sort.
 priv fn smaller(a: (u64, u64), b: (u64, u64)) -> bool {
@@ -469,7 +495,7 @@ priv fn largest(s: State, count: u64, branches: bool) -> Vec<(u64, u64)> {
             big[i] = item
         }
     }
-    big.sort_by(|a, b| if a.1 == b.1 { a.0.cmp(b.0) } else { b.1.cmp(a.1) })
+    sort_short(mut big, |a, b| smaller(b, a))
     move big
 }
 
@@ -523,7 +549,7 @@ priv fn filter(mut s: State) {
     let f = read_filter(s.query, s.today)
     let rows: Vec<u64> = Vec.with_capacity<u64>(s.items.len())
     for i in 0..s.items.len() {
-        if s.items[i].found || ((f.text.is_empty() || s.items[i].search.contains(f.text)) && attributes_match(f, s.items[i])) { rows.push(i) }
+        if s.items[i].found || (f.tag.is_empty() && (f.text.is_empty() || s.items[i].search.contains(f.text)) && attributes_match(f, s.items[i])) { rows.push(i) }
         else if s.picked[i] { s.picked[i] = false; s.picks -= 1 }
     }
     s.rows = move rows
@@ -630,6 +656,7 @@ priv fn heading_for(s: State) -> Spot { if s.loading { s.going.clone() } else { 
 
 /// Asks for a folder. The old one stays on screen until the new one is ready.
 priv fn request(mut s: State, at: Spot) {
+    s.pending_duplicate = .None
     s.gen += 1
     // A search box still showing this folder's text is worth keeping. One already changed for a visit isn't.
     // After a slow visit has given it back, it is this folder's own again.
@@ -691,6 +718,7 @@ priv fn go(mut s: State, path: str) {
 
 /// Steps back out of a visit that failed or was cancelled, with the search and both directions as they were.
 priv fn step_back(mut s: State) {
+    s.pending_duplicate = .None
     s.loading = false
     s.want = []
     // A slow visit gave the search back already, and it may have been changed since.
@@ -1011,19 +1039,33 @@ priv fn band_to(mut s: State, x: f32, y: f32) {
     }
 }
 
+priv fn sequence_value(text: str, fallback: u64, max: u64) -> u64 {
+    if text.is_empty() { return fallback }
+    for c in text.chars() { if c < 48 || c > 57 { return UNKNOWN } }
+    let parsed: Option<u64> = try std.num.parse_u64(text)
+    if parsed is .Some(n) && n <= max { n } else { UNKNOWN }
+}
+
 /// The new names for a group rename, in the order shown.
 priv fn many_names(s: State) -> Vec<str> {
     let out: Vec<str> = []
-    let digits = "${s.many_items.len()}".len()
-    let n: u64 = 0
+    let width = sequence_value(s.pad_to, "${s.many_items.len()}".len(), 12)
+    let start = sequence_value(s.start_at, 1, 999_999_999)
+    let n = start
     for e in s.many_items {
-        n += 1
         let old = leaf(e.name)
-        if s.many_number {
+        if s.many_number && (start == UNKNOWN || width == UNKNOWN || width == 0) {
+            out.push(move old)
+        } else if s.many_add {
+            let ext = if e.folder { "" } else { std.path.extension(old) ?? "" }
+            let end = if ext.is_empty() || ext.len() + 1 >= old.len() { old.len() } else { old.len() - ext.len() - 1 }
+            out.push("${s.many_prefix}${old[0..end]}${s.many_suffix}${old[end..]}")
+        } else if s.many_number {
             let ext = if e.folder { "" } else { std.path.extension(old) ?? "" }
             let count = "$n"
-            while count.len() < digits { count = "0$count" }
-            let base = s.many_to.trim()
+            n += 1
+            while count.len() < width { count = "0$count" }
+            let base = s.many_base.trim()
             out.push("$base${if base.is_empty() { "" } else { " " }}$count${if ext.is_empty() { "" } else { ".$ext" }}")
         } else if s.many_find.is_empty() { out.push(move old) }
         else {
@@ -1037,6 +1079,11 @@ priv fn many_names(s: State) -> Vec<str> {
 }
 
 priv fn many_problem(s: State, names: Vec<str>) -> str {
+    if s.many_number {
+        if sequence_value(s.start_at, 1, 999_999_999) == UNKNOWN { return "Start at a number from 0 to 999,999,999." }
+        let width = sequence_value(s.pad_to, 1, 12)
+        if width == 0 || width == UNKNOWN { return "Use 1 to 12 digits." }
+    }
     let own: Set<str> = Set.new()
     // Search can pick items from several folders. Names only clash within one.
     let homes: Vec<str> = []
@@ -1161,7 +1208,7 @@ priv fn change(mut s: State, move msg: Msg) {
             resort(mut s)
         }
         .Rail => { s.arranging = false; s.rail = !s.rail; s.refocus = true; s.save = true }
-        .Hidden => { s.hidden = !s.hidden; s.save = true; reload(mut s); refresh_other(mut s) }
+        .Hidden => { s.hidden = !s.hidden; invalidate_duplicates(mut s); s.save = true; reload(mut s); refresh_other(mut s) }
         .View(v) => { commit_edit(mut s); if split(s) && v != "List" { toggle_split(mut s); if split(s) { return } }; s.view = move v; s.save = true; s.refocus = true; let top = s.top; scroll(mut s, top); if !s.rows.is_empty() { show_row(mut s, s.cursor) }
             s.twig = ""
             s.dive = Spotlight { x: 0.42, y: 0.42, w: 0.16, h: 0.16 }
@@ -1302,10 +1349,18 @@ priv fn change(mut s: State, move msg: Msg) {
         .Many => { s.finder = false; s.many = s.picks > 1; s.many_items = []
             for i in s.rows { if s.picked[i] { s.many_items.push(s.items[i].clone()) } }
             s.many_dir = s.path.clone()
-            s.many_find = ""; s.many_to = ""; s.renaming = false }
-        .ManyNumber(on) => { s.many_number = on; s.many_to = "" }
-        .ManyFind(t) => s.many_find = move t
-        .ManyTo(t) => s.many_to = move t
+            s.many_prefix = ""; s.many_suffix = ""; s.many_base = ""
+            s.many_find = ""; s.many_to = ""; s.many_add = false; s.many_number = false; s.start_at = "1"; s.pad_to = ""; s.renaming = false }
+        .ManyNumber(on) => { s.many_add = false; s.many_number = on }
+        .ManyAdd => { s.many_add = true; s.many_number = false }
+        .ManyStart(t) => s.start_at = move t
+        .ManyWidth(t) => s.pad_to = move t
+        .ManyFind(t) => { if s.many_add { s.many_prefix = move t } else { s.many_find = move t } }
+        .ManyTo(t) => {
+            if s.many_number { s.many_base = move t }
+            else if s.many_add { s.many_suffix = move t }
+            else { s.many_to = move t }
+        }
         .ManyGo => {
             let names = many_names(s)
             if !s.many || !many_problem(s, names).is_empty() { return }
@@ -1320,8 +1375,14 @@ priv fn change(mut s: State, move msg: Msg) {
         .Enclose => {
             if s.picks == 0 { return }
             let path = full(s, s.rows[chosen(s)])
-            go(mut s, folder_of(path))
-            s.want = [leaf(path)]
+            let dir = folder_of(path)
+            if dir == s.path && !s.loading { change(mut s, .Show(leaf(path))) }
+            else {
+                go(mut s, dir)
+                // Cancelling a slow visit restores the old folder's filter.
+                if dir == s.path { s.query = ""; s.going.query = "" }
+                s.want = [leaf(path)]
+            }
         }
         .Show(name) => { if !s.query.is_empty() { s.query = ""; drop_found(mut s); look_deeper(mut s) }; choose_names(mut s, [move name]); if s.picks > 0 { show_row(mut s, s.cursor) } }
         .NewFolder => { let dir = s.path.clone(); act(mut s, .MakeFolder { dir: move dir }) }
@@ -1367,9 +1428,21 @@ priv fn change(mut s: State, move msg: Msg) {
         .Terminal => { let dir = terminal_folder(s); s.outbox.push(.Launch { paths: [move dir], app: TERMINAL }) }
         .OpenWith => choose_app(mut s)
         .UseApp(p) => use_app(mut s, p)
+        .Preferences => {
+            if s.many || !s.doomed.is_empty() || !s.tangles.is_empty() { return }
+            commit_edit(mut s)
+            s.peek = false
+            s.finder = false
+            s.preferences = true
+        }
+        .Option { key, value } => set_option(mut s, key, value)
+        .Tags => show_tags(mut s)
+        .Tag(value) => toggle_tag(mut s, value)
+        .Duplicates => start_duplicates(mut s)
+        .ShowDuplicates => show_duplicates(mut s)
         .SearchMac => start_indexed(mut s, false)
         .SearchDocs => start_indexed(mut s, true)
-        .Finder => { reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
+        .Finder => { s.preferences = false; s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
         .Ask(q) => {
             if s.indexed.active && s.indexed.submitted {
                 let folder = s.indexed.folder.clone()
@@ -1377,19 +1450,27 @@ priv fn change(mut s: State, move msg: Msg) {
                 s.indexed.active = true
                 s.indexed.folder = move folder
             }
+            if !s.tag_path.is_empty() { s.tag_highlight = !q.trim().is_empty() }
             s.ask = move q
             s.ask_at = 0
         }
         .AskMove(by) => {
             let n = suggestions(s).len()
+            if n > 0 && !s.tag_path.is_empty() && !s.tag_highlight && (by == 1 || by == -1) {
+                s.tag_highlight = true
+                s.ask_at = if by == 1 { 0 } else { n - 1 }
+                return
+            }
+            if !s.tag_path.is_empty() { s.tag_highlight = true }
             if n > 0 { s.ask_at = ((s.ask_at + n).to_i64() + by).to_u64() % n }
         }
         .Escape => {
             s.refocus = true
+            if s.preferences { s.preferences = false; return }
             if menu {}
             else if !s.doomed.is_empty() { s.doomed = []; s.doomed_ids = [] }
             else if !s.tangles.is_empty() { untangle(mut s) }
-            else if s.finder { s.finder = false; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial } }
+            else if s.finder { s.finder = false; s.preferences = false; s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial } }
             else if s.many { s.many = false }
             else if s.renaming { s.renaming = false }
             else if s.peek { s.peek = false }
@@ -1450,13 +1531,14 @@ priv fn commands(s: State) -> Vec<Choice> {
         }
     }
     if any {
-        list.push(Choice { title: "Open", note: "Return", icon: "arrow.up.forward", msg: .Open })
+        list.push(Choice { title: "Open", note: if return_renames(s) { "⌘↓" } else { "Return" }, icon: "arrow.up.forward", msg: .Open })
+        if can_tag(s) { list.push(Choice { title: "Tags…", note: "", icon: "tag", msg: .Tags }) }
         if can_choose_app(s) { list.push(Choice { title: "Open With…", note: "", icon: "app", msg: .OpenWith }) }
         list.push(Choice { title: "Peek", note: "Space", icon: "eye", msg: .Peek })
         list.push(Choice { title: "Quick Look", note: "⌥Space", icon: "play.rectangle", msg: .Preview })
         let one = s.items[s.rows[chosen(s)]].found
         if one { list.push(Choice { title: "Show in Its Folder", note: "", icon: "folder", msg: .Enclose }) }
-        list.push(Choice { title: if s.picks == 1 { "Rename" } else { "Rename ${count_of(s.picks)}…" }, note: "F2", icon: "pencil", msg: .Rename })
+        list.push(Choice { title: if s.picks == 1 { "Rename" } else { "Rename ${count_of(s.picks)}…" }, note: if return_renames(s) { "Return" } else { "F2" }, icon: "pencil", msg: .Rename })
         list.push(Choice { title: "Duplicate", note: "⌘D", icon: "plus.square.on.square", msg: .Duplicate })
         list.push(Choice { title: "Copy", note: "⌘C", icon: "doc.on.doc", msg: .Copy })
         list.push(Choice { title: "Cut", note: "⌘X", icon: "scissors", msg: .Cut })
@@ -1483,7 +1565,13 @@ priv fn commands(s: State) -> Vec<Choice> {
     list.push(Choice { title: "View as Grid", note: "⌥⌘2", icon: "square.grid.2x2", msg: .View("Grid") })
     list.push(Choice { title: "View by Size", note: "⌥⌘3", icon: "square.split.2x2", msg: .View("Sizes") })
     list.push(Choice { title: "View as Veins", note: "⌥⌘4", icon: "point.3.connected.trianglepath.dotted", msg: .View("Veins") })
+    if can_scan(s) { list.push(Choice { title: "Find Duplicates", note: "", icon: "doc.on.doc", msg: .Duplicates }) }
+    if !s.previous_scan.paths.is_empty() {
+        let folder = display_name(title_of(s, s.previous_scan.folder))
+        list.push(Choice { title: "Show Duplicates in “$folder”", note: "Last scan", icon: "doc.on.doc", msg: .ShowDuplicates })
+    }
     search_commands(s, mut list)
+    list.push(Choice { title: "Settings…", note: "⌘,", icon: "gearshape", msg: .Preferences })
     favorite_commands(s, mut list)
     for key in ["Name", "Date Modified", "Size", "Kind"] {
         list.push(Choice { title: "Sort by $key", note: "", icon: "arrow.up.arrow.down", msg: .Sort(key.clone()) })
@@ -1511,6 +1599,7 @@ priv fn resolve(s: State, text: str) -> str {
 
 priv fn suggestions(s: State) -> Vec<Choice> {
     let q = std.text.lower(s.ask.trim())
+    if !s.tag_path.is_empty() { return tag_choices(s) }
     if s.indexed.active { return indexed_choices(s) }
     if !s.picker.files.is_empty() { return app_choices(s.picker, q) }
     let typed = resolve(s, s.ask)
@@ -1535,8 +1624,13 @@ priv fn suggestions(s: State) -> Vec<Choice> {
             if n >= 40 { break }
         }
     }
-    ranked.sort_by(|a, b| b.0.cmp(a.0))
+    // Only nine results fit. Keep equal scores in command order.
     let out: Vec<Choice> = []
-    for r in ranked { if out.len() < 9 { out.push(r.1.clone()) } }
+    for _ in 0..std.num.min(ranked.len(), 9) {
+        let best: u64 = 0
+        for i in 1..ranked.len() { if ranked[i].0 > ranked[best].0 { best = i } }
+        let .Ok(entry) = try ranked.remove(best) else { break }
+        out.push(entry.1.clone())
+    }
     out
 }

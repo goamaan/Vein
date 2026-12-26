@@ -27,13 +27,19 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
     grower(on.grow, on.replies, s.meter, true)
     while on.info.len() > 0 {
         if (on.info.try_recv()) is .Ok(.Inspect { serial, path, id }) {
-            assert on.replies.try_send(.Inspected { serial, mode: read_mode(path, id) }).is_ok()
+            assert on.replies.try_send(.Inspected { serial, mode: read_mode(path, id), tags: if id.is_empty() { Tags {} } else { read_tags(path, id) } }).is_ok()
         }
     }
     blank_thumbs(on.paint, on.replies)
     blank_thumbs(on.enlarge, on.replies)
     while on.index.len() > 0 {
-        if on.index.try_recv() is .Ok(.Index { serial, folder, query, .. }) && !query.is_empty() {
+        let .Ok(job) = on.index.try_recv() else { break }
+        if job is .Duplicates { serial, folder, home, hidden } {
+            assert folder.starts_with("${s.home}/") && home == s.home
+            let result = duplicate_files(folder, home, hidden, on.index, on.replies, serial)
+            assert on.replies.try_send(.Indexed { serial, paths: result.paths.clone(), groups: result.groups.clone(), note: result.note.clone() }).is_ok()
+        }
+        if job is .Index { serial, folder, query, .. } && !query.is_empty() {
             log.push("spotlight $query")
             let fixture = if folder.is_empty() { "${s.home}/Work/Archive/Invoice.pdf" } else { "$folder/Archive/Invoice.pdf" }
             assert on.replies.try_send(.Indexed { serial, paths: [fixture], note: "" }).is_ok()
@@ -53,6 +59,7 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
             .CopyText { text } => log.push("pbcopy $text")
             .Eject { path } => log.push("diskutil $path")
             .Launch { app, paths, .. } => log.push("open $app ${leaf(paths[0])}")
+            .SaveOptions(text) => { assert save_options(store, text) }
             .Save { .. } => {}
             _ => assert false
         }
@@ -144,6 +151,17 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             else { assert stall == target; stall = "" }
             continue
         }
+        if op == "replace" {
+            // Change a fixture outside Vein. Hold the timestamp fixed so
+            // same-size replacements can only be distinguished by identity.
+            let target = "$start/${p[1]}"
+            assert paths.contains(target) && std.sys.Fs.resolve(target)? == target
+            let original = identity_of(target)
+            std.sys.Fs.write_atomic(target, p[2])?
+            std.sys.Fs.set_times(target, .Omit, .At(stamp))?
+            assert identity_of(target) != original
+            continue
+        }
         if op == "dump" {
             assert !out.is_empty() && !p[1].contains("/")
             dump(scene, s, "$out/${p[1]}.json")?
@@ -154,6 +172,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             assert target == start || target.starts_with("$start/")
             match p[1] {
                 "path" => assert s.path == target
+                "unselected" => assert s.picks == 0
                 "selected" => assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == p[2]
                 "loading" => assert s.loading
                 "error" => assert s.toast_bad
@@ -204,6 +223,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             continue
         }
         if op == "motion" {
+            s.system_reduced = p[1] != "full"
             scene.prefer(match p[1] { "reduced" => .Reduced, "instant" => .Instant, "full" => .Full, _ => { assert false; .Full } })
             continue
         }

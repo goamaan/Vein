@@ -8,10 +8,29 @@ priv struct Inspection {
     id: str = ""
     waiting: bool = false
     mode: u64 = 0
+    tags: Tags = Tags {}
 }
 
 priv fn inspect(mut s: State) {
-    if !s.details || s.picks > 1 || s.path.is_empty() || s.loading {
+    // A refresh can change the selected path or replace it in place. Never
+    // retarget an open picker to the item that happened to take its place.
+    if !s.tag_path.is_empty() && !s.loading && !tag_target_selected(s) {
+        // A later batch may restore this exact search result. Keep input
+        // in Tags, with no actionable choices, until it returns or search ends.
+        if s.picks == 0 && (s.stale || s.seeking) && s.wish.contains("${s.tag_id}/${std.path.relative(s.path, s.tag_path)}") {
+            s.inspection = Inspection { serial: s.inspection.serial }
+            return
+        }
+        s.tag_path = ""
+        s.tag_id = ""
+        s.finder = false
+        s.refocus = true
+    }
+    if s.loading && s.again && s.details && s.picks == 1 {
+        let selected = s.rows[chosen(s)]
+        if s.inspection.id == s.items[selected].identity && s.inspection.path == full(s, selected) { return }
+    }
+    if (!s.details && s.tag_path.is_empty()) || s.picks > 1 || s.path.is_empty() || s.loading {
         if !s.inspection.path.is_empty() { s.inspection = Inspection { serial: s.inspection.serial } }
         return
     }
@@ -20,18 +39,19 @@ priv fn inspect(mut s: State) {
     let id = if one { s.items[s.rows[chosen(s)]].identity.clone() } else { "" }
     if s.inspection.path == path && s.inspection.id == id && s.inspection.gen == s.gen { return }
     let serial = s.inspection.serial + 1
-    s.inspection = Inspection { serial, gen: s.gen, path: path.clone(), id: id.clone(), waiting: true }
+    let tags = if s.inspection.id == id && s.inspection.path == path { s.inspection.tags.clone() } else { Tags {} }
+    s.inspection = Inspection { tags, serial, gen: s.gen, path: path.clone(), id: id.clone(), waiting: true }
     s.outbox.push(.Inspect { serial, path, id })
 }
 
 /// A stalled volume can delay Get Info without tying up the folder readers.
 /// Skip any selections passed over while that read was in progress.
-priv fn inspector(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) needs { std.sys.Fs } {
+priv fn inspector(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) needs { std.sys.Fs, Darwin } {
     loop {
         let .Ok(job) = try jobs.recv() else { break }
         if jobs.len() > 0 { continue }
         if job is .Inspect { serial, path, id } {
-            if replies.send(.Inspected { serial, mode: read_mode(path, id) }).is_err() { break }
+            if replies.send(.Inspected { serial, mode: read_mode(path, id), tags: if id.is_empty() { Tags {} } else { read_tags(path, id) } }).is_err() { break }
         }
     }
 }

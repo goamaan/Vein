@@ -2,6 +2,25 @@ namespace vein
 
 // Direct macOS calls, all safe to use from any thread. Listing in bulk avoids one metadata
 priv shareable extern service Darwin {
+    fn get(fd: i32, key: std.ffi.CStr, mut buffer: [u8], pos: u32, flags: i32) -> i64 fails { std.os.Errno } = "fgetxattr"
+    fn set(fd: i32, key: std.ffi.CStr, buffer: [u8], pos: u32, flags: i32) -> i32 fails { std.os.Errno } = "fsetxattr"
+    fn remove(fd: i32, key: std.ffi.CStr, flags: i32) -> i32 fails { std.os.Errno } = "fremovexattr"
+    fn data(allocator: u64, bytes: [u8]) -> Option<Obj> = "CFDataCreate"
+    fn parse(allocator: u64, data: Obj, options: u64, format: u64, error: u64) -> Option<Obj> = "CFPropertyListCreateWithData"
+    fn encode(allocator: u64, value: Obj, format: i64, options: u64, error: u64) -> Option<Obj> = "CFPropertyListCreateData"
+    fn length(data: Obj) -> i64 = "CFDataGetLength"
+    fn bytes(data: Obj, move range: ByteRange, @ptr mut buffer: [u8]) = "CFDataGetBytes"
+    fn type_id(value: Obj) -> u64 = "CFGetTypeID"
+    fn array_type() -> u64 = "CFArrayGetTypeID"
+    fn string_type() -> u64 = "CFStringGetTypeID"
+    fn array_count(value: Obj) -> i64 = "CFArrayGetCount"
+    fn element(value: Obj, index: i64) -> Obj = "CFArrayGetValueAtIndex"
+    fn string_size(value: Obj) -> i64 = "CFStringGetLength"
+    fn cstring(value: Obj, mut buffer: [u8], encoding: u32) -> u8 = "CFStringGetCString"
+    fn string(allocator: u64, bytes: [u8], encoding: u32, external: u8) -> Option<Obj> = "CFStringCreateWithBytes"
+    fn array(allocator: u64, capacity: i64, callbacks: u64) -> Option<Obj> = "CFArrayCreateMutable"
+    fn append(array: Obj, value: Obj) = "CFArrayAppendValue"
+    fn release(value: Obj) = "CFRelease"
     fn renamex_np(from: std.ffi.CStr, to: std.ffi.CStr, flags: u32) -> i32 fails { std.os.Errno } = "renamex_np"
     fn lchflags(path: std.ffi.CStr, flags: u32) -> i32 fails { std.os.Errno } = "lchflags"
     fn copyfile(from: std.ffi.CStr, to: std.ffi.CStr, state: u64, flags: u32) -> i32 fails { std.os.Errno } = "copyfile"
@@ -23,6 +42,7 @@ priv shareable extern service Darwin {
     fn atomic_add(n: i64, at: u64) -> i64 = "OSAtomicAdd64Barrier"
     fn blank(count: u64, size: u64) -> u64 = "calloc"
     fn give_up(at: u64) = "free"
+    fn fstatfs(fd: i32, @ptr mut into: [u8]) -> i32 fails { std.os.Errno } = "fstatfs"
     fn statfs(path: std.ffi.CStr, @ptr mut into: [u8]) -> i32 fails { std.os.Errno } = "statfs"
 }
 
@@ -109,6 +129,11 @@ priv struct Raw { name: str, dev: u32, object: u32, modified: i64, flags: u32, i
 
 /// Calls `each` for every item in `dir`. False means macOS could not list it in bulk.
 priv fn bulk(dir: str, each: |move Raw| -> ()) -> bool needs { Darwin } {
+    bulk_while(dir) { move raw => each(move raw); true }
+}
+
+/// A false callback stops immediately, even in the middle of a kernel batch.
+priv fn bulk_while(dir: str, each: |move Raw| -> bool) -> bool needs { Darwin } {
     // struct attrlist: five attribute groups, then the common and file attributes wanted.
     let want = std.bytes.Bytes.new()
     want.push_u16_le(5)
@@ -150,7 +175,7 @@ priv fn bulk(dir: str, each: |move Raw| -> ()) -> bool needs { Darwin } {
                 bytes: if (file & 0x200) != 0 { read_u64(b, base + 44) } else { 0 }
             }
             at += size
-            if !raw.name.is_empty() { each(move raw) }
+            if !raw.name.is_empty() && !each(move raw) { let _ = Darwin.closedir(handle); return false }
         }
     }
     let _ = Darwin.closedir(handle)
@@ -332,7 +357,15 @@ priv fn seek_filtered(root: str, f: Filter, hidden: bool, home: str, going: || -
             if e.folder && !(e.name == "Library" && (std.path.join(root, below) == home || root == "/")) && !(root == "/" && below.is_empty() && (e.name == "System" || e.name == "Volumes" || e.name == "private")) { dirs.push(path.clone()) }
             if !attributes_match(f, e) { continue }
             let readable = !e.folder && e.bytes > 0 && e.bytes <= 2_097_152 && (e.kind == "Text" || e.kind == "Code" || e.search.ends_with(".csv"))
-            if hit && !below.is_empty() {
+            // Only an explicit tag filter pays for xattr reads. The UI thread
+            // omits its own top-level matches for this case, so include them.
+            if !f.tag.is_empty() {
+                if !going() { return }
+                if (!hit && (!readable || q.len() <= 2)) || e.kind == "Link" { continue }
+                let tags = read_tags(std.path.join(root, path), e.identity)
+                if !tags.available || !tag_matches(tags.names, f.tag) { continue }
+            }
+            if hit && (!below.is_empty() || !f.tag.is_empty()) {
                 let r = e.clone()
                 r.name = path.clone()
                 r.found = true
@@ -363,9 +396,20 @@ priv fn seek_filtered(root: str, f: Filter, hidden: bool, home: str, going: || -
 /// One part of a folder in the Veins view: its largest contents, two levels down.
 priv struct Twig { name: str, bytes: u64 = 0, count: u64 = 0, folder: bool = false, kids: Vec<Twig> = [] }
 
-priv fn keep_largest(mut kids: Vec<Twig>, most: u64) {
-    kids.sort_by(|a, b| b.bytes.cmp(a.bytes).then(std.text.cmp(a.name, b.name)))
-    while kids.len() > most { let _ = try kids.pop() }
+/// The visible branches fit in six slots. Keep those in order as the
+/// scan runs instead of repeatedly sorting and discarding large batches.
+priv fn offer_twig(mut kids: Vec<Twig>, move kid: Twig) {
+    let at = kids.len()
+    while at > 0 {
+        let prev = kids[at - 1]
+        if prev.bytes > kid.bytes || (prev.bytes == kid.bytes && !(std.text.cmp(kid.name, prev.name) is .Less)) { break }
+        at -= 1
+    }
+    if at == TWIGS { return }
+    if kids.len() == TWIGS { let _ = try kids.pop() }
+    kids.push(move kid)
+    let i = kids.len() - 1
+    while i > at { kids.swap(i, i - 1); i -= 1 }
 }
 
 /// Adds up one folder with its largest contents, `deep` levels down. The gauges hear about
@@ -400,9 +444,7 @@ priv fn grow_twig(path: str, name: str, deep: u64, disk: u32, meter: u64, gen: u
             if raw.object == 2 { below.push(raw.name.clone()) }
             else {
                 twig.bytes += raw.bytes
-                twig.kids.push(Twig { name: raw.name.clone(), bytes: raw.bytes })
-                // A folder of a million files needs only its largest few.
-                if twig.kids.len() > 256 { keep_largest(mut twig.kids, TWIGS) }
+                offer_twig(mut twig.kids, Twig { name: raw.name.clone(), bytes: raw.bytes })
             }
         }
     }
@@ -411,10 +453,8 @@ priv fn grow_twig(path: str, name: str, deep: u64, disk: u32, meter: u64, gen: u
         let .Some(kid) = grow_twig(std.path.join(path, b), b, deep - 1, on, meter, gen) else { return .None }
         twig.bytes += kid.bytes
         twig.count += kid.count
-        twig.kids.push(move kid)
-        if twig.kids.len() > 256 { keep_largest(mut twig.kids, TWIGS) }
+        offer_twig(mut twig.kids, move kid)
     }
-    keep_largest(mut twig.kids, TWIGS)
     .Some(move twig)
 }
 priv const TWIGS: u64 = 6

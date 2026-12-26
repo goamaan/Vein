@@ -26,7 +26,8 @@ test "typing and drawing in the palette cost less than two suggestion builds" {
             let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
             let spent = std.perf.heap_bytes() - before
             assert s.finder && s.ask_on.starts_with("Rename")
-            assert spent < 2 * one
+            let limit = if msg is .AskMove(_) { one } else { 2 * one }
+            assert spent < limit
         }
     }
 }

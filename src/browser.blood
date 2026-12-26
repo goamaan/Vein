@@ -374,6 +374,7 @@ priv fn selected_ids(s: State) -> Vec<str> {
 }
 
 /// The row that "the selected item" means: the cursor if it is selected, else the first selected row.
+@inline(never)
 priv fn chosen(s: State) -> u64 {
     if s.picks == 0 { return UNKNOWN }
     if s.cursor < s.rows.len() && s.picked[s.rows[s.cursor]] { return s.cursor }
@@ -1076,6 +1077,7 @@ priv fn count_folders(mut s: State) {
     s.outbox.push(.Size { gen: s.gen, dir: s.path.clone(), names: move names })
 }
 
+@inline(never)
 priv fn say(mut s: State, text: str, bad: bool, undo: bool) {
     s.toast = text.clone()
     s.toast_bad = bad

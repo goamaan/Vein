@@ -1207,13 +1207,15 @@ test "preferences preserve a newer version and never obscure pending conflicts" 
 
 test "a delayed rename waits for every sheet and the tag picker to close" {
     provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
-        for overlay in ["Tags", "Rename", "Settings", "Conflict", "Delete"] {
+        for overlay in ["Tags", "Palette", "Rename", "Settings", "Conflict", "Delete"] {
             let on = new_lines()
             defer release_lines(move on)
-            let s = sample(2)
-            pick(mut s, 1, false, false)
+            let s = sample(100)
+            pick(mut s, 100, false, false)
+            show_row(mut s, 100)
             change(mut s, .NewFolder)
-            if overlay == "Tags" { show_tags(mut s) }
+            if overlay == "Tags" { s.details = true; show_tags(mut s) }
+            if overlay == "Palette" { change(mut s, .Finder) }
             hear(mut s, .Acted { out: Outcome { did: true, folder: "/demo/Work/New Folder", select: ["/demo/Work/New Folder"] } })
             if overlay == "Rename" { s.many = true }
             if overlay == "Settings" { s.preferences = true }
@@ -1222,11 +1224,29 @@ test "a delayed rename waits for every sheet and the tag picker to close" {
             let items = made(s)
             answer_with(mut s, "/demo/Work", items, .None)
             let _ = run_update(mut s, .Faded, on)
-            if overlay == "Tags" { assert s.finder && tag_target_selected(s) }
+            if overlay == "Palette" { for c in commands(s) { assert !(c.msg is .Tags) } }
+            if overlay == "Tags" {
+                assert s.finder && tag_target_selected(s)
+                // Move the virtualized edit row out of view while the picker owns focus.
+                scroll(mut s, limit(s))
+            }
             assert s.renaming && s.edit_focus
-            let _ = run_update(mut s, .Escape, on)
+            if overlay == "Tags" {
+                let scene = drawn(s, 1120.0, 720.0)
+                assert scene.rect_of(rename_id(s)).is_none()
+                scene.input_with(mut s, .Key { key: .Escape }, draw, |mut state, move msg, move cmds| {
+                    update(mut state, move msg, mut cmds, on)
+                    move cmds
+                })
+                let shell = ui.FakeShell {}
+                let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+                assert scene.rect_of(rename_id(s)).is_some() && scene.focused() == rename_id(s)
+            } else { let _ = run_update(mut s, .Escape, on) }
             assert s.renaming && !s.edit_focus && s.edit_path == "/demo/Work/New Folder"
             assert selected(s) == ["/demo/Work/New Folder"]
+            if overlay == "Tags" {
+                assert s.inspection.path == s.edit_path && s.cursor == s.edit_row
+            }
         }
     }
 }

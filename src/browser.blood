@@ -1539,7 +1539,7 @@ priv fn commands(s: State) -> Vec<Choice> {
     }
     if any {
         list.push(Choice { title: "Open", note: if return_renames(s) { "⌘↓" } else { "Return" }, icon: "arrow.up.forward", msg: .Open })
-        if can_tag(s) { list.push(Choice { title: "Tags…", note: "", icon: "tag", msg: .Tags }) }
+        if !s.renaming && can_tag(s) { list.push(Choice { title: "Tags…", note: "", icon: "tag", msg: .Tags }) }
         if can_choose_app(s) { list.push(Choice { title: "Open With…", note: "", icon: "app", msg: .OpenWith }) }
         list.push(Choice { title: "Peek", note: "Space", icon: "eye", msg: .Peek })
         list.push(Choice { title: "Quick Look", note: "⌥Space", icon: "play.rectangle", msg: .Preview })

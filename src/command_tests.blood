@@ -37,7 +37,7 @@ priv fn swaps() -> Vec<str> { ["the same", "another file", "one more file", "not
 
 /// Nothing was started, opened or asked for.
 priv fn untouched(s: State, picks: u64) -> bool {
-    !s.finder && !s.menu && s.acting == 0 && !s.renaming && !s.many && !s.peek && s.picks == picks && s.clip == ["/demo/one.txt"] && s.doomed.is_empty() && s.saved.len() == 1 && !s.indexed.active && s.tag_path.is_empty() && s.picker.files.is_empty()
+    !s.finder && !s.menu && !editing_access(s) && s.acting == 0 && !s.renaming && !s.many && !s.peek && s.picks == picks && s.clip == ["/demo/one.txt"] && s.doomed.is_empty() && s.saved.len() == 1 && !s.indexed.active && s.tag_path.is_empty() && s.picker.files.is_empty()
 }
 
 test "a command typed in ⌘K does nothing once the selection or folder it was typed for has changed" {
@@ -83,7 +83,7 @@ test "a command typed in ⌘K does nothing once the selection or folder it was t
             }
         }
         assert wrong == ""
-        for title in ["Open", "Open With…", "Peek", "Quick Look", "Tags…", "Rename", "Duplicate", "Compress", "Copy", "Cut", "Paste 1 item", "Move to Trash", "Put Back", "Delete Forever…", "Empty Trash…", "New Folder", "Copy to Archive", "Move to Archive", "Copy Path", "Show in Finder", "Open in Terminal", "Remove from Sidebar", "Move Favorite Up", "Move Favorite Down", "Find Duplicates", "Search Document Contents…", "Save Search"] {
+        for title in ["Open", "Open With…", "Peek", "Quick Look", "Tags…", "Edit Permissions…", "Rename", "Duplicate", "Compress", "Copy", "Cut", "Paste 1 item", "Move to Trash", "Put Back", "Delete Forever…", "Empty Trash…", "New Folder", "Copy to Archive", "Move to Archive", "Copy Path", "Show in Finder", "Open in Terminal", "Remove from Sidebar", "Move Favorite Up", "Move Favorite Down", "Find Duplicates", "Search Document Contents…", "Save Search"] {
             if !seen.contains(title) { wrong.push("$title wasn’t tried. ") }
         }
         assert wrong == ""
@@ -601,7 +601,7 @@ priv fn all_titles() -> Vec<str> {
 }
 
 /// No file was changed, nor anything begun that would lead to it, and no saved search was removed.
-priv fn kept(s: State) -> bool { s.acting == 0 && !s.renaming && !s.many && s.doomed.is_empty() && s.clip == ["/demo/one.txt"] && s.saved.len() == 1 }
+priv fn kept(s: State) -> bool { !editing_access(s) && s.acting == 0 && !s.renaming && !s.many && s.doomed.is_empty() && s.clip == ["/demo/one.txt"] && s.saved.len() == 1 }
 
 test "typing the name of a command that isn't offered never changes a file by another command" {
     provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
@@ -740,11 +740,16 @@ test "a command that is offered again once a refresh has landed doesn't move the
         let row = ask_row(s, suggestions(s))
         answer_with(mut s, "/demo/Work", s.items.clone(), .None)
         let _ = run_update(mut s, .Release, on)
-        assert lit(s) == id && ask_row(s, suggestions(s)) != row
-        // The arrows go on from where it is now.
-        let next = suggestions(s)[ask_row(s, suggestions(s)) + 1].clone()
+        let list = suggestions(s)
+        let at = ask_row(s, list)
+        assert !id.is_empty() && lit(s) == id && at < list.len() && at != row
+        // Restoring Edit Permissions can put the highlight on the last
+        // visible row. Down then wraps to the first, and Up returns to it.
+        let next = list[(at + 1) % list.len()].clone()
         let _ = run_update(mut s, .AskMove(1), on)
         assert lit(s) == row_id(s, next)
+        let _ = run_update(mut s, .AskMove(-1), on)
+        assert lit(s) == id
     }
 }
 
@@ -1226,5 +1231,28 @@ test "only a change near the highlight in ⌘K, or where it goes next, makes the
         assert !shifted(s, list, 0, by)
         let _ = try std.Vec.replace(mut s.ask_rows, row, "Another")
         assert shifted(s, list, 0, by) == counts
+    }
+}
+
+test "opening a sheet keeps the selection and ends only the pending gesture" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for started in [false, true] {
+            let s = sample(3)
+            let on = new_lines()
+            defer release_lines(move on)
+            pick(mut s, 1, false, false)
+            pick(mut s, 2, true, false)
+            let files = selected(s)
+            let _ = run_update(mut s, pressed(1, false, false, 40.0), on)
+            assert s.held && s.narrow && s.picks == 2
+            if started { let _ = run_update(mut s, .Drag { x: 160.0, y: 40.0 }, on) }
+            let _ = run_update(mut s, .Preferences, on)
+            assert s.preferences && !s.held && !s.narrow && !s.band
+            let _ = run_update(mut s, .Drag { x: 190.0, y: 70.0 }, on)
+            let _ = run_update(mut s, .Release, on)
+            assert selected(s) == files && s.lifting == started
+            if started { assert s.lift == files && s.lift_ids == selected_ids(s) }
+            else { assert s.lift.is_empty() && s.lift_ids.is_empty() }
+        }
     }
 }

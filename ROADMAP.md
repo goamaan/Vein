@@ -1,5 +1,9 @@
 # What comes next
 
+Select one item and choose Edit Permissions in ⌘K or Edit in Get Info. Use Tab and Space to adjust access, Return to apply and Esc to cancel. Folder changes leave the items inside alone. Vein keeps owner read access and folder traversal so you can undo the edit.
+
+Editing requires a file or folder you own on a writable local APFS or HFS volume that enforces ownership. Vein leaves links, access control lists and special permissions alone. It never asks for administrator privileges. Apply, undo and redo check the item, owner, group and mode on the open file before writing, then verify the result. Another app can still change access during that brief interval.
+
 Settings (⌘,) lets you match Reduce Motion on macOS or reduce motion in Vein, use Return to open or rename the selection, and choose whether Delete goes back. ⌘↓ still opens files and F2 still renames them.
 
 With multiple items selected, F2 previews a batch rename. Use ⌘1 for Replace Text, ⌘2 for Add Text and ⌘3 for Name and Number. Add Text inserts a prefix or a suffix before the file extension. Numbering follows the visible order and accepts a starting number and a minimum width.
@@ -20,9 +24,8 @@ The order reflects how often we expect a feature to help, the time it saves and 
 
 | Priority | Work | Expected use | Benefit | Cost |
 | --- | --- | --- | --- | --- |
-| 1 | Edit permissions | Frequent for some workflows | Keep existing organization and access settings | Large, including undo and conflict handling |
-| 2 | Light appearance and more keyboard settings | Daily for people who need them | Make the window comfortable to use | Medium |
-| 3 | Rename presets | Occasional | Save repetitive work | Medium |
-| 4 | Organize into folders with a preview of every move | Occasional | Sort a backlog in one pass | Large |
+| 1 | Light appearance and more keyboard settings | Daily for people who need them | Make the window comfortable to use | Medium |
+| 2 | Rename presets | Occasional | Save repetitive work | Medium |
+| 3 | Organize into folders with a preview of every move | Occasional | Sort a backlog in one pass | Large |
 
 Sorting by kind will stay local. Any future AI naming help would be optional and show exactly what would be shared.

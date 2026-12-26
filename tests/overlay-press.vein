@@ -1,0 +1,125 @@
+# Keep a conflicting file on the private clipboard for the final question.
+dir Target
+file a.txt new
+file Target/a.txt old
+file Target/b.txt b
+file Target/c.txt c
+file Target/d.txt d
+file Target/e.txt e
+settle
+key End
+key c c
+key Home
+key Enter
+settle
+expect path Target
+# Opening ⌘K ends the selection box. Moving behind it cannot add more rows.
+down 700 400
+move 500 212
+expect selected e.txt
+key k c
+settle
+expect shows Find a command, file, folder or path
+move 500 100
+up 500 100
+key Esc
+settle
+expect selected e.txt
+# A refresh moves the selected file outside the old rectangle while Settings is open.
+stall Target
+key r c
+down 700 400
+move 500 212
+expect selected e.txt
+key , c
+frames 4
+expect shows Settings
+expect loading
+vanish Target/b.txt
+release Target
+settle
+expect rows 4
+expect selected e.txt
+move 500 100
+up 500 100
+key Esc
+settle
+expect selected e.txt
+# Two files in the box, both still selected when batch rename is dismissed.
+down 700 400
+move 500 156
+key F2
+settle
+expect shows Rename 2 items
+move 500 100
+up 500 100
+key Esc
+settle
+# Hold one of those two files through a refresh while the sheet takes the release.
+stall Target
+key r c
+down 500 156
+key F2
+frames 4
+expect loading
+expect shows Rename 2 items
+release Target
+settle
+up 500 156
+key Esc
+settle
+key F2
+settle
+expect shows Rename 2 items
+key Esc
+settle
+# This time the refresh lands before the sheet opens. A move over the
+# sheet cannot start a drag, and releasing cannot narrow the selection.
+expect selection d.txt e.txt
+stall Target
+key r c
+down 500 156
+expect loading
+expect held-selection
+release Target
+settle
+expect held-selection
+expect selection d.txt e.txt
+key F2
+settle
+expect shows Rename 2 items
+move 500 100
+expect no-drag
+up 500 100
+expect no-drag
+key Esc
+settle
+expect selection d.txt e.txt
+# Release over Permissions. Even a later move over the list must do nothing.
+down 700 400
+move 500 184
+expect selected e.txt
+key k c
+type Edit Permissions
+key Enter
+settle
+expect shows Permissions for “e.txt”
+up 500 184
+key Esc
+settle
+move 500 100
+expect selected e.txt
+# The conflict question opens from the worker, without a click to end the box.
+down 700 400
+move 500 184
+expect selected e.txt
+key v c
+settle
+expect clash
+move 500 100
+up 500 100
+key Esc
+settle
+expect selected e.txt
+expect file Target/a.txt old
+expect file a.txt new

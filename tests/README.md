@@ -20,3 +20,19 @@ Run `blood pkg fetch` after cloning. `make budgets` builds the release app, then
 - Frames at 1120 × 720 use the production scene and OutlineText. List and Grid scroll across 100,000 rows. Sizes and Veins fit their viewport, so each sample forces a full redraw. Test both ascending and mixed file sizes against a complete sort. Discard three warm-up frames, then take the median of eleven timings and the highest node, allocation and allocated-byte counts.
 - Read and sort 100,000 synthetic files with the native fast reader. Search ten nested directories with 1,010 text files and require all 110 matching names and contents. Report median microseconds and maximum per-thread allocation costs over three runs. Fixture creation and cleanup are outside these measurements.
 - Timing limits allow for shared runners. Compare against main on the same machine. Counts and size constrain changes even on fast hardware. The worker tests in `src/worker_tests.blood` exercise reordered replies, copy progress and cancellation with a manual clock. They do not exercise the OS scheduler or measure GPU presentation latency.
+
+# Release compiler and native callbacks
+
+`make app`, the budget driver, and `make host-check` share `--release --opt 2 --lto full`. `make run` keeps the faster default release compile for everyday development. The scripted driver still defaults to development mode. To repeat a journey against the release compiler, use `bash scripts/build-check.sh replay --release --opt 2 --lto full` followed by `dist/replay/run tests/*.vein`.
+
+Full LTO can make native callback names private. The separate headless host checks all nine callback paths through their actual function pointers. It posts a native resize for a fill-only view, checks progress during a real synthetic folder copy, and dispatches right-button down and up, drag enter, drop, exit, end and source mask through AppKit. Its test-only selectors are confined to the disposable driver manifest. No real drag session, external application or system clipboard is involved.
+
+## Packaged build hand checks
+
+Use the exact candidate bundle in a fresh account or an isolated test folder. Never replace or drive the owner's installed copy. Use synthetic files only and record the commit, checksum, macOS version and results.
+
+1. Resize the browser continuously from wide to narrow and back. Check redraw, scrolling and pointer hit targets.
+2. Right-click a file, use the context menu and the menu bar, then check the matching keyboard actions.
+3. Drag a synthetic file out to Finder and drop a different one in. Cancel another drag outside the window. Check the destination, source and drag highlights.
+4. Start a long copy. Check progress, Cancel, cleanup and undo for completed items.
+5. Open a synthetic file with Option-Space. Check Quick Look and close it. Check Space separately for Peek.

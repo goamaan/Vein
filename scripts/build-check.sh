@@ -5,7 +5,7 @@ set -euo pipefail
 name=$1
 shift
 if [[ $# -eq 0 ]]; then set -- --dev; fi
-[[ "$name" == replay || "$name" == budgets ]] || exit 1
+[[ "$name" == replay || "$name" == budgets || "$name" == host ]] || exit 1
 mkdir -p "dist/$name/.blood"
 dir=$(cd "dist/$name" && pwd -P)
 [[ "$dir" == "$(pwd -P)/dist/$name" ]] || exit 1
@@ -21,4 +21,9 @@ done
 cd "$dir"
 # Blood requires the process entry point to be named main to provide native services.
 sed -i '' '/^pub fn main()/,$d' src/main.blood
+if [[ "$name" == host ]]; then
+    # Permit test-only AppKit dispatch on the disposable host, never in the app.
+    selectors='"initWithFrame:", "setShellHandle:", "rightMouseDown:", "rightMouseUp:", "draggingExited:", "draggingEntered:", "performDragOperation:", "draggingSession:sourceOperationMaskForDraggingContext:", "draggingSession:endedAtPoint:operation:"'
+    sed -i '' "s/symbols: \[/symbols: [$selectors,/" package.blood
+fi
 blood build "$@" -o run

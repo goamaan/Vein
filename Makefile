@@ -46,3 +46,7 @@ budgets: app
 	dist/budgets/run
 	@echo "Repeat with a fresh process and filesystem fixture"
 	dist/budgets/run
+
+.PHONY: release-plan release-prepare release-stage release-publish release-dry-run
+release-plan release-prepare release-stage release-publish release-dry-run:
+	python3 scripts/ship.py $(@:release-%=%)

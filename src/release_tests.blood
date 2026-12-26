@@ -1,0 +1,23 @@
+namespace vein
+
+// Drive the actual local CLI against a disposable Git repository and offline transports.
+// The successful path pins a merge, advances main, resumes staging and stops before publish.
+test "release rehearsal refuses changed bytes, wrong refs, skipped checks and missing approvals" {
+    provide { std.sys.Host } {
+        let cmd = std.sys.command("/usr/bin/python3")
+        cmd.args = ["scripts/ship.py", "dry-run", "normal", "owner"]
+        let cases = [
+            ("approval", "owner approval"), ("manual", "complete the council"), ("council", "complete the council"),
+            ("commit", "release metadata"), ("version", "release identity"), ("off-main", "release commit"),
+            ("tag", "remote tag"), ("open", "expected merged"), ("dirty", "dirty working tree"),
+            ("asset", "draft bytes"), ("checksum", "checksum file"), ("replace", "verified release"),
+            ("extra", "unexpected assets"), ("duplicate", "ambiguous release"), ("notes", "release metadata"),
+            ("cancelled", "main CI did not pass"), ("skipped", "required check"), ("missing", "missing main CI")
+        ]
+        for c in cases { cmd.args.push(c.0.clone()) }
+        let result = std.sys.Process.run(cmd)?
+        assert result.stdout.contains("Resuming interrupted upload")
+        assert result.stdout.contains("confirmed normal") && result.stdout.contains("confirmed owner")
+        for c in cases { assert result.stdout.contains("refused ${c.0} ${c.1}") }
+    }
+}

@@ -1,6 +1,8 @@
 # A click on a button takes the keyboard from the name being typed only for a moment, and typing goes on without
 # replacing the name.
 dir Folder
+dir Folder/Deep
+file Folder/Deep/report.txt 3
 file before.txt 1
 file other.txt 2
 settle
@@ -116,3 +118,16 @@ type Resized
 key Enter
 settle
 expect selected Resized.txt
+# A search result opens under its new name too, once it is found again.
+key f c
+settle
+type report
+settle
+expect rows 1
+key F2
+settle
+type report2
+item Edit…
+settle
+expect file Folder/Deep/report2.txt 3
+expect shows Permissions for “report2.txt”

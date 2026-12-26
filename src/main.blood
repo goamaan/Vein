@@ -385,6 +385,7 @@ priv fn hear(mut s: State, move reply: Reply) {
             let alone = acted(mut s)
             // Stay open to show what went wrong.
             if out.problem { s.closing = false; s.next = .None }
+            else if s.next.is_some() && out.select.len() > 0 { s.next_path = out.select[0].clone() }
             refresh_other(mut s)
             s.undo = out.undo.clone()
             s.redo = out.redo.clone()
@@ -675,6 +676,8 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     }
     // The list on screen never shows more than its end, so what is done here starts from there too.
     keep_fitted(mut s)
+    // What waits for a name to be saved ends with whatever is done next. Moving the pointer isn't doing anything.
+    if msg is .Press { .. } || !(quiet || msg is .Outside || keeps_menu(msg)) { s.next = .None }
     match move msg {
         .Start => {
             clock(mut s)

@@ -173,9 +173,9 @@ priv struct State {
     edit_focus: bool = false
     /// A new folder that should open for naming once it is listed.
     naming: str = ""
-    /// What was clicked in Details while a name was typed, and the file it is for. It opens once the name is saved.
+    /// What was clicked in Details while a name was typed, and the file it is for once the name is saved.
     next: Option<Msg> = .None
-    next_id: str = ""
+    next_path: str = ""
     clip: Vec<str> = []
     /// Which files those were, when Vein put them there.
     clip_ids: Vec<str> = []
@@ -414,7 +414,6 @@ priv fn begin_edit(mut s: State, row: u64) {
     let stem = if ext.is_empty() || ext.len() + 1 >= name.len() { name.len() } else { name.len() - ext.len() - 1 }
     s.edit = ui.TextField {}
     s.edit.set(name)
-    s.next = .None
     s.edit.select(0, stem)
     show_row(mut s, row)
 }
@@ -1145,7 +1144,7 @@ priv fn can_settle(s: State) -> bool { in_trash(s) && s.picks > 0 && s.pick_deep
 /// What is in the Trash can be looked at, put back or deleted. A new name or a copy would have nowhere to be put back to.
 priv fn kept(mut s: State) -> bool {
     let bin = picked_trash(s)
-    if bin { s.finder = false; say(mut s, "Things in the Trash can’t be changed. Put them back first.", false, false) }
+    if bin { s.finder = false; say(mut s, "Things in the Trash can’t be changed until they’re put back.", false, false) }
     bin
 }
 priv fn whole_trash(mut s: State) -> bool {
@@ -1202,13 +1201,20 @@ priv fn after_name(mut s: State, move msg: Msg) {
     if s.acting == busy { change(mut s, move msg) }
     // Behind a long copy, it would open out of nowhere much later.
     else if busy > 0 { say(mut s, "Vein is finishing another change.", true, false) }
-    else { s.next = .Some(move msg); s.next_id = s.edit_id.clone() }
+    else { s.next = .Some(move msg) }
 }
 
-/// Opens it now that the file is listed under its new name, unless something else was done meanwhile.
+/// Opens it as soon as the file is listed under its new name. Anything else done meanwhile has ended it.
 priv fn open_next(mut s: State) {
-    if s.acting > 0 || s.loading || s.seeking { return }
-    if std.mem.replace(mut s.next, .None) is .Some(msg) && !overlay_open(s) && !s.menu && !s.peek && s.picks == 1 && s.items[s.rows[chosen(s)]].identity == s.next_id { change(mut s, move msg) }
+    if s.acting > 0 || s.loading { return }
+    let name = std.path.relative(s.path, s.next_path)
+    let row = for r in 0..s.rows.len() { if s.items[s.rows[r]].name == name { break r } } else { UNKNOWN }
+    // Search results come back one by one.
+    if row == UNKNOWN && s.seeking { return }
+    if std.mem.replace(mut s.next, .None) is .Some(msg) && row != UNKNOWN {
+        pick(mut s, row, false, false)
+        change(mut s, move msg)
+    }
 }
 
 /// Where a drop would land: a sidebar place, the folder under the pointer, or the open folder.
@@ -1383,10 +1389,15 @@ priv fn privacy_job(home: str, path: str, why: Unread) -> Job {
     Job.Launch { paths: ["x-apple.systempreferences:com.apple.preference.security?$page"], app: "" }
 }
 
+/// What comes by itself or many times a second, and leaves a menu open.
+priv fn keeps_menu(msg: Msg) -> bool {
+    msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_)
+}
+
 priv fn change(mut s: State, move msg: Msg) {
     if editing_access(s) && !permission_message(msg) { return }
     let previous = std.mem.replace(mut s.ask_list, .None)
-    let keep_menu = msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_)
+    let keep_menu = keeps_menu(msg)
     let menu = s.menu
     if !keep_menu { s.menu = false }
     // Carrying on in the window means it shouldn't close by itself later.

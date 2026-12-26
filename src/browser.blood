@@ -63,7 +63,7 @@ priv enum Reply {
     Handlers { serial: u64, apps: Applications }
     Note { text: str }
     ScanProgress { serial: u64, files: u64, bytes: u64 }
-    Indexed { serial: u64, paths: Vec<str>, note: str, groups: Vec<str> = [] }
+    Indexed { serial: u64, paths: Vec<str>, note: str, groups: Vec<DuplicateRow> = [] }
     Found { gen: u64, items: Vec<Entry> }
     Sought { gen: u64 }
     Drawn { key: str, pic: Painted }
@@ -175,6 +175,7 @@ priv struct State {
     touched: bool = false
     cut: bool = false
     indexed: Indexed = Indexed {}
+    pending_duplicate: Option<Candidate> = .None
     previous_scan: Indexed = Indexed {}
     picker: AppPicker = AppPicker {}
     finder: bool = false
@@ -659,6 +660,7 @@ priv fn heading_for(s: State) -> Spot { if s.loading { s.going.clone() } else { 
 
 /// Asks for a folder. The old one stays on screen until the new one is ready.
 priv fn request(mut s: State, at: Spot) {
+    s.pending_duplicate = .None
     s.gen += 1
     // A search box still showing this folder's text is worth keeping. One already changed for a visit isn't.
     // After a slow visit has given it back, it is this folder's own again.
@@ -720,6 +722,7 @@ priv fn go(mut s: State, path: str) {
 
 /// Steps back out of a visit that failed or was cancelled, with the search and both directions as they were.
 priv fn step_back(mut s: State) {
+    s.pending_duplicate = .None
     s.loading = false
     s.want = []
     // A slow visit gave the search back already, and it may have been changed since.
@@ -1210,7 +1213,7 @@ priv fn change(mut s: State, move msg: Msg) {
             resort(mut s)
         }
         .Rail => { s.arranging = false; s.rail = !s.rail; s.refocus = true; s.save = true }
-        .Hidden => { s.hidden = !s.hidden; s.save = true; reload(mut s); refresh_other(mut s) }
+        .Hidden => { s.hidden = !s.hidden; invalidate_duplicates(mut s); s.save = true; reload(mut s); refresh_other(mut s) }
         .View(v) => { commit_edit(mut s); if split(s) && v != "List" { toggle_split(mut s); if split(s) { return } }; s.view = move v; s.save = true; s.refocus = true; let top = s.top; scroll(mut s, top); if !s.rows.is_empty() { show_row(mut s, s.cursor) }
             s.twig = ""
             s.dive = Spotlight { x: 0.42, y: 0.42, w: 0.16, h: 0.16 }
@@ -1377,8 +1380,14 @@ priv fn change(mut s: State, move msg: Msg) {
         .Enclose => {
             if s.picks == 0 { return }
             let path = full(s, s.rows[chosen(s)])
-            go(mut s, folder_of(path))
-            s.want = [leaf(path)]
+            let dir = folder_of(path)
+            if dir == s.path && !s.loading { change(mut s, .Show(leaf(path))) }
+            else {
+                go(mut s, dir)
+                // Cancelling a slow visit restores the old folder's filter.
+                if dir == s.path { s.query = ""; s.going.query = "" }
+                s.want = [leaf(path)]
+            }
         }
         .Show(name) => { if !s.query.is_empty() { s.query = ""; drop_found(mut s); look_deeper(mut s) }; choose_names(mut s, [move name]); if s.picks > 0 { show_row(mut s, s.cursor) } }
         .NewFolder => { let dir = s.path.clone(); act(mut s, .MakeFolder { dir: move dir }) }
@@ -1428,7 +1437,8 @@ priv fn change(mut s: State, move msg: Msg) {
         .TogglePermission(bit) => toggle_permission(mut s, bit)
         .ApplyPermissions => apply_permissions(mut s)
         .Preferences => {
-            if s.many || !s.doomed.is_empty() || !s.tangles.is_empty() || s.renaming { return }
+            if s.many || !s.doomed.is_empty() || !s.tangles.is_empty() { return }
+            commit_edit(mut s)
             s.peek = false
             s.finder = false
             s.preferences = true

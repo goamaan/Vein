@@ -18,7 +18,7 @@ test "duplicate finder verifies bytes between matching samples and skips links" 
         defer std.sync.Channel.release(move jobs)
         let matches = duplicate_files(dir, dir, false, jobs, replies, 1)
         assert matches.paths.len() == 2 && matches.paths.contains("$dir/one") && matches.paths.contains("$dir/deep/two")
-        assert matches.groups[0] == matches.groups[1]
+        assert matches.groups[0].label == matches.groups[1].label
         jobs.close()
         assert duplicate_files(dir, dir, false, jobs, replies, 1).paths.is_empty()
     }
@@ -39,7 +39,7 @@ test "duplicate groups skip hard links, hidden files, bundles and empty files" {
         let jobs = std.sync.Channel.new<Job>(0)
         defer std.sync.Channel.release(move jobs)
         let plain = duplicate_files(root, root, false, jobs, replies, 1)
-        assert plain.paths.len() == 3 && plain.groups[0] == plain.groups[2]
+        assert plain.paths.len() == 3 && plain.groups[0].label == plain.groups[2].label
         let hidden = duplicate_files(root, root, true, jobs, replies, 1)
         assert hidden.paths.len() == 4 && hidden.paths.contains("$root/.hidden")
     }
@@ -111,7 +111,7 @@ test "duplicate rows keep both folders at 480 points and reopen until the next o
     start_duplicates(mut s)
     let folder = "/demo/Work/a very long shared folder name that has to be shortened/exports"
     let name = "Quarterly-report-draft.txt"
-    hear(mut s, .Indexed { serial: s.indexed.serial, paths: ["$folder/A/$name","$folder/B/$name"], groups: ["Set 1 · 9 B","Set 1 · 9 B"], note: "" })
+    hear(mut s, .Indexed { serial: s.indexed.serial, paths: ["$folder/A/$name","$folder/B/$name"], groups: [example_copy("$folder/A/$name"), example_copy("$folder/B/$name")], note: "" })
     let text = words(drawn(s, 480.0, 320.0))
     assert text.contains("exports/A") && text.contains("exports/B")
     assert text.contains("Copy 1 of 2") && text.contains("Copy 2 of 2")
@@ -136,6 +136,74 @@ test "duplicate scans require a readable folder and cannot restore an invalidate
     let serial = s.indexed.serial
     s.acting = 1
     hear(mut s, .Acted { out: Outcome { did: true } })
-    hear(mut s, .Indexed { serial, paths: ["/demo/Work/a", "/demo/Work/b"], groups: ["Set 1", "Set 1"], note: "" })
+    hear(mut s, .Indexed { serial, paths: ["/demo/Work/a", "/demo/Work/b"], groups: [example_copy("/demo/Work/a"), example_copy("/demo/Work/b")], note: "" })
     assert !s.indexed.waiting && s.previous_scan.paths.is_empty()
+    assert indexed_choices(s).is_empty() && s.indexed.groups.is_empty()
+    assert index_message(s).contains("Run Find Duplicates again")
+    index_pick(mut s, 0)
+    assert s.finder && s.pending_duplicate.is_none() && s.want.is_empty()
+}
+
+priv fn example_copy(path: str) -> DuplicateRow {
+    DuplicateRow { label: "Set 1 · 9 B", file: Candidate { path: path.clone(), id: "1:2", length: 9, modified: 10 } }
+}
+
+test "duplicate selection requires a fresh matching entry in this folder or another" {
+    for dir in ["/demo/Work", "/demo/Work/Archive"] {
+        for kind in ["unchanged", "missing", "replaced", "resized", "edited", "folder gone"] {
+            let s = sample(1)
+            pick(mut s, 1, false, false)
+            start_duplicates(mut s)
+            let path = "$dir/copy"
+            hear(mut s, .Indexed { serial: s.indexed.serial, paths: [path.clone()], groups: [example_copy(path)], note: "" })
+            index_pick(mut s, 0)
+            assert s.loading && s.going.path == dir && s.picks == 0 && s.want.is_empty()
+            let item = Entry { name: "copy", identity: "1:2", bytes: 9, modified: 10 }
+            if kind == "replaced" { item.identity = "1:3" }
+            if kind == "resized" { item.bytes = 8 }
+            if kind == "edited" { item.modified += 1 }
+            let items: Vec<Entry> = if kind == "missing" { [] } else { [item] }
+            answer_with(mut s, dir, items, if kind == "folder gone" { Unread.Gone } else { Unread.None })
+            assert s.pending_duplicate.is_none()
+            if kind == "unchanged" { assert selected(s) == [path.clone()]; continue }
+            assert s.picks == 0 && s.previous_scan.paths.is_empty()
+            assert s.toast_bad && s.toast.contains("Run Find Duplicates again")
+            s.outbox = []
+            change(mut s, .Trash)
+            assert s.outbox.is_empty()
+        }
+    }
+}
+
+test "duplicate reveal waits for a post-pick listing and cannot follow a later navigation" {
+    let s = sample(1)
+    let dir = "/demo/Work/Archive"
+    request(mut s, Spot { path: dir.clone() })
+    let stale = s.gen
+    step_back(mut s)
+    reveal_duplicate(mut s, example_copy("$dir/copy").file.clone())
+    assert s.adopted == stale
+    let item = Entry { name: "copy", identity: "1:2", bytes: 9, modified: 10 }
+    hear(mut s, .Listed { gen: stale, path: dir.clone(), items: [item.clone()], ok: true, stamp: 2, locked: false, took: 1 })
+    assert s.loading && s.pending_duplicate.is_some() && s.picks == 0
+    answer_with(mut s, dir, [], .None)
+    assert !s.loading && s.picks == 0 && s.toast_bad
+    reveal_duplicate(mut s, example_copy("$dir/copy").file.clone())
+    go(mut s, "/demo/Work")
+    answer_with(mut s, "/demo/Work", [item], .None)
+    assert s.picks == 0 && s.pending_duplicate.is_none()
+}
+
+test "changing hidden file visibility drops the saved duplicate scan" {
+    let s = sample(1)
+    s.hidden = true
+    start_duplicates(mut s)
+    let path = "/demo/Work/.copy"
+    hear(mut s, .Indexed { serial: s.indexed.serial, paths: [path.clone()], groups: [example_copy(path)], note: "" })
+    change(mut s, .Escape)
+    assert !s.previous_scan.paths.is_empty()
+    change(mut s, .Hidden)
+    assert !s.hidden && s.previous_scan.paths.is_empty()
+    change(mut s, .ShowDuplicates)
+    assert !s.finder && !s.toast_bad
 }

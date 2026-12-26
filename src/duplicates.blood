@@ -11,6 +11,15 @@ priv struct Candidate {
     skip: bool = false
 }
 
+/// A label is for display only. Selection always uses the file verified
+/// during comparison, including when the last scan is reopened.
+priv struct DuplicateRow { label: str, file: Candidate }
+
+priv fn add_duplicate(mut result: Indexed, item: Candidate, group: u64) {
+    result.paths.push(item.path.clone())
+    result.groups.push(DuplicateRow { label: "Set $group · ${size_text(item.length)}", file: item.clone() })
+}
+
 priv fn unchanged(fd: std.os.Fd, item: Candidate) -> bool needs { std.sys.Fs } {
     let .Ok(st) = try std.sys.Fs.stat_fd(fd) else { return false }
     st.kind is .File && st.len == item.length && st.modified.ns == item.modified && identity("${st.dev}", st.inode) == item.id
@@ -148,12 +157,10 @@ priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Chann
                 if !equal { continue }
                 if !added {
                     group += 1
-                    result.paths.push(bucket[i].path.clone())
-                    result.groups.push("Set $group · ${size_text(bucket[i].length)}")
+                    add_duplicate(mut result, bucket[i], group)
                     added = true
                 }
-                result.paths.push(bucket[j].path.clone())
-                result.groups.push("Set $group · ${size_text(bucket[j].length)}")
+                add_duplicate(mut result, bucket[j], group)
                 bucket[j].skip = true
             }
             if checks > 50_000 || remaining == 0 || full { break }
@@ -188,4 +195,54 @@ priv fn start_duplicates(mut s: State) {
     s.indexed.waiting = true
     s.indexed.submitted = true
     s.outbox.push(.Duplicates { serial: s.indexed.serial, folder: s.path.clone(), home: s.home.clone(), hidden: s.hidden })
+}
+
+priv fn invalidate_duplicates(mut s: State) {
+    s.previous_scan = Indexed {}
+    if !s.indexed.duplicates { return }
+    if s.indexed.waiting { s.outbox.push(.Index { serial: s.indexed.serial, folder: "", query: "", hidden: false }) }
+    s.indexed.invalidated = true
+    s.indexed.waiting = false
+    s.indexed.paths = []
+    s.indexed.groups = []
+    s.indexed.note = "Files changed. Run Find Duplicates again."
+    s.ask_at = 0
+}
+
+/// Even the folder on screen can be stale. Ask the reader for a new
+/// listing and keep the selection empty until that exact read returns.
+priv fn reveal_duplicate(mut s: State, move file: Candidate) {
+    reset_indexed(mut s)
+    s.finder = false
+    s.refocus = true
+    clear_picks(mut s)
+    if s.acting > 0 || (s.loading && !s.again) {
+        say(mut s, "Vein is busy. Try again in a moment.", true, false)
+        return
+    }
+    let dir = folder_of(file.path)
+    if dir == s.path { request(mut s, Spot { path: dir, top: s.top }) }
+    else { go(mut s, dir) }
+    s.pending_duplicate = .Some(move file)
+}
+
+/// Never pass a bare filename to the selection code until the fresh
+/// directory entry matches the scan. Missing or unreadable also fails closed.
+priv fn check_duplicate(mut s: State, path: str, items: Vec<Entry>, ok: bool) -> bool {
+    let .Some(file) = std.mem.replace(mut s.pending_duplicate, .None) else { return true }
+    s.want = []
+    if ok && path == folder_of(file.path) {
+        let name = leaf(file.path)
+        for e in items {
+            if e.name == name && !e.folder && e.kind != "Link" && e.identity == file.id &&
+                e.bytes == file.length && e.modified == file.modified {
+                s.want = [name.clone()]
+                return true
+            }
+        }
+    }
+    clear_picks(mut s)
+    s.previous_scan = Indexed {}
+    say(mut s, "File changed or disappeared. Run Find Duplicates again.", true, false)
+    false
 }

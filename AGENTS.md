@@ -41,10 +41,11 @@ Each thread runs the councils for its own work. The lead thread runs those that 
 ## Shipping
 
 - `main` is protected for everyone, owner and agents alike. Nobody pushes to it directly. Every change goes through a pull request with a green `check` that is up to date with `main`. Never turn protection off, bypass it, or force push.
-- Merge pull requests as they become ready instead of letting them pile up: CI green, council without blockers, then a merge commit. Merge stacked work in order, one at a time. Keep unreviewed work in draft.
+- Merge pull requests as they become ready instead of letting them pile up: CI green, council without blockers, then a merge commit. Keep unreviewed work in draft. Unrelated changes always get separate PRs.
+- The lead may land a dependent stack in one merge through a single cumulative PR into main. Follow [the stack procedure](STACKS.md). Every layer needs council clearance and lead approval at a listed SHA, every extra commit needs review, and each layer must remain separately revertible. Test the combined head locally and in required CI, then pin the merge to that head. Never rely on a top check to merge lower PRs separately.
 - If `main` ever goes red, fixing it comes before everything else.
-- `main` must always be releasable, but nobody releases on their own initiative. The owner decides when. The first public release comes after a significant portion of the work is finished.
-- When the owner asks for a release, follow RELEASING.md. Released builds are Developer ID signed, notarized and stapled, and tested as downloaded. Publishing needs the owner's go for that exact version and checksum.
+- `main` must always be releasable. The lead decides when to release. The owner can call for or stop one at any time.
+- For each release, follow RELEASING.md. A successful manual `release-check` on the exact main release commit is required. Released builds are Developer ID signed, notarized and stapled, and tested as downloaded. Publishing needs the lead's explicit go for that exact version and checksum.
 - Never put credentials in the repository, logs or chat.
 - The README may only claim what the app does.
 

@@ -602,6 +602,17 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+/// An application's own icon, or a plain symbol in the same space until it is here, or if it has none.
+priv fn app_picture(s: State, mut v: ui.View<Msg>, path: str) {
+    v.col("app", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
+        if s.pics.lookup("A:$path") is .Some(p) {
+            if p.image != 0 { v.image("image", ui.Size { w: 24.0, h: 24.0 }, ui.ImageId { raw: p.image }); return }
+        }
+        // A quiet shape, so a page of them doesn’t flash before the real ones arrive.
+        symbol(mut v, "icon", "app.fill", 17.0, FILE_CUT)
+    }
+}
+
 /// Preserve the end of the containing folder independently of the filename.
 priv fn folder_tail(mut v: ui.View<Msg>, path: str, room: f32) -> str {
     let font = ui.Font.sized(DETAIL, ui.FACE_REGULAR)
@@ -617,11 +628,11 @@ priv fn folder_tail(mut v: ui.View<Msg>, path: str, room: f32) -> str {
 
 priv fn duplicate_row(s: State, mut v: ui.View<Msg>, i: u64) {
     let path = s.indexed.paths[i]
-    let group = s.indexed.groups[i]
+    let group = s.indexed.groups[i].label
     let first = i
     let end = i + 1
-    while first > 0 && s.indexed.groups[first - 1] == group { first -= 1 }
-    while end < s.indexed.groups.len() && s.indexed.groups[end] == group { end += 1 }
+    while first > 0 && s.indexed.groups[first - 1].label == group { first -= 1 }
+    while end < s.indexed.groups.len() && s.indexed.groups[end].label == group { end += 1 }
     let room = std.num.min(560.0, v.vp().w - 32.0) - 160.0
     v.col("file", ui.Box { gap: 1.0 }) { mut v =>
         v.text("name", fit(mut v, display_name(leaf(path)), room, ui.Font.sized(BODY, ui.FACE_REGULAR)), ink(mut v, INK, BODY, ui.FACE_REGULAR))
@@ -688,7 +699,7 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                 rule(mut v, "line")
                 v.col("results", ui.Box { pad: ui.Insets.all(6.0) }) { mut v =>
                     if list.is_empty() {
-                        v.row("none", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", if tagging { if s.inspection.waiting { "Reading tags…" } else if !tags_ready(s) { "Tags are unavailable for this item." } else { "Enter a shorter tag name." } } else if indexed { index_message(s) } else if apps && s.picker.waiting { "Finding applications…" } else if apps && s.picker.apps.paths.is_empty() { "No registered app opens the selection" } else { "Nothing matches" }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
+                        v.row("none", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", if tagging { if s.loading || s.picks == 0 || s.inspection.waiting { "Reading tags…" } else if !tags_ready(s) { "Tags are unavailable for this item." } else { "Enter a shorter tag name." } } else if indexed { index_message(s) } else if apps && s.picker.waiting { "Finding applications…" } else if apps && s.picker.apps.paths.is_empty() { "No registered app opens the selection" } else { "Nothing matches" }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
                     }
                     for i in first..std.num.min(first + room, list.len()) {
                         let on = i == s.ask_at && (!tagging || s.tag_highlight)
@@ -700,7 +711,9 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                                 duplicate_row(s, mut v, i)
                                 return
                             }
-                            if list[i].msg is .Tag(value) { tag_dot(mut v, value) } else { symbol(mut v, "icon", list[i].icon, 14.0, if on { RED_TEXT } else { SOFT }) }
+                            if list[i].msg is .UseApp(path) { app_picture(s, mut v, path) }
+                            else if list[i].msg is .Tag(value) { tag_dot(mut v, value) }
+                            else { symbol(mut v, "icon", list[i].icon, 14.0, if on { RED_TEXT } else { SOFT }) }
                             v.text_box("title", fit(mut v, display_name(list[i].title), 380.0, ui.Font.sized(BODY, ui.FACE_REGULAR)), .Fill, .Fixed(17.0), ink(mut v, INK, BODY, ui.FACE_REGULAR))
                             v.text("note", list[i].note, ink(mut v, if on { 0xdcc6c9 } else { FAINT }, DETAIL, ui.FACE_REGULAR))
                         }
@@ -709,7 +722,12 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                 if (indexed && !s.indexed.paths.is_empty()) || tagging || (apps && s.ask_at < list.len()) {
                     rule(mut v, "bottom")
                     v.row("location", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-                        let detail = if tagging { "Return adds or removes the tag" } else if indexed {
+                        let detail = if tagging {
+                            if !s.tag_highlight { "Return closes Tags" }
+                            else if s.ask_at >= list.len() { "Esc closes Tags" }
+                            else if list[s.ask_at].msg is .Tag(value) && s.inspection.tags.names.contains(value) { "Return removes the tag" }
+                            else { "Return adds the tag" }
+                        } else if indexed {
                             if !s.indexed.note.is_empty() && !list.is_empty() { s.indexed.note.clone() } else { "Return shows it in its folder" }
                         } else if list[s.ask_at].msg is .UseApp(path) { display_name(short_path(s, path)) } else { "" }
                         let label = fit(mut v, detail, std.num.min(v.vp().w - 214.0, 372.0), ui.Font.sized(DETAIL, ui.FACE_REGULAR))

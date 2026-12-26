@@ -1040,30 +1040,44 @@ priv fn rename_many(paths: Vec<str>, ids: Vec<str>, names: Vec<str>, mut h: Hist
     move out
 }
 
+priv enum TagWrite { Saved, Changed, Failed }
+
+priv fn write_tags(path: str, id: str, before: Vec<u8>, after: Vec<u8>) -> bool needs { Darwin, std.sys.Fs } {
+    update_tag_bytes(path, id, before, after) is .Saved
+}
+
 /// Edits and history replay use the same open descriptor for checking file
 /// identity, comparing the previous attribute, and replacing the tag list.
-priv fn write_tags(path: str, id: str, before: Vec<u8>, after: Vec<u8>) -> bool needs { Darwin, std.sys.Fs } {
-    if before == after || after.len() > TAG_LIMIT || before.len() > TAG_LIMIT { return false }
-    let .Ok(fd) = try std.sys.Fs.open(path, .ReadNonBlockNoFollow) else { return false }
+priv fn update_tag_bytes(path: str, id: str, before: Vec<u8>, after: Vec<u8>) -> TagWrite needs { Darwin, std.sys.Fs } {
+    if before == after || after.len() > TAG_LIMIT || before.len() > TAG_LIMIT { return .Failed }
+    let .Ok(fd) = try std.sys.Fs.open(path, .ReadNonBlockNoFollow) else { return .Failed }
     defer std.sys.Fs.close_quiet(move fd)
-    if !tag_identity(fd, id) { return false }
+    if !tag_identity(fd, id) { return .Failed }
     let raw = fd.borrow().raw_fd()
     let disk = Vec.filled(4096, 0u8)
     if (try Darwin.fstatfs(raw, mut disk.items.slice_mut(0, 4096))).is_ok() && supports_details(disk) {
-        let .Some(old) = decode_tags(before) else { return false }
-        let .Some(next) = decode_tags(after) else { return false }
-        if !keeps_label(raw, old, next) { return false }
-        let .Some(now) = tag_bytes(raw) else { return false }
-        if now != before { return false }
+        let .Some(old) = decode_tags(before) else { return .Failed }
+        let .Some(next) = decode_tags(after) else { return .Failed }
+        let safe_label = keeps_label(raw, old, next)
+        let .Some(now) = tag_bytes(raw) else { return .Failed }
+        // macOS has no compare-and-swap for an attribute. Compare as
+        // close to the write as possible on the same descriptor.
+        if now != before { return .Changed }
+        if !safe_label { return .Failed }
         let key = c"com.apple.metadata:_kMDItemUserTags"
-        if after.is_empty() { return (try Darwin.remove(raw, key, 0)).is_ok() }
-        (try Darwin.set(raw, key, after.view_of(), 0, if before.is_empty() { 2 } else { 4 })).is_ok()
-    } else { false }
+        let saved = if after.is_empty() { (try Darwin.remove(raw, key, 0)).is_ok() }
+            else { (try Darwin.set(raw, key, after.view_of(), 0, if before.is_empty() { 2 } else { 4 })).is_ok() }
+        if saved { .Saved } else { .Failed }
+    } else { .Failed }
 }
 
 priv fn change_tags(path: str, id: str, before: Vec<u8>, names: Vec<str>, mut h: History, store: str) -> Outcome needs { Darwin, std.sys.Fs } {
     let .Some(after) = encode_tags(names) else { return failed("Couldn’t encode these tags.") }
-    if !write_tags(path, id, before, after) { return failed("Couldn’t update tags. Check permissions or edit legacy labels in Finder.") }
+    match update_tag_bytes(path, id, before, after) {
+        .Changed => return failed("Tags changed. Open Tags and try again.")
+        .Failed => return failed("Can’t edit tags. Check permissions or old Finder labels.")
+        .Saved => {}
+    }
     let step = Step { from: path.clone(), to: path.clone(), identity: id.clone(), tags: .Some(TagChange { before: before.clone(), after }) }
     let old = decode_tags(before) ?? []
     let change = for value in names { if !old.contains(value) { break "Added “${display_name(tag_name(value))}”" } }

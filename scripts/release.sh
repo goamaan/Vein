@@ -7,6 +7,7 @@ cd "$root"
 status=$(git status --porcelain --untracked-files=all)
 [[ -z "$status" ]] || fail "Commit or remove local changes before releasing."
 commit=$(git rev-parse HEAD)
+python3 scripts/release_ci.py "$commit"
 version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Expected a numeric release version."
 grep -Fxq "    version: \"$version\"" package.blood || fail "Package and app versions disagree."
@@ -29,13 +30,13 @@ make check SIGN=-
 app=dist/Vein.app
 codesign --force --options runtime --timestamp --sign "$identity" "$app"
 bash scripts/smoke.sh "$app"
-ditto -c -k --keepParent "$app" "$stage/submit.zip"
+ditto -c -k --norsrc --noextattr --keepParent "$app" "$stage/submit.zip"
 xcrun notarytool submit "$stage/submit.zip" --keychain-profile "$profile" --wait \
     --output-format json > "$stage/notary.json"
 [[ $(plutil -extract status raw "$stage/notary.json") == Accepted ]] || fail "Apple did not accept the submission. Check notarytool history."
 xcrun stapler staple "$app"
 zip="$stage/artifacts/Vein-macOS.zip"
-ditto -c -k --keepParent "$app" "$zip"
+ditto -c -k --norsrc --noextattr --keepParent "$app" "$zip"
 (cd "$stage/artifacts" && shasum -a 256 Vein-macOS.zip > Vein-macOS.zip.sha256)
 bash scripts/verify-download.sh "$zip" "$(cut -d ' ' -f1 "$zip.sha256")"
 mv "$stage/artifacts" "$out"

@@ -1,4 +1,5 @@
 file note.txt synthetic
+file untagged.txt other
 settle
 key Down
 key k c
@@ -49,6 +50,11 @@ settle
 expect shows Blue
 expect shows Blueberry
 expect shows ✓
+expect shows Return adds the tag
+key Down
+settle
+expect shows Return removes the tag
+key Up
 key Enter
 settle
 key f c
@@ -71,3 +77,12 @@ key f c
 type tag:Blue
 settle
 expect rows 1
+key k c
+type Show in Its Folder
+settle
+expect shows Show in Its Folder
+key Enter
+settle
+expect path .
+expect rows 2
+expect selected note.txt

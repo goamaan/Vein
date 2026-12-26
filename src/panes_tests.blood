@@ -12,6 +12,15 @@ priv fn split_sample() -> State {
     move s
 }
 
+test "the wheel over the other pane starts from what is on screen after the window grows" {
+    let s = split_sample()
+    let end = 120.0 * ROW + 8.0
+    change(mut s, .OtherWheel { dy: end, height: 200.0 })
+    assert s.other.top == end - 200.0
+    change(mut s, .OtherWheel { dy: -10.0, height: 600.0 })
+    assert s.other.top == end - 610.0
+}
+
 test "split switches full selections, scroll and tabs without moving the folders" {
     let s = split_sample()
     pick(mut s, 40, false, false)

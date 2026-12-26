@@ -59,6 +59,12 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
     }
 }
 
+/// Vein's own `update`, with macOS's answer about the size of the window whenever Vein would ask for it, and only then.
+priv fn heard(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines, size: (f32, f32)) needs { std.sys.Clock, Mac, Darwin, ui.WindowHost } {
+    if sizes_up(msg) { s.window_w = size.0; s.window_h = size.1 }
+    update(mut s, move msg, mut cmds, on)
+}
+
 priv fn press(words: Vec<str>) -> ui.Input {
     let mods = if words.len() > 2 { words[2] } else { "" }
     let name = words[1]
@@ -103,9 +109,6 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
     let shell = ui.FakeShell {}
     let width = 1120.0f32
     let height = 720.0f32
-    // What macOS says the size is. As in the app, nothing else tells Vein about it until the pointer moves.
-    s.window_w = width
-    s.window_h = height
     let log: Vec<str> = []
     let stamp = std.time.Timestamp { ns: 1_700_000_000_000_000_000 }
     std.sys.Clock.Test.advance(std.time.nanos(1_700_086_400_000_000_000))
@@ -134,7 +137,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             request(mut s, Spot { path: start.clone() })
             let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
             scene.input_with(mut s, .Key { key: .Char(KEY_START) }, draw, |mut state, move msg, move cmds| {
-                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { update(mut state, move msg, mut cmds, on) }
+                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { heard(mut state, move msg, mut cmds, on, (width, height)) }
                 move cmds
             })
             begun = true
@@ -158,6 +161,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             match p[1] {
                 "path" => assert s.path == target
                 "selected" => assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == p[2]
+                "fitted" => assert scene.rect_of(list_id()) is .Some(r) && (r.w - s.wide).abs() < 0.2 && (r.h - s.page).abs() < 0.2
                 "in-view" => assert in_view(scene, s)
                 "previews" => assert previews_missing(scene, s) == 0
                 "loading" => assert s.loading
@@ -191,8 +195,6 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
         if op == "size" {
             width = std.num.parse_f32(p[1]) ?? 0.0
             height = std.num.parse_f32(p[2]) ?? 0.0
-            s.window_w = width
-            s.window_h = height
         }
         if op == "shot" {
             assert !p[1].contains("/") && !out.is_empty()
@@ -226,7 +228,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
         assert frames > 0
         if !settle && op != "frames" {
             scene.input_with(mut s, event(line, p), draw, |mut state, move msg, move cmds| {
-                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { update(mut state, move msg, mut cmds, on) }
+                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { heard(mut state, move msg, mut cmds, on, (width, height)) }
                 move cmds
             })
         }
@@ -235,7 +237,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             pump(on, s, store, stall, refuse, mut log)
             std.sys.Clock.Test.advance(std.time.nanos(16_666_667))
             scene.input_with(mut s, .Tick { now_ns: std.sys.Clock.Test.reading() }, draw, |mut state, move msg, move cmds| {
-                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { update(mut state, move msg, mut cmds, on) }
+                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { heard(mut state, move msg, mut cmds, on, (width, height)) }
                 move cmds
             })
             let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)

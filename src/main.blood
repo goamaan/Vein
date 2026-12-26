@@ -543,6 +543,10 @@ priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
     for e in mut s.items { if e.folder && !e.found { if sizes.lookup(e.name) is .Some(n) { e.bytes = n } } }
 }
 
+/// When to ask macOS for the size of the window, which can change without the pointer coming over the list to say so:
+/// every second, and before anything that scrolls to a row.
+priv fn sizes_up(msg: Msg) -> bool { msg is .Start || msg is .Tick || msg is .Area { .. } || msg is .Move { .. } || msg is .Edge { .. } || msg is .Type { .. } }
+
 /// Gives the list the size it has in the window.
 priv fn fit_list(mut s: State) {
     if s.window_w <= 0.0 || s.window_h <= 0.0 { return }
@@ -566,8 +570,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     let old_scope = s.finder
     let find = msg is .Find
     let number = msg is .ManyNumber(_)
-    // The window can change size without the pointer coming over the list to say so.
-    if s.host != 0 && (msg is .Start || msg is .Tick || msg is .Area { .. } || msg is .Move { .. } || msg is .Edge { .. } || msg is .Type { .. }) {
+    if s.host != 0 && sizes_up(msg) {
         let (w, h) = window_size(s.host)
         s.window_w = w
         s.window_h = h

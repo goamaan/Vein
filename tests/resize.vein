@@ -198,3 +198,29 @@ size 1120 360
 type p115
 expect selected p115.png
 expect in-view
+# So do the arrows, from low in a tall window to a short one.
+size 1120 720
+frames 70
+key Home
+type p118
+expect selected p118.png
+size 1120 360
+key Down
+expect selected p119.png
+expect in-view
+# And End.
+size 1120 720
+frames 70
+key Home
+size 1120 360
+key End
+expect selected p219.png
+expect in-view
+# The pointer coming over the list says the same thing as macOS does.
+size 560 420
+key 2 co
+frames 80
+key Home
+size 1400 1000
+move 600 500
+expect fitted

@@ -1235,6 +1235,7 @@ priv fn commit_edit(mut s: State) {
 priv fn after_name(mut s: State, move msg: Msg) {
     let busy = s.acting
     commit_edit(mut s)
+    if refuse_visit(mut s, msg) { return }
     if s.acting == busy { change(mut s, move msg) }
     // Behind a long copy, it would open out of nowhere much later.
     else if busy > 0 { say(mut s, "Vein is finishing another change.", true, false) }
@@ -1243,6 +1244,7 @@ priv fn after_name(mut s: State, move msg: Msg) {
 
 /// Opens it as soon as the file is listed under its new name. Anything else done meanwhile has ended it.
 priv fn open_next(mut s: State) {
+    if visiting(s) { s.next = .None; return }
     if s.acting > 0 || s.loading { return }
     let name = std.path.relative(s.path, s.next_path)
     let row = for r in 0..s.rows.len() { let e = s.items[s.rows[r]]; if e.name == name && e.identity == s.edit_id { break r } } else { UNKNOWN }
@@ -1441,6 +1443,8 @@ priv fn change(mut s: State, move msg: Msg) {
     if !keep_menu || msg is .Press { .. } { s.closing = false }
     // At launch there may be no folder yet, and so nowhere for these to happen.
     if s.path.is_empty() && (msg is .NewFolder || msg is .Paste(_) || msg is .TabNew || msg is .Up || msg is .Terminal || msg is .Reveal || msg is .CopyPath || msg is .CopyAs(_)) { return }
+    // Save the existing edit before deciding whether a new action may start.
+    if s.renaming && (msg is .Tags || msg is .EditPermissions) { after_name(mut s, move msg); return }
     if refuse_visit(mut s, msg) { return }
     match move msg {
         .Go(path) => { s.finder = false; go(mut s, path) }
@@ -1767,7 +1771,7 @@ priv fn change(mut s: State, move msg: Msg) {
         .Terminal => { let dir = terminal_folder(s); s.outbox.push(.Launch { paths: [move dir], app: TERMINAL }) }
         .OpenWith => choose_app(mut s)
         .UseApp(p) => use_app(mut s, p)
-        .EditPermissions => if s.renaming { after_name(mut s, .EditPermissions) } else { edit_permissions(mut s) }
+        .EditPermissions => edit_permissions(mut s)
         .TogglePermission(bit) => toggle_permission(mut s, bit)
         .ApplyPermissions => apply_permissions(mut s)
         .Preferences => {
@@ -1778,7 +1782,7 @@ priv fn change(mut s: State, move msg: Msg) {
             s.preferences = true
         }
         .Option { key, value } => set_option(mut s, key, value)
-        .Tags => if s.renaming { after_name(mut s, .Tags) } else { show_tags(mut s) }
+        .Tags => show_tags(mut s)
         .Tag(value) => toggle_tag(mut s, value)
         .Duplicates => start_duplicates(mut s)
         .ShowDuplicates => show_duplicates(mut s)

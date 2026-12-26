@@ -198,3 +198,49 @@ test "a refused change never runs after a failed visit or an Escape back to the 
         for job in s.outbox { assert !(job is .Act { .. }) }
     }
 }
+
+test "a visit cancels a Details click waiting for a rename, before or after the save" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for asked in [Msg.Tags, Msg.EditPermissions] {
+            for when in ["saving", "refreshing", "opening"] {
+                let on = new_lines()
+                defer release_lines(move on)
+                let s = sample(2)
+                pick(mut s, 1, false, false)
+                change(mut s, .Rename)
+                s.edit.set("new.txt")
+                let _ = run_update(mut s, asked.clone(), on)
+                assert s.next.is_some() && s.acting == 1 && !s.renaming
+                assert on.work.try_recv() is .Ok(.Act { op: .Rename { name, .. } }) && name == "new.txt"
+                let done = Reply.Acted { out: Outcome { did: true, select: ["/demo/Work/new.txt"] } }
+                if when != "saving" { hear(mut s, done.clone()); assert s.next_path == "/demo/Work/new.txt" }
+                if when == "opening" {
+                    // A visit already in flight when the pending click is checked.
+                    change(mut s, .Up)
+                    open_next(mut s)
+                } else { let _ = run_update(mut s, .Up, on) }
+                assert visiting(s) && s.next.is_none() && s.want == ["Work"]
+                if when == "saving" { hear(mut s, move done) }
+                answer_with(mut s, "/demo", [Entry { name: "Work", folder: true, identity: "3:4" }], .None)
+                let _ = run_update(mut s, .Poll, on)
+                assert selected(s) == ["/demo/Work"] && !s.finder && !editing_access(s)
+                assert s.next.is_none() && on.info.len() == 0 && on.work.len() == 0
+            }
+        }
+    }
+}
+
+test "a visit refuses a Details action without discarding a name already typed" {
+    for asked in [Msg.Tags, Msg.EditPermissions] {
+        let s = sample(2)
+        pick(mut s, 1, false, false)
+        change(mut s, .Up)
+        s.outbox = []
+        begin_edit(mut s, 1)
+        s.edit.set("saved.txt")
+        change(mut s, asked.clone())
+        assert !s.renaming && s.next.is_none() && !s.finder && !editing_access(s)
+        assert s.outbox.len() == 1 && s.outbox[0] is .Act { op: .Rename { name, .. } } && name == "saved.txt"
+        assert s.toast.starts_with("Can’t change") && visiting(s)
+    }
+}

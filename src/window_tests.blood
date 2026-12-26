@@ -1210,6 +1210,18 @@ test "preferences preserve a newer version and never obscure pending conflicts" 
     assert !s.preferences && s.many
 }
 
+test "a size change while the item being named is still to be found again leaves the list where it is" {
+    let s = sample(200)
+    pick(mut s, 60, false, false)
+    change(mut s, .Rename)
+    s.edit_focus = false
+    s.top = 300.0
+    s.edit_row = UNKNOWN
+    assert top_in(s, 640.0, 400.0) == 300.0
+    s.edit_row = 60
+    assert top_in(s, 640.0, 400.0) > 300.0
+}
+
 test "a delayed rename waits for every sheet and the tag picker to close" {
     provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
         for overlay in ["Tags", "Palette", "Rename", "Settings", "Conflict", "Delete"] {

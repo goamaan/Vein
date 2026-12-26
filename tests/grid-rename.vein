@@ -86,6 +86,32 @@ settle
 expect file newerestxy.txt 69
 expect absent f69.txt
 expect selected newerestxy.txt
+# The buttons in the toolbar take the keyboard only for a moment, here and in the List.
+key F2
+settle
+type one
+item sidebar.right
+settle
+type two
+item sidebar.left
+settle
+type three
+key Enter
+settle
+expect file onetwothree.txt 69
+key 1 co
+settle
+key F2
+settle
+type newer
+item sidebar.right
+settle
+type estxy
+key Enter
+settle
+expect file newerestxy.txt 69
+key 2 co
+settle
 # Esc still leaves the name alone after a resize.
 key F2
 settle

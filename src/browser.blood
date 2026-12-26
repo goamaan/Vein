@@ -467,7 +467,7 @@ priv fn tall(s: State, wide: f32) -> f32 { if mapped(s.view) { 0.0 } else { line
 /// How far down a list of this size is on screen. It may have grown since it was last scrolled.
 priv fn top_in(s: State, wide: f32, page: f32) -> f32 {
     // A name being typed stays on screen when the list changes size, or its box would go and take the keyboard along.
-    let top = if s.renaming && !s.edit_focus && ((wide - s.wide).abs() > 0.1 || (page - s.page).abs() > 0.1) { top_showing(s, s.edit_row, wide, page) } else { s.top }
+    let top = if s.renaming && !s.edit_focus && s.edit_row < s.rows.len() && ((wide - s.wide).abs() > 0.1 || (page - s.page).abs() > 0.1) { top_showing(s, s.edit_row, wide, page) } else { s.top }
     std.num.clamp(top, 0.0, std.num.max(tall(s, wide) - page, 0.0))
 }
 

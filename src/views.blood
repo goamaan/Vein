@@ -60,7 +60,7 @@ priv fn grid(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32) {
     let name_font = ui.Font.sized(DETAIL, ui.FACE_REGULAR)
     v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
         for line in first..end {
-            let typing = s.renaming && for r in line * across..std.num.min((line + 1) * across, n) { if is_edited(s, r) { break true } } else { false }
+            let typing = s.renaming && line == s.edit_row / across && is_edited(s, s.edit_row)
             v.row_ix(if typing { EDIT_LINE } else { line }, ui.Box { h: .Fixed(CELL_H), pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
                 for lane in 0..across {
                     let r = line * across + lane

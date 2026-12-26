@@ -9,7 +9,7 @@ Vein is a fast, native macOS file browser. Write application and test code in Bl
 Run a council:
 
 - Before building: product direction, feature priority, UX flows, architecture, data formats, and anything hard to undo.
-- After building: every milestone, before it is merged. Fix what it finds and run a fresh round until all three reviewers have no blockers.
+- After building: every milestone, before it is merged. Fix what it finds and run a fresh round until all available reviewers have no blockers.
 - Before every release, and before loosening any budget or removing any check.
 - When stuck, or when two reasonable approaches disagree.
 
@@ -17,7 +17,7 @@ Skip it only for mechanical changes such as typos, or a fix that a council just 
 
 Each thread runs the councils for its own work. The lead thread runs those that cross threads. Council delegates are reviewers and must not launch another council. Reviews must not grow the scope.
 
-Give reviewers a pinned commit and the relevant check results. Use read-only review by default. Request a targeted reproduction when needed. Collect related fixes before starting a fresh three-provider round. If a provider reports a quota reset, coordinate retries with the lead, give the current release priority and review the latest commit once capacity returns. A failed request never counts as clearance.
+Give reviewers a pinned commit and the relevant check results. Use read-only review by default. Request a targeted reproduction when needed. Collect related fixes before starting a fresh round. An unavailable provider does not block a merge or release. Record “no score” and the reason in the PR, never substitute another provider, and require clearance from every available reviewer. A failed request never counts as clearance or resolves a blocker.
 
 ## Who does what
 
@@ -37,8 +37,14 @@ Give reviewers a pinned commit and the relevant check results. Use read-only rev
 - When a bug is fixed, add the check that would have caught it. When a rule in this file can be enforced by code, enforce it.
 - Test behaviour end to end by driving the real app headlessly, as well as by unit tests.
 - Wall-clock time varies between machines, so gate CI on counted work, allocations and size where possible, and keep timing limits generous there. Compare timings against `main` on the same machine.
-- Local checks and GitHub CI run the same commands. CI must pass before a merge. Never weaken or skip a check to get one through.
+- The owner runs the complete PR suite locally on a reviewed Mac checkout. GitHub Linux checks the merge tree and local result. Releases run the complete suite on GitHub macOS. CI must pass before a merge. Never weaken or skip a check to get one through.
 - Run targeted blood test while iterating. Finish with `make verify` in a Git checkout. It queues full runs across worktrees and runs `make check smoke app` in one invocation. Use that combined command directly in a clean source archive. A separate `make app` repeats the full link and signing. Keep build products and .blood out of Git.
+
+## PR verification
+
+- Open a draft PR first. Review the local branch and any changes to its verification code. Never run untrusted or fork code on the owner's Mac.
+- After fetching and merging current main, commit the final changes. Run `make verify-pr PR=123` on the clean local PR branch **before** the final push or ready event. This includes the full suite, so it replaces a separate `make verify` at this step. Push the exact verified SHA. Check the protected result on that SHA before merging.
+- Every new commit or base needs its own verification. If a ready PR ran before the result was recorded, return it to draft and mark it ready after verification. See CONTRIBUTING.md for the trust model and recovery steps.
 
 ## Shipping
 
@@ -48,6 +54,7 @@ Give reviewers a pinned commit and the relevant check results. Use read-only rev
 - If `main` ever goes red, fixing it comes before everything else.
 - `main` must always be releasable. The lead decides when to release. The owner can call for or stop one at any time.
 - For each release, follow RELEASING.md. A successful manual `release-check` on the exact main release commit is required. Released builds are Developer ID signed, notarized and stapled, and tested as downloaded. Publishing needs the lead's explicit go for that exact version and checksum.
+- Only the owner may waive the hand check for a named version. Record the waiver and that the check was not performed in the version PR. All automated checks and publication approvals still apply.
 - Never put credentials in the repository, logs or chat.
 - After every public release, revisit how we describe Vein. In the download-link PR, refresh the README’s opening, examples, screenshots and shortcuts where the release changes what people can do. Keep GitHub’s About description in sync. Lead with the file workflows that make Vein worth switching to and use speed and size as supporting evidence. Only describe features in the public download. Leave out plans and features that require building from source.
 

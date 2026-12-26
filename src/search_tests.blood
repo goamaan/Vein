@@ -130,7 +130,9 @@ test "unfinished search filters preserve matching rows without an error" {
 test "a complete filter fits with Clear and, on wide fields, Save Search" {
     let s = sample(3)
     s.query = "kind:pdf"
-    for points in 480..1000u64 { for rail in [false, true] {
+    // Below 640 the window hides even a requested sidebar. Draw that case once.
+    for points in 480..1000u64 { for rail in [true, false] {
+        if !rail && points < 640 { continue }
         s.rail = rail
         let scene = drawn(s, points.to_f32(), 420.0)
         let search = browser_id().child("tools").child("search")

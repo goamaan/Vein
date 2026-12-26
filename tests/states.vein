@@ -24,6 +24,7 @@ expect path Empty
 key r c
 settle
 expect refused again
+expect path Empty
 key [ c
 settle
 expect path .

@@ -227,6 +227,11 @@ priv fn edit_permissions(mut s: State) {
     let id = s.items[row].identity.clone()
     let serial = s.permissions.serial + 1
     s.finder = false
+    s.tag_path = ""
+    s.tag_id = ""
+    s.picker = AppPicker { serial: s.picker.serial }
+    // The sheet has its own inspection. Discard any older Get Info reply.
+    s.inspection.waiting = false
     s.peek = false
     s.permissions = PermissionSheet { path: path.clone(), id: id.clone(), serial, waiting: true }
     s.outbox.push(.ReadAccess { path, id, serial })

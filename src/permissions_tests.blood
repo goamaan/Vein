@@ -209,3 +209,37 @@ test "permission history rejects invalid or mixed changes and keeps old steps re
         }
     }
 }
+
+test "editing permissions dismisses file pickers and ignores their delayed replies" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for tags in [true, false] {
+            let on = new_lines()
+            defer release_lines(move on)
+            let s = sample(1)
+            pick(mut s, 1, false, false)
+            let _ = run_update(mut s, if tags { Msg.Tags } else { Msg.OpenWith }, on)
+            assert s.finder && (if tags { !s.tag_path.is_empty() } else { s.picker.waiting })
+            let app = s.picker.serial
+            let tag = s.inspection.serial
+            let _ = run_update(mut s, .EditPermissions, on)
+            assert editing_access(s) && !s.finder && s.tag_path.is_empty() && s.tag_id.is_empty()
+            assert s.picker.files.is_empty() && !s.picker.waiting
+            hear(mut s, .Handlers { serial: app, apps: Applications { paths: ["/Demo/Editor.app"] } })
+            hear(mut s, .Inspected { serial: tag, mode: 0x180, tags: Tags { available: true } })
+            assert s.permissions.waiting && !s.finder && s.picker.apps.paths.is_empty() && !s.inspection.tags.available
+        }
+    }
+}
+
+test "a late permission reply leaves a pending duplicate reveal alone" {
+    let s = sample(1)
+    pick(mut s, 1, false, false)
+    change(mut s, .EditPermissions)
+    let serial = s.permissions.serial
+    change(mut s, .Escape)
+    reveal_duplicate(mut s, example_copy("/demo/Work/Archive/copy").file.clone())
+    hear(mut s, .AccessReady { serial, result: AccessRead { problem: "Delayed refusal" } })
+    assert !editing_access(s) && s.permissions.problem.is_empty() && s.pending_duplicate.is_some()
+    answer_with(mut s, "/demo/Work/Archive", [Entry { name: "copy", identity: "1:2", bytes: 9, modified: 10 }], .None)
+    assert selected(s) == ["/demo/Work/Archive/copy"] && !s.toast_bad
+}

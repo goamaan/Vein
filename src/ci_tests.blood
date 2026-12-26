@@ -129,13 +129,24 @@ test "a release needs a successful dispatch and release-check on the exact merge
             (run.clone(), job.replace("release-check", "check")), (run.clone(), job.replace("success", "skipped")),
             (run.clone(), job.replace(sha, other)), (run.clone(), ""), (run.clone(), "$job,$job")
         ]
-        for i in 0..cases.len() {
-            let data = "{\"$path\":{\"workflow_runs\":[${cases[i].0}]},\"actions/runs/8/attempts/2/jobs\":{\"jobs\":[${cases[i].1}]}}"
-            let cmd = ci_command(root, "/usr/bin/python3", ["-c", "import json,sys,release_ci; release_ci.verify(sys.argv[1], json.loads(sys.argv[2]).__getitem__)", sha.clone(), data])
-            let output = std.sys.Process.run_status(cmd)?
-            if i == 0 { assert output.status is .Code { code: 0 } }
-            else { assert !(output.status is .Code { code: 0 }) && output.stderr.contains("ValueError:") }
+        // One interpreter, a fresh offline API fixture for each call. Only a verifier
+        // refusal counts as a negative result. Malformed fixtures and missing calls fail.
+        let probe = r#"import json, sys, release_ci
+for case in sys.argv[2:]:
+    fetch = json.loads(case).__getitem__
+    try:
+        release_ci.verify(sys.argv[1], fetch)
+    except ValueError:
+        print("refused", file=sys.stderr)
+    else:
+        print("passed", file=sys.stderr)"#
+        let cmd = ci_command(root, "/usr/bin/python3", ["-c", probe, sha])
+        for c in cases {
+            cmd.args.push("{\"$path\":{\"workflow_runs\":[${c.0}]},\"actions/runs/8/attempts/2/jobs\":{\"jobs\":[${c.1}]}}")
         }
+        let results = std.sys.Process.run(cmd)?.stderr.trim().lines()
+        assert results.len() == cases.len()
+        for i in 0..cases.len() { assert results[i] == (if i == 0 { "passed" } else { "refused" }) }
     }
 }
 
@@ -147,7 +158,9 @@ test "local verification shares one release build and checks source before linki
         let _ = ci_git(root, ["init", "-q"])?
         std.sys.write_text("$root/Makefile", std.sys.Fs.read_text("Makefile")?)?
         let plan = std.sys.Process.run(ci_command(root, "/usr/bin/make", ["-n", "-j8", "verify"]))?.stdout
-        let build = "blood build --release --opt 2 --lto full -o dist/Vein.app/Contents/MacOS/Vein"
+        let build = "blood build --release --opt 2 --lto full -o dist/Vein-bin"
+        let install = "install -m 755 dist/Vein-bin dist/Vein.app/Contents/MacOS/Vein"
+        assert plan.find(build)? < plan.find(install)? && plan.find(install)? < plan.find("codesign --force")?
         assert plan.contains("-j1 check smoke app")
         assert plan.split(build).len() == 2
         assert plan.find("blood lint")? < plan.find("blood check")?

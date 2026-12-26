@@ -115,7 +115,7 @@ test "Finder tags disclose the limit even when all matches are in the open folde
         let .Some(bytes) = encode_tags(["Red\n6"]) else { assert false; return }
         for i in 0..(SEEK_LIMIT + 1) {
             let path = "$root/item-$i"
-            std.sys.write_text(path, "")?
+            append_to(path, "")?
             assert write_tags(path, identity_of(path), [], bytes)
         }
         let s = State { home: root.clone(), path: root.clone(), query: "tag:red" }
@@ -125,9 +125,7 @@ test "Finder tags disclose the limit even when all matches are in the open folde
         })
         assert s.rows.len() == SEEK_LIMIT && limited_tags(s)
         s.other.path = "/demo"
-        let v = ui.View.new<Msg>(512, 480.0, 320.0)
-        draw(s, mut v)
-        assert tag_limit_text(480.0) == "First 1,000"
+        assert words(drawn(s, 480.0, 320.0)).contains("First 1,000\n")
     }
 }
 

@@ -1096,11 +1096,12 @@ test "preferences tolerate damaged files and preserve unknown keys" {
 
 test "preferences preserve a newer version and never obscure pending conflicts" {
     let s = sample(2)
-    s.options = parse_options("version=2\nfuture=keep\nreturn_key=rename\n")
+    s.options = parse_options("version=2\nfuture=keep\nreturn_key=rename\ndelete_key=forward\nappearance=contrast\n")
     change(mut s, .Preferences)
     change(mut s, .Option { key: "Motion", value: "Reduced" })
     let saved = options_text(s.options)
     assert saved.starts_with("version=2\n") && saved.contains("future=keep") && saved.contains("return_key=rename")
+    assert saved.contains("delete_key=forward\n") && saved.contains("appearance=contrast\n")
     assert enter_offset(s, 15.0) == 0.0
     let op = Op.Transfer { paths: ["/a/one"], ids: ["1"], dir: "/demo/Work", copy: true, cut: false, ask: true, plan: [] }
     hear(mut s, .Tangled { op, list: [one_clash("/a/one", false)] })

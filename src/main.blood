@@ -669,7 +669,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             _ => on.help.try_send(job.clone())
         }
     }
-    if s.renaming && s.edit_focus { cmds.focus(rename_id(s)); s.edit_focus = false; s.refocus = false }
+    if s.renaming && s.edit_focus && !s.preferences { cmds.focus(rename_id(s)); s.edit_focus = false; s.refocus = false }
     if s.finder && !old_scope { cmds.focus(ask_id()) }
     else if s.many && !was_many || (s.many && number) { cmds.focus(many_id(s)) }
     else if find { cmds.focus(search_id()) }

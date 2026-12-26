@@ -20,14 +20,17 @@ priv fn parse_options(text: str) -> Options {
     if lines.is_empty() || !lines[0].starts_with("version=") { return options }
     let version = lines[0][8..].clone()
     let n: Option<u64> = try std.num.parse_u64(version)
-    if n.is_none() { return options }
+    let .Some(number) = n else { return options }
+    // The controls only act on exact supported values. Keep newer values
+    // verbatim when changing an unrelated preference in an older build.
+    let newer = number > 1
     options.version = move version
     for i in 1..lines.len() {
         let line = lines[i]
-        if line.starts_with("motion=") { if line == "motion=reduced" { options.motion = "reduced" } }
-        else if line.starts_with("return_key=") { if line == "return_key=rename" { options.return_key = "rename" } }
-        else if line.starts_with("delete_key=") { if line == "delete_key=none" { options.delete_key = "none" } }
-        else if line.starts_with("appearance=") { if line == "appearance=light" || line == "appearance=dark" { options.appearance = line[11..].clone() } }
+        if line.starts_with("motion=") { if newer || line == "motion=reduced" { options.motion = line[7..].clone() } }
+        else if line.starts_with("return_key=") { if newer || line == "return_key=rename" { options.return_key = line[11..].clone() } }
+        else if line.starts_with("delete_key=") { if newer || line == "delete_key=none" { options.delete_key = line[11..].clone() } }
+        else if line.starts_with("appearance=") { if newer || line == "appearance=light" || line == "appearance=dark" { options.appearance = line[11..].clone() } }
         else if line.contains("=") { options.extra.push("$line\n") }
     }
     move options

@@ -739,7 +739,7 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
         let across = lanes(s.view, s.wide).to_i64()
         v.key(.Down, none, .Move { by: across, extend: false })
         v.key(.Up, none, .Move { by: 0 - across, extend: false })
-        v.key(.Enter, none, .Open)
+        v.key(.Enter, none, if return_renames(s) { Msg.Rename } else { Msg.Open })
     }
     v.key(.F { n: 2 }, none, .Rename)
     if !split(s) { v.key(.F { n: 5 }, none, .Refresh) }

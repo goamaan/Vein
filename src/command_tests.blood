@@ -1101,7 +1101,11 @@ test "Return only highlights a command that came up by itself, and does it the n
             }
             let _ = run_update(mut s, .AskPick(""), on)
             if how == "none before" || how == "gone" {
-                assert s.finder && s.acting == 0 && s.toast.starts_with("The list changed") && lit(s).starts_with("Move to Trash")
+                assert s.finder && s.acting == 0 && s.toast == ASK_AGAIN && lit(s).starts_with("Move to Trash")
+                // The message goes with the next key, and moving away and back needs no second Return.
+                let _ = run_update(mut s, .AskMove(1), on)
+                assert s.toast.is_empty()
+                let _ = run_update(mut s, .AskMove(-1), on)
                 let _ = run_update(mut s, .AskPick(""), on)
             }
             assert !s.finder && (if how == "harmless" { s.peek } else { s.acting == 1 })

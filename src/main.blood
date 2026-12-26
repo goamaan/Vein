@@ -641,6 +641,8 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     let old_scope = s.finder
     // Rows that come up by themselves where ⌘K listed nothing are new under the pointer too.
     let joined = s.finder && s.ask_on.is_empty() && !(msg is .Ask(_) || msg is .AskMove(_))
+    // Whatever is done next in ⌘K answers this.
+    if s.toast == ASK_AGAIN && (msg is .AskPick(_) || msg is .AskClick { .. } || msg is .AskMove(_) || msg is .Ask(_) || msg is .Finder || msg is .Escape) { s.toast = "" }
     let find = msg is .Find
     let number = msg is .ManyNumber(_) || msg is .ManyAdd
     let quiet = passes_by(msg)
@@ -723,7 +725,9 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
                 s.refocus = true
             } else if look && (command || !s.tag_path.is_empty()) && i < list.len() && !harmless(list[i].msg) {
                 s.ask_look = false
-                say(mut s, "The list changed just then. Press Return again to do this.", false, false)
+                // The list as it is now has been seen.
+                point_at(mut s, list, i)
+                say(mut s, ASK_AGAIN, false, false)
             } else if !s.tag_path.is_empty() {
                 if i < list.len() && list[i].msg is .Tag(value) { toggle_tag(mut s, value) }
             } else if i < list.len() && list[i].msg is .Tags {

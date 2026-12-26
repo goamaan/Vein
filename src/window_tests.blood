@@ -1495,20 +1495,31 @@ test "Sizes and Veins never claim more than they draw while a search or the coun
         s.sizing = false
         assert words(drawn(s, 1120.0, 720.0)).contains(if view == "Sizes" { " of 40 shown, largest first." } else { "Largest 14 of 40 shown. The thicker" })
     }
-    // What is found further down can be larger than anything drawn.
-    let s = sample(3)
-    s.view = "Sizes"
-    change(mut s, .Query("file 1"))
-    let deep = found("Archive/file 1.txt")
-    deep.bytes = 1_000_000
-    hear(mut s, .Found { gen: s.seek, items: [deep] })
-    let text = words(drawn(s, 1120.0, 720.0))
-    assert text.contains("1 of 2 shown. Matches inside folders aren’t drawn.") && !text.contains("argest first")
-    // With nothing else to draw, it doesn't say that the matches take no space.
-    s.sizing = false
-    s.items[s.rows[0]].bytes = 0
-    let text = words(drawn(s, 1120.0, 720.0))
-    assert text.contains("These matches are inside folders") && !text.contains("takes up space")
+    // One folder that couldn't be counted may be the largest.
+    let one = garden()
+    one.items[3].bytes = UNKNOWN
+    for view in ["Sizes", "Veins"] {
+        one.view = view.clone()
+        let text = words(drawn(one, 1120.0, 720.0))
+        assert text.contains(" of 40 shown. Some folders haven’t been counted.") && !text.contains("argest")
+    }
+    // What is found further down can be larger than anything drawn. What is found by its content or a tag can be
+    // right here, so nothing is said about where it is.
+    for name in ["Archive/file 1.txt", "notes.txt"] {
+        let s = sample(3)
+        s.view = "Sizes"
+        change(mut s, .Query("file 1"))
+        let hit = found(name)
+        hit.bytes = 1_000_000
+        hear(mut s, .Found { gen: s.seek, items: [hit] })
+        let text = words(drawn(s, 1120.0, 720.0))
+        assert text.contains("1 of 2 shown. The List view shows every match.") && !text.contains("argest first")
+        // With nothing else to draw, it doesn't say that the matches take no space.
+        s.sizing = false
+        s.items[s.rows[0]].bytes = 0
+        let text = words(drawn(s, 1120.0, 720.0))
+        assert text.contains("The List view shows these matches.") && !text.contains("takes up space")
+    }
 }
 
 test "the line above Sizes and Veins stays on one line in a narrow window" {
@@ -1566,6 +1577,14 @@ test "Details for the open folder describe the folder, also while a search shows
     clear_picks(mut s)
     let text = words(drawn(s, 1120.0, 720.0))
     assert text.contains("1 match") && text.contains(facts)
+    // A folder that has been counted isn't files, here or in the status bar.
+    let s = sample(3)
+    s.details = true
+    s.items.push(Entry { name: "Big", search: "big", identity: "1:90", folder: true, bytes: 5_000_000_000 })
+    s.rows.push(4)
+    s.picked.push(false)
+    let text = words(drawn(s, 1120.0, 720.0))
+    assert text.contains("Size\n5 GB counted\n") && text.contains("5 items, 5 GB counted") && !text.contains("in files")
     // A folder that hasn't been measured isn't empty.
     let s = State { home: "/demo", path: "/demo/Work", details: true }
     s.items = [Entry { name: "a", search: "a", identity: "1:1", folder: true, bytes: UNKNOWN }]

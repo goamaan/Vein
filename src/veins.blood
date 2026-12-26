@@ -233,8 +233,8 @@ priv fn vein_labels(s: State, mut v: ui.View<Msg>, list: Vec<Node>, w: f32, h: f
             let gap = 6.0 + 6.0 * n.share.sqrt()
             let x = std.num.clamp(if right { n.x + gap } else { n.x - gap - wide }, 4.0, std.num.max(w - wide - 4.0, 4.0))
             let y = std.num.clamp(n.y - tall / 2.0, 2.0, std.num.max(h - tall - 2.0, 2.0))
-            // Names never sit on top of each other or the heart. The one under the pointer always shows, and so does
-            // the only one selected.
+            // Names never sit on top of each other or the heart. The one under the pointer always shows, on top. So
+            // does the only one selected, except where the pointer's covers it for a moment.
             let must = (lit && (head || n.path == s.twig)) || (head && s.picks == 1 && s.picked[s.rows[n.row]])
             let clash = for u in used { if x < u.x + u.w && u.x < x + wide && y < u.y + u.h && u.y < y + tall { break true } } else { false }
             if clash && !must { continue }
@@ -289,6 +289,6 @@ priv fn uncounted(s: State, mut v: ui.View<Msg>) {
             v.text("why", "macOS may ask whether Vein can look in Desktop, Documents and a few others.", ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
             v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
             button(mut v, "go", "Count It", true, true, .Count)
-        } else { v.text("text", if s.sizing { "Counting sizes…" } else if any_found(s) { "These matches are inside folders, so they aren’t drawn here." } else { "Nothing here takes up space." }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
+        } else { v.text("text", if s.sizing { "Counting sizes…" } else if any_found(s) { "The List view shows these matches." } else { "Nothing here takes up space." }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
     }
 }

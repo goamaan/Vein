@@ -383,14 +383,19 @@ priv fn about_map(s: State, mut v: ui.View<Msg>, drawn: u64, room: f32) {
     let sizes = s.view == "Sizes"
     let how = if sizes { "Largest first." } else { "The thicker the vein, the more space it takes." }
     let part = if drawn > 0 && drawn < s.rows.len() { "${grouped(drawn)} of ${grouped(s.rows.len())} shown" } else { "" }
-    // Only what is in the open folder has a place in the picture, and something bigger may still be on its way.
-    let lead = if part.is_empty() { how.clone() } else if any_found(s) { "$part. Matches inside folders aren’t drawn." }
-        else if s.sizing { "$part, still counting sizes." } else if sizes { "$part, largest first." } else { "Largest $part. $how" }
+    // What a search finds inside folders, by content or by tag has no place in the picture, and what hasn't been counted
+    // may be larger than anything in it.
+    let lead = if part.is_empty() { how.clone() } else if any_found(s) { "$part. The List view shows every match." }
+        else if s.sizing { "$part, still counting sizes." } else if any_uncounted(s) { "$part. Some folders haven’t been counted." } else if sizes { "$part, largest first." } else { "Largest $part. $how" }
     let font = ui.Font.sized(CAPTION, ui.FACE_MEDIUM)
     let text = "$lead Double-click a folder to ${if sizes { "look inside" } else { "follow it" }}."
     if v.measure_text(text, font) > room { text = lead.clone() }
     if v.measure_text(text, font) > room { text = if !part.is_empty() { part.clone() } else { "Thicker is larger" } }
     v.text("about", text, ink(mut v, FAINT, CAPTION, ui.FACE_MEDIUM))
+}
+priv fn any_uncounted(s: State) -> bool {
+    for r in s.rows { if s.items[r].folder && s.items[r].bytes == UNKNOWN { return true } }
+    false
 }
 priv fn any_found(s: State) -> bool {
     if !s.query.is_empty() { for r in s.rows { if s.items[r].found { return true } } }
@@ -560,8 +565,9 @@ priv fn status(s: State, mut v: ui.View<Msg>) {
         let total = s.rows.len()
         let bytes: u64 = 0
         let known = true
-        for i in s.rows { if s.picks == 0 || s.picked[i] { if s.items[i].bytes == UNKNOWN { known = false } else { bytes += s.items[i].bytes } } }
-        let size = if known || !s.items.is_empty() && bytes > 0 { ", ${size_text(bytes)}${if known { "" } else { " in files" }}" } else { "" }
+        let counted = false
+        for i in s.rows { if s.picks == 0 || s.picked[i] { if s.items[i].bytes == UNKNOWN { known = false } else { bytes += s.items[i].bytes; if s.items[i].folder { counted = true } } } }
+        let size = if known || !s.items.is_empty() && bytes > 0 { ", ${sum_text(bytes, known, counted)}" } else { "" }
         let text = if s.path.is_empty() { "" } else if !(s.unread is .None) { unread_status(s.unread) }
             else if limited_tags(s) { "First ${grouped(SEEK_LIMIT)} tag matches · ${s.picks} selected" }
             else if s.picks > 0 { "${grouped(s.picks)} of ${grouped(total)} selected$size" }

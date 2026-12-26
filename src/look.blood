@@ -110,6 +110,10 @@ priv fn squeezed(text: str, keep: u64) -> str {
     "${text[0..a]}…${text[b..text.len()]}"
 }
 
+/// A total, and what it covers when some of the sizes aren't known. `folders` says whether any folder is in it.
+priv fn sum_text(bytes: u64, known: bool, folders: bool) -> str {
+    if known { size_text(bytes) } else { "${size_text(bytes)} ${if folders { "counted" } else { "in files" }}" }
+}
 priv fn size_text(bytes: u64) -> str {
     if bytes == UNKNOWN { return "—" }
     if bytes < 1000 { return "$bytes B" }

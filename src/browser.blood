@@ -1939,6 +1939,8 @@ priv fn settled(s: State, id: str, slot: u64, room: u64) -> bool {
 /// The row `by` further on, going round at either end.
 priv fn wrapped(from: u64, by: i64, n: u64) -> u64 { ((((from.to_i64() + by) % n.to_i64()) + n.to_i64()) % n.to_i64()).to_u64() }
 
+priv const ASK_AGAIN: str = "The list changed just then. Press Return again to do this."
+
 /// Whether the rows near the highlight, or the one it is about to move to, have changed by themselves since the person
 /// last typed or moved it.
 priv fn shifted(s: State, list: Vec<Choice>, from: u64, by: i64) -> bool {

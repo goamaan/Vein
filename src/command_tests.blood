@@ -213,6 +213,64 @@ test "a late result is never selected after a click on empty space, Escape or a 
     }
 }
 
+priv fn in_work(names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in names { out.push("/demo/Work/$n") }
+    move out
+}
+
+priv fn pressed(row: u64, toggle: bool, range: bool, y: f32) -> Msg { .Press { x: 100.0, y, wx: 0.0, wy: 0.0, row, clicks: 1, toggle, range, menu: false } }
+
+test "a refresh never brings back a selection that has been changed since, whenever it lands" {
+    let wrong = ""
+    for by in ["a selection box", "a name chosen in ⌘K", "Escape in a search", "a ⌘-click", "a Shift-click", "Select All"] {
+        for lands in ["before", "halfway", "after"] {
+            let s = sample(5)
+            change(mut s, pressed(1, false, false, 40.0))
+            change(mut s, .Release)
+            change(mut s, pressed(4, false, true, 120.0))
+            change(mut s, .Release)
+            assert s.picks == 4
+            if by == "Escape in a search" { change(mut s, .Query("file")); change(mut s, .SelectAll) }
+            let items = s.items.clone()
+            reload(mut s)
+            assert s.loading
+            if lands == "before" { answer_with(mut s, "/demo/Work", items, .None) }
+            if by == "a selection box" {
+                change(mut s, pressed(UNKNOWN, false, false, 300.0))
+                change(mut s, .Drag { x: 120.0, y: 40.0 })
+            }
+            if lands == "halfway" { answer_with(mut s, "/demo/Work", items, .None) }
+            match by {
+                "a selection box" => { change(mut s, .Drag { x: 120.0, y: 150.0 }); change(mut s, .Release) }
+                "a name chosen in ⌘K" => change(mut s, .Show("file 4.txt"))
+                "Escape in a search" => change(mut s, .Escape)
+                "a ⌘-click" => { change(mut s, pressed(2, true, false, 70.0)); change(mut s, .Release) }
+                "a Shift-click" => { change(mut s, pressed(2, false, true, 70.0)); change(mut s, .Release) }
+                _ => change(mut s, .SelectAll)
+            }
+            let now = selected(s)
+            if lands == "after" { answer_with(mut s, "/demo/Work", items, .None) }
+            assert !s.loading
+            let want = match by {
+                "a selection box" | "a name chosen in ⌘K" => in_work(["file 4.txt"])
+                "Escape in a search" => now.clone()
+                "a ⌘-click" => in_work(["file 0.txt", "file 2.txt", "file 3.txt"])
+                "a Shift-click" => in_work(["file 0.txt", "file 1.txt"])
+                _ => in_work(["Archive", "file 0.txt", "file 1.txt", "file 2.txt", "file 3.txt", "file 4.txt"])
+            }
+            if by == "Escape in a search" && now.len() != 1 { wrong.push("$by, $lands, selected ${now.len()}. ") }
+            if selected(s) != want { wrong.push("$by, $lands: ${selected(s)}. ") }
+            // What ⌘⌫ takes.
+            s.outbox = []
+            change(mut s, .Trash)
+            let sent = for job in s.outbox { if job is .Act { op } && op is .Trash { paths, .. } && paths == want { break true } } else { false }
+            if !sent { wrong.push("$by, $lands, the Trash got something else. ") }
+        }
+    }
+    assert wrong == ""
+}
+
 test "a selection by hand ends what a listing on its way was to select" {
     let wrong = ""
     for state in ["a refresh", "a tab on the same folder", "a new folder"] {
@@ -225,7 +283,7 @@ test "a selection by hand ends what a listing on its way was to select" {
                     "a tab on the same folder" => { request(mut s, Spot { path: "/demo/Work", name: "file 0.txt" }) }
                     _ => { change(mut s, .NewFolder); hear(mut s, .Acted { out: Outcome { did: true, folder: "/demo/Work/New Folder", select: ["/demo/Work/New Folder"] } }) }
                 }
-                assert s.loading && !s.want.is_empty()
+                assert s.loading && (state == "a refresh" || !s.want.is_empty())
                 match by {
                     "a click" => pick(mut s, 4, false, false)
                     "Escape" => change(mut s, .Escape)
@@ -318,6 +376,10 @@ test "a click on a command that has only just come under the pointer highlights 
             if how != "nothing" {
                 assert s.finder && s.acting == 0 && lit(s).starts_with("Move to Trash")
                 let again = click_on(s, "Move to Trash", room)
+                // The rest of a double-click changes nothing.
+                let _ = run_update(mut s, again.clone(), on)
+                assert s.finder && s.acting == 0
+                let _ = run_update(mut s, .AskReady, on)
                 let _ = run_update(mut s, again, on)
             }
             assert !s.finder && s.acting == 1
@@ -758,6 +820,19 @@ test "the name of the other folder never finds another command that changes some
                     if state == "busy" && s.toast != "Wait for both folders to open." { wrong.push("$verb to $name said ${s.toast}. ") }
                 }
             }
+            // The name on its own, such as Undo, never copies or moves anything there.
+            if "copy".starts_with(std.text.lower(name)) || "move".starts_with(std.text.lower(name)) { continue }
+            let on = new_lines()
+            defer release_lines(move on)
+            let s = command_scene("two panes")
+            s.meter = Darwin.blank(8, 8)
+            defer Darwin.give_up(s.meter)
+            s.other.path = "/demo/Work/$name"
+            let _ = run_update(mut s, .Finder, on)
+            let _ = run_update(mut s, .Ask(name.clone()), on)
+            let _ = run_update(mut s, .AskPick(""), on)
+            let job = on.work.try_recv()
+            if job is .Ok(.Act { op }) && op is .Transfer { dir, .. } && dir == "/demo/Work/$name" { wrong.push("$name copied or moved something. ") }
         }
         assert wrong == ""
     }
@@ -877,4 +952,8 @@ test "tags, applications and search results under Return are the ones highlighte
         let _ = run_update(mut s, .AskPick(""), on)
         assert !s.finder && s.going.path == "/demo/B"
     }
+}
+
+test "the double-click setting of this Mac can be read" {
+    provide { Mac } { let slowest = Mac.double_click(Mac.event_class()); assert slowest > 0.0 && slowest < 60.0 }
 }

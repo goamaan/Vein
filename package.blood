@@ -14,7 +14,7 @@ Package {
             "copyfile", "getattrlistbulk", "lchflags", "open", "close", "opendir", "dirfd", "closedir", "statfs", "CFRelease",
             "CFURLCreateFromFileSystemRepresentation", "CGBitmapContextCreate", "CGColorSpaceCreateDeviceRGB",
             "CGContextDrawImage", "CGImageGetHeight", "CGImageGetWidth", "NSApplication", "NSDraggingItem",
-            "NSFilenamesPboardType", "NSMutableArray", "NSPasteboard", "NSString", "NSURL", "NSWorkspace",
+            "NSFilenamesPboardType", "NSMutableArray", "NSPasteboard", "NSString", "NSURL", "NSWorkspace", "NSEvent", "doubleClickInterval",
             "QLThumbnailImageCreate", "UTF8String", "URLsForApplicationsToOpenURL:", "URLForApplicationToOpenURL:", "path", "addObject:", "alloc", "array", "autorelease",
             "beginDraggingSessionWithItems:event:source:", "blood_ui_post_event", "changeCount", "class_addMethod",
             "clearContents", "contentView", "convertPoint:fromView:", "count", "currentEvent", "draggingLocation",

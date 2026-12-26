@@ -185,6 +185,8 @@ priv struct State {
     ask_on: str = ""
     /// What was listed then. A click just after the list has changed by itself was aimed at this.
     ask_rows: Vec<str> = []
+    /// Just after a click found that its row had moved, so a double-click counts as one click.
+    ask_wait: bool = false
     /// What ⌘K was opened over.
     ask_aim: u64 = 0
     /// What the other pane showed then, or when the right-click menu was opened.
@@ -319,7 +321,7 @@ priv enum Msg {
     Hover(u64), Wheel(f32), ScrollTo(f32), Grab(f32), Move { by: i64, extend: bool }, Edge { end: bool, extend: bool }
     SelectAll, Type { text: str, at: u64 }, Open, Preview, Rename, Edit(ui.FieldChange), CommitEdit, NewFolder, Trash
     Copy, Cut, Paste(bool), Duplicate, Undo, Redo, CopyPath, CopyAs(PathStyle), Reveal, Terminal
-    OpenWith, UseApp(str), Finder, Ask(str), AskMove(i64), AskPick(str), AskClick { row: str, slot: u64, room: u64 }, Escape, CloseMenu, MenuPick { name: str, aim: u64 }
+    OpenWith, UseApp(str), Finder, Ask(str), AskMove(i64), AskPick(str), AskClick { row: str, slot: u64, room: u64 }, AskReady, Escape, CloseMenu, MenuPick { name: str, aim: u64 }
     TabNew, TabClose(u64), TabPick(u64), TabStep(i64), Eject(str), Dismiss(u64)
     Settle(str), SettleAll(bool), Stop, PutBack, Delete, DeleteGo, EmptyTrash, Privacy, OpenTrash
     Slow(u64), StopOpening, ClearSearch
@@ -789,8 +791,8 @@ priv fn stop_opening(mut s: State) {
 priv fn reload(mut s: State) {
     // A folder already on its way will be up to date when it gets here.
     if s.loading && s.going.path != s.path { return }
-    let names = picked_names(s)
-    if s.loading { for w in s.want { names.push(w.clone()) } }
+    // What is selected on screen stays selected. Only what is still to be found has to be remembered.
+    let want: Vec<str> = if s.loading { s.want.clone() } else { [] }
     let at = spot(s)
     let editing = s.renaming
     let naming = s.naming.clone()
@@ -798,7 +800,7 @@ priv fn reload(mut s: State) {
     s.naming = move naming
     s.again = true
     s.renaming = editing
-    s.want = move names
+    s.want = move want
     s.refocus = false
 }
 
@@ -1693,7 +1695,7 @@ priv fn harmless(msg: Msg) -> bool {
 /// find "Redo Move to Trash", so these have to start with it themselves.
 priv fn answers(c: Choice, q: str) -> bool {
     let title = std.text.lower(c.title)
-    harmless(c.msg) || title.starts_with(q) || (title.contains(" $q") && !(c.msg is .Undo || c.msg is .Redo || c.msg is .Forget(_)))
+    harmless(c.msg) || title.starts_with(q) || (title.contains(" $q") && !(c.msg is .Undo || c.msg is .Redo || c.msg is .Forget(_) || c.msg is .Across(_)))
 }
 
 /// Says so when what was chosen is no longer about what was on screen.

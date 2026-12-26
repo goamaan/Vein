@@ -673,12 +673,19 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             let list = suggestions(s)
             let i = row_of(s, list, row)
             let command = s.tag_path.is_empty() && !s.indexed.active && s.picker.files.is_empty() && i < list.len()
-            if command && !harmless(list[i].msg) && s.ask_aim == target(s) && !settled(s, row, slot, room) {
+            if command && !harmless(list[i].msg) && s.ask_aim == target(s) && (s.ask_wait || !settled(s, row, slot, room)) {
                 // It has only just come under the pointer. Clicked again, or with Return, it is done.
+                if !s.ask_wait {
+                    s.ask_wait = true
+                    // Longer if a double-click may take longer than that in System Settings.
+                    let slowest = if s.host == 0 { 0.0 } else { Mac.double_click(Mac.event_class()) }
+                    cmds.after(std.time.millis(std.num.clamp(slowest * 1000.0, 500.0, 5000.0).to_i64()), .AskReady)
+                }
                 point_at(mut s, list, i)
                 cmds.focus(ask_id())
             } else { update(mut s, .AskPick(move row), mut cmds, on); return }
         }
+        .AskReady => { s.ask_wait = false }
         .AskPick(row) => {
             let list = suggestions(s)
             // A click says which row it was drawn on. Return takes the highlighted one.

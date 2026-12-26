@@ -209,6 +209,7 @@ priv fn invalidate_duplicates(mut s: State) {
     s.indexed.groups = []
     s.indexed.note = "Files changed. Run Find Duplicates again."
     s.ask_at = 0
+    s.ask_on = ""
 }
 
 /// Even the folder on screen can be stale. Ask the reader for a new

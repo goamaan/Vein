@@ -1,0 +1,17 @@
+# A click on one of several selected files is for that file alone, so nothing is selected if it goes meanwhile.
+file a.txt a
+file b.txt b
+settle
+key Home
+stall .
+key Back c
+frames 12
+key a c
+move 500 95
+down 500 95
+release .
+frames 6
+up 500 95
+key Back c
+settle
+expect file b.txt b

@@ -1,0 +1,50 @@
+# With nothing moving in ⌘K, one click does what it says.
+file alpha.txt a
+file mob.txt m
+settle
+key Home
+key k c
+type mo
+settle
+expect shows Move to Trash
+move 560 207
+down 560 207
+up 560 207
+settle
+expect absent alpha.txt
+key z c
+settle
+expect file alpha.txt a
+# A file joins the list above the commands just before a click meant for Sort by Date Modified. Move to Trash, which has
+# moved down under the pointer, is only highlighted.
+key Home
+expect selected alpha.txt
+stall .
+key r c
+key k c
+type mo
+frames 20
+expect shows Sort by Date Modified
+move 560 241
+frames 3
+appear moa.txt m
+release .
+frames 3
+expect shows moa.txt
+down 560 241
+up 560 241
+settle
+expect file alpha.txt a
+expect shows Move to Trash
+# The rest of a double-click changes nothing. Clicked again after that, it is done.
+down 560 241
+up 560 241
+settle
+expect file alpha.txt a
+expect shows Move to Trash
+frames 40
+down 560 241
+up 560 241
+settle
+expect absent alpha.txt
+expect file mob.txt m

@@ -1,0 +1,22 @@
+# A file leaves the list above a command in ⌘K just before a click meant for that file. The command that has moved up
+# under the pointer is only highlighted, and a second click does it.
+file alpha.txt a
+file mob.txt m
+settle
+key Home
+stall .
+key r c
+key k c
+type mo
+frames 20
+expect shows mob.txt
+move 560 176
+frames 3
+vanish mob.txt
+release .
+frames 3
+down 560 176
+up 560 176
+settle
+expect file alpha.txt a
+expect shows Move to Trash

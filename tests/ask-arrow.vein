@@ -1,0 +1,32 @@
+dir Docs
+file alpha.txt a
+file mock-1.txt m
+file mock-2.txt m
+settle
+key Home
+key \ c
+settle
+key End
+expect selected mock-2.txt
+stall .
+key Delete c
+frames 20
+expect absent mock-2.txt
+key Home
+key Down
+expect selected alpha.txt
+key k c
+type mo
+frames 20
+expect shows mock-2.txt
+release .
+frames 3
+key Down
+key Down
+key Enter
+settle
+expect file alpha.txt a
+# The second Return does what is highlighted.
+key Enter
+settle
+expect absent alpha.txt

@@ -1,0 +1,34 @@
+# A click below the list, and a box held still, keep to what they covered when a refresh brings another file there.
+file a.txt a
+file b.txt b
+file c.txt c
+settle
+key Home
+stall .
+key d c
+frames 4
+down 700 178
+frames 2
+expect unselected
+release .
+frames 6
+up 700 178
+settle
+expect rows 4
+expect unselected
+key Home
+stall .
+key d c
+frames 4
+move 700 400
+down 700 400
+move 500 184
+frames 2
+expect selected c.txt
+release .
+frames 6
+expect selected c.txt
+up 500 184
+settle
+expect rows 5
+expect selected c.txt

@@ -383,7 +383,7 @@ priv fn hear(mut s: State, move reply: Reply) {
             s.pending_duplicate = .None
             let alone = acted(mut s)
             // Stay open to show what went wrong.
-            if out.problem { s.closing = false }
+            if out.problem { s.closing = false; s.next = .None }
             refresh_other(mut s)
             s.undo = out.undo.clone()
             s.redo = out.redo.clone()
@@ -790,6 +790,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             change(mut s, move other)
         }
     }
+    if s.next.is_some() { open_next(mut s) }
     // A sheet can take the mouse-up. End the gesture without narrowing the
     // selection or starting a drag behind it. A native drag owns its own end.
     if !had_overlay && overlay_open(s) {

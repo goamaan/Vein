@@ -62,6 +62,49 @@ type Fresh
 key Enter
 settle
 expect selected Fresh
+# Edit… and Add Tag… save the name first, and open for the file under its new name.
+key 2 co
+settle
+key Home
+key Right
+key Right
+expect selected other.txt
+key F2
+settle
+type tagged
+item Add Tag…
+settle
+expect shows Tags for tagged.txt
+expect file tagged.txt 2
+key Esc
+settle
+expect selected tagged.txt
+key F2
+settle
+type locked
+item Edit…
+settle
+expect shows Permissions for “locked.txt”
+expect file locked.txt 2
+key Esc
+settle
+expect selected locked.txt
+# With the name as it was, they just open.
+key F2
+settle
+item Edit…
+settle
+expect shows Permissions for “locked.txt”
+key Esc
+settle
+# A name that is taken isn't saved, and nothing opens over the message.
+key F2
+settle
+type plain
+item Edit…
+settle
+expect error
+expect selected locked.txt
 # A window that changes size leaves the selection alone too.
 key 2 co
 settle
@@ -72,4 +115,4 @@ settle
 type Resized
 key Enter
 settle
-expect selected Resized
+expect selected Resized.txt

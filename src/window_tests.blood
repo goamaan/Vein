@@ -1635,3 +1635,42 @@ test "the right-click menu is as wide as its longest title, and stays in the win
     let .Some(r) = drawn(s, 1120.0, 720.0).rect_of(card) else { assert false; return }
     assert r.w == 320.0 && r.x + r.w == 1112.0
 }
+
+test "what was clicked in Details while typing a name opens for the renamed file, or not at all" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for asked in [Msg.Tags, Msg.EditPermissions] { for then in ["nothing", "the same name", "another file", "⌘K", "Peek", "a right-click", "another name", "a copy under way", "the name is taken"] {
+            let on = new_lines()
+            defer release_lines(move on)
+            let s = sample(3)
+            s.meter = Darwin.blank(8, 8)
+            defer Darwin.give_up(s.meter)
+            pick(mut s, 1, false, false)
+            let old = s.items[s.rows[1]].clone()
+            if then == "a copy under way" { change(mut s, .Duplicate) }
+            change(mut s, .Rename)
+            assert s.renaming
+            if then != "the same name" { s.edit.set("new.txt") }
+            let _ = run_update(mut s, asked.clone(), on)
+            assert !s.renaming
+            let opened = s.finder || editing_access(s)
+            if then == "the same name" { assert opened && s.acting == 0; continue }
+            assert !opened
+            if then == "a copy under way" { assert s.acting == 2 && s.toast.contains("another change") && s.next.is_none(); continue }
+            assert s.acting == 1
+            let taken = then == "the name is taken"
+            let items = s.items.clone()
+            if !taken { for e in mut items { if e.identity == old.identity { e.name = "new.txt"; e.search = "new.txt" } } }
+            hear(mut s, .Acted { out: if taken { failed("“new.txt” already exists here.") } else { Outcome { did: true, select: ["/demo/Work/new.txt"] } } })
+            if then == "another file" { change(mut s, .Move { by: 1, extend: false }) }
+            if then == "⌘K" { let _ = run_update(mut s, .Finder, on) }
+            if then == "Peek" { change(mut s, .Peek) }
+            if then == "a right-click" { change(mut s, .Press { x: 10.0, y: 40.0, wx: 300.0, wy: 200.0, row: 1, clicks: 1, toggle: false, range: false, menu: true }); assert s.menu }
+            if then == "another name" { change(mut s, .Rename); assert s.renaming }
+            answer_with(mut s, "/demo/Work", items, .None)
+            let _ = run_update(mut s, .Poll, on)
+            let path = if asked is .Tags { s.tag_path.clone() } else { s.permissions.path.clone() }
+            assert "$then $path" == "$then ${if then == "nothing" { "/demo/Work/new.txt" } else { "" }}"
+            assert s.next.is_none()
+        } }
+    }
+}

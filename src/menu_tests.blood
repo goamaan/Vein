@@ -491,6 +491,40 @@ test "nothing in the Trash is offered tags or permissions, however deep it is" {
     }
 }
 
+test "what is in the Trash can't be changed, wherever it is listed" {
+    let items: Vec<(str, str, bool)> = [
+        // The folder on screen, the item in it, and whether that is in the Trash.
+        ("/demo/Work", "file 0.txt", false), ("/demo/.Trash", "file 0.txt", true), ("/demo/.Trash/Old", "file 0.txt", true)
+        // Found by a search from a folder above.
+        ("/demo", ".Trash/Old/needle.txt", true), ("/demo", ".Trash/needle.txt", true), ("/", "demo/.Trash/needle.txt", true)
+        ("/demo", "Work/needle.txt", false), ("/demo", ".Trashy/needle.txt", false), ("/demo", "Work/.Trash/needle.txt", false), ("/demo/Work", "demo/.Trash/needle.txt", false)
+    ]
+    let wrong = ""
+    for (path, name, bin) in items { for extra in [false, true] {
+        // Two at once can't have their tags or permissions changed.
+        let titles: Vec<str> = if extra { ["Rename 2 items…", "Duplicate", "Compress"] } else { ["Rename", "Duplicate", "Compress", "Tags…", "Edit Permissions…"] }
+        for title in titles {
+            let s = plain()
+            s.path = path.clone()
+            if inside(Entry { name: name.clone() }) { add_found(mut s, [Entry { name: name.clone(), search: leaf(name), kind: "Text", identity: "8:8", found: true }]) }
+            let row = for r in 0..s.rows.len() { if s.items[s.rows[r]].name == name { break r } } else { UNKNOWN }
+            pick(mut s, row, false, false)
+            if extra { pick(mut s, 2, true, false) }
+            let msg: Msg = match title { "Duplicate" => .Duplicate, "Compress" => .Compress, "Tags…" => .Tags, "Edit Permissions…" => .EditPermissions, _ => .Rename }
+            let listed = for c in commands(s) { if c.title == title { break true } } else { false }
+            if listed == bin { wrong.push("$path/$name lists $title wrongly. ") }
+            if !(msg is .Tags || msg is .EditPermissions) {
+                let shown = for (_, item) in both(s) { if spelled(item.msg) == spelled(msg) { break item.on } } else { bin }
+                if shown == bin { wrong.push("$path/$name has $title wrong in the File menu. ") }
+            }
+            change(mut s, move msg)
+            let did = s.renaming || s.many || s.acting > 0 || s.finder || editing_access(s)
+            if did == bin { wrong.push("$path/$name does $title wrongly. ") }
+        }
+    } }
+    assert wrong == ""
+}
+
 test "Rename is only offered where there is a name to type over" {
     let wrong = ""
     for (name, s) in situations() {

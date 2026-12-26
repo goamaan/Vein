@@ -571,14 +571,14 @@ priv fn menu_items(s: State) -> Vec<Choice> {
         let wanted = if any { has_ext(["Open", "Open With…", "Peek", "Put Back", "Delete Forever…", "Rename", "Duplicate", "Copy", "Cut", "Copy Path", "Show in Finder", "Open in Terminal", "Move to Trash"], c.title) }
             else { has_ext(["New Folder", "Empty Trash…", "Copy Path", "Show in Finder", "Open in Terminal", "Show Hidden Files", "Hide Hidden Files"], c.title) }
         let folder = s.picks == 0 || (s.picks == 1 && s.items[s.rows[chosen(s)]].folder)
-        if wanted || c.msg is .Tags || c.msg is .Details || c.msg is .Across(_) || (folder && (c.msg is .Pin || c.msg is .Unpin(_))) || c.title.starts_with("Paste ") || (any && s.picks > 1 && c.title.starts_with("Rename ")) { items.push(c.clone()) }
+        if wanted || c.msg is .Tags || c.msg is .Details || (c.msg is .Across(_) && can_send_across(s)) || (folder && (c.msg is .Pin || c.msg is .Unpin(_))) || c.title.starts_with("Paste ") || (any && s.picks > 1 && c.title.starts_with("Rename ")) { items.push(c.clone()) }
     }
     items
 }
 
 priv fn context_menu(s: State, mut v: ui.View<Msg>) {
     if !s.menu { return }
-    let items = menu_items(s)
+    let items = s.menu_rows
     let vp = v.vp()
     let tall = items.len().to_f32() * 28.0 + 12.0
     let x = std.num.max(std.num.min(s.menu_x, vp.w - 232.0), 8.0)
@@ -596,7 +596,6 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
                 v.key(.Escape, ui.Mods {}, .Escape)
                 let hover = v.style(ui.Style { radius: 5.0, hover_bg: .Some(rgb(PICKED)) })
                 for i in 0..items.len() {
-                    // Known by name, so a press never ends on another item that has moved under the pointer.
                     v.row(row_id(s, items[i]), ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: hover }) { mut v =>
                         v.on_click(.MenuPick { name: row_id(s, items[i]), aim: s.menu_aim })
                         symbol(mut v, "icon", items[i].icon, 12.0, SOFT)
@@ -716,7 +715,7 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                         let id = row_id(s, list[i])
                         // Known by what it does, so a press never ends on another row that has moved under the pointer.
                         v.row("$i $id", ui.Box { h: .Fixed(row_h), align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
-                            v.on_click(.AskPick(id.clone()))
+                            v.on_click(.AskClick { row: id.clone(), slot: i - first, room })
                             if s.indexed.duplicates && i < s.indexed.groups.len() {
                                 v.describe(0, display_name(s.indexed.paths[i]))
                                 duplicate_row(s, mut v, i)

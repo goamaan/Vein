@@ -1,0 +1,20 @@
+# The right-click menu keeps its rows when the folder is read again, so a click on its way to Paste is never Move to Trash.
+file alpha.txt a
+file beta.txt b
+settle
+key Home
+key c c
+stall .
+key r c
+menu 400 150 1
+frames 20
+expect shows Paste 1 item
+move 480 393
+frames 5
+release .
+frames 3
+down 480 393
+up 480 393
+settle
+expect file alpha.txt a
+expect file beta.txt b

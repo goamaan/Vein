@@ -1,0 +1,13 @@
+# Refreshing while a duplicate is being made leaves only the duplicate selected.
+file alpha.txt a
+file beta.txt b
+settle
+key Home
+stall .
+key d c
+frames 12
+key r c
+release .
+settle
+key x c
+expect cut 1

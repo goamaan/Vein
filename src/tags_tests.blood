@@ -271,3 +271,24 @@ test "opening Tags replaces Open With and ignores its late application list" {
     let text = words(drawn(s, 480.0, 320.0))
     assert text.contains("Tags for file 0.txt") && !text.contains("Open file 0.txt with")
 }
+
+test "empty tag navigation cannot arm Return and closing a picker clears its target" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(1)
+        pick(mut s, 1, false, false)
+        show_tags(mut s)
+        inspect(mut s)
+        assert s.inspection.waiting && tag_choices(s).is_empty()
+        change(mut s, .AskMove(1))
+        hear(mut s, .Inspected { serial: s.inspection.serial, mode: 0, tags: Tags { available: true } })
+        assert !s.tag_highlight && !tag_choices(s).is_empty()
+        let _ = run_update(mut s, .Escape, on)
+        assert !s.finder && s.tag_id.is_empty() && s.tag_path.is_empty()
+        choose_app(mut s)
+        let serial = s.picker.serial
+        let _ = run_update(mut s, .Preferences, on)
+        assert !s.finder && !s.picker.waiting && s.picker.files.is_empty() && s.picker.serial == serial
+    }
+}

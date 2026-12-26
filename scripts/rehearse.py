@@ -21,6 +21,8 @@ class Local:
         return self.flow.git("rev-parse", "main")
 
     def tag(self, tag):
+        if self.remote and not self.remote["draft"]:
+            return self.release_sha
         return self.main() if self.fault == "tag" else None
 
     def releases(self):
@@ -32,8 +34,13 @@ class Local:
         if method == "POST" and path == "releases" and data["draft"] and not self.remote:
             self.remote = dict(data, id=7, prerelease=False, assets=[], html_url="offline")
             return self.remote
+        if method == "PATCH" and self.fault == "lost" and self.remote["draft"]:
+            self.remote.update(data)
+            raise ConnectionError("simulated lost response")
         if method != "GET":
             raise RuntimeError("Dry run cannot publish")
+        if path == "branches/main":
+            return dict(protected=self.fault != "unprotected", commit=dict(sha=self.main()))
         if path == "releases/7":
             return self.remote
         if path == "pulls/1":
@@ -142,6 +149,8 @@ def exercise(flow, host, case):
         os.environ["COUNCIL"] = "pending"
     if case == "notes":
         server.remote["body"] = "changed"
+    if case == "draft":
+        server.remote["id"] = 8
     if case == "commit":
         server.remote["target_commitish"] = host.main()
     if case == "version":
@@ -160,13 +169,28 @@ def exercise(flow, host, case):
         server.remote["assets"][0]["id"] += 4
     if case == "dirty":
         Path("untracked").touch()
+    where = Path("dist/releases") / ("v0.1.0-" + host.release_sha)
+    provenance = where / "build.json"
+    record = provenance.read_bytes()
+    if case == "provenance":
+        provenance.write_text("{}")
+    if case == "untracked-build":
+        provenance.unlink()
     try:
-        flow.ship(server, "1", "0.1.0", "confirm")
+        if case == "lost":
+            try:
+                flow.ship(server, "1", "0.1.0", "publish")
+            except ConnectionError:
+                print("Resuming after lost response")
+            flow.ship(server, "1", "0.1.0", "publish")
+        else:
+            flow.ship(server, "1", "0.1.0", "confirm")
         print("confirmed", case)
     except flow.Refusal as error:
         if case == "normal":
             raise
         print("refused", case, str(error))
     finally:
+        provenance.write_bytes(record)
         os.environ.update(approval)
         Path("untracked").unlink(missing_ok=True)

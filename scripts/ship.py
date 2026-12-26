@@ -75,6 +75,8 @@ class GitHub:
         return [release for page in pages for release in page]
 
     def upload(self, release, path):
+        current = self.api(f"releases/{release['id']}")
+        require(current["draft"] and current["tag_name"] == release["tag_name"], "draft changed during upload")
         run("gh", "release", "upload", release["tag_name"], str(path), "--repo", f"github.com/{REPO}")
 
     def download(self, asset, path):
@@ -114,6 +116,8 @@ def green(host, sha):
 def clean_main(host):
     require(not git("status", "--porcelain", "--untracked-files=all"), "dirty working tree")
     sha = host.main()
+    branch = host.api("branches/main")
+    require(branch["protected"] is True and branch["commit"]["sha"] == sha, "main is unprotected or changed")
     green(host, sha)
     return sha
 
@@ -237,8 +241,16 @@ def verify_remote(host, release, spec, folder, sha, draft=True):
             "sha256": sha, **spec}
 
 
+def save_record(path, data):
+    pending = path.with_suffix(".tmp")
+    pending.write_text(json.dumps(data, indent=2))
+    pending.replace(path)
+
+
 def ship(host, pr, v, action="stage"):
-    commit, body = pinned(host, clean_main(host), pr, v)
+    main = clean_main(host)
+    require(git("rev-parse", "HEAD") == main, "run staging and publishing from updated main")
+    commit, body = pinned(host, main, pr, v)
     tag = "v" + v
     spec = dict(tag_name=tag, target_commitish=commit, name=f"Vein {v}", body=body)
     location = Path("dist/releases").resolve() / f"{tag}-{commit}"
@@ -246,16 +258,31 @@ def ship(host, pr, v, action="stage"):
     checkout = location / "checkout"
     built = checkout / "dist" / f"{tag}-{commit}"
     receipt = location / "verified.json"
+    provenance = location / "build.json"
+    draft = location / "draft.json"
     release = get_release(host, tag)
+    if release or draft.exists():
+        require(release and draft.is_file() and json.loads(draft.read_text()) == {
+            "id": release["id"], "commit": commit, "tag": tag
+        }, "release identity changed")
+    if not built.exists() and not (provenance.exists() or receipt.exists() or release):
+        require(action == "stage", "stage and verify this draft first")
+        require(not host.tag(tag), "remote tag already exists")
+        host.build(commit, checkout)
+        save_record(provenance, {"commit": commit, "tag": tag, "sha256": digest(built)})
+    require(provenance.is_file() and built.is_dir(), "missing local build provenance or artifacts")
+    sha = digest(built)
+    require(json.loads(provenance.read_text()) == {
+        "commit": commit, "tag": tag, "sha256": sha
+    }, "local build provenance differs")
     if action in ("publish", "confirm"):
         require(receipt.is_file(), "stage and verify this draft first")
         saved = json.loads(receipt.read_text())
-        sha = saved["sha256"]
+        require(saved["sha256"] == sha, "local build changed")
         require(os.environ.get("OWNER_GO") == f"{tag}@{sha}", "owner approval does not match version and checksum")
         manual = os.getenv("MANUAL")
         require(os.environ.get("COUNCIL") == "clear" and manual in ("fresh-account", "owner"),
                 "complete the council and manual checks")
-        require(digest(built) == sha, "local build changed")
         require(release and release["id"] == saved["id"], "release identity changed")
         if release["draft"]:
             checked = verify_remote(host, release, spec, location / "downloaded", sha)
@@ -269,7 +296,7 @@ def ship(host, pr, v, action="stage"):
                 print("Verified prepublication checks. No publication requested.")
                 return
             approval = dict(pr=pr, manual=manual, council="clear", **checked)
-            (location / "approval.json").write_text(json.dumps(approval, indent=2))
+            save_record(location / "approval.json", approval)
             host.api(f"releases/{release['id']}", "PATCH", {**spec, "draft": False})
         public = host.api(f"releases/{release['id']}")
         require(verify_remote(host, public, spec, location / "public", sha, False) == saved,
@@ -279,10 +306,6 @@ def ship(host, pr, v, action="stage"):
     if release:
         validate(host, release, spec)
     require(not host.tag(tag), "remote tag already exists")
-    if not built.is_dir():
-        require(not release and not receipt.exists(), "restore original artifacts; refusing to rebuild a draft")
-        host.build(commit, checkout)
-    sha = digest(built)
     host.verify(commit, built / ZIP, sha)
     if receipt.exists():
         saved = json.loads(receipt.read_text())
@@ -293,6 +316,8 @@ def ship(host, pr, v, action="stage"):
     if not release:
         require(not host.tag(tag), "remote tag already exists")
         release = host.api("releases", "POST", {**spec, "draft": True})
+        validate(host, release, spec)
+        save_record(draft, {"id": release["id"], "commit": commit, "tag": tag})
     assets = validate(host, release, spec)
     for name in FILES:
         if name not in assets:
@@ -301,9 +326,7 @@ def ship(host, pr, v, action="stage"):
     checked = verify_remote(host, release, spec, location / "downloaded", sha)
     if receipt.exists():
         require(saved == checked, "verified draft assets changed")
-    pending = receipt.with_suffix(".tmp")
-    pending.write_text(json.dumps(checked, indent=2))
-    pending.replace(receipt)
+    save_record(receipt, checked)
     print("Verified draft", release["html_url"], commit, tag, sha, location / "downloaded" / ZIP)
 
 

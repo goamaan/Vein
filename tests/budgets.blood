@@ -1,6 +1,7 @@
 namespace vein
 
 // Count only work between these calls, on the thread that performs it.
+@derive(Copy)
 priv struct Sample { at: u64, allocations: u64, bytes: u64 }
 priv fn begin_sample() -> Sample {
     Sample { at: std.perf.now_ns(), allocations: std.perf.heap_allocs(), bytes: std.perf.heap_bytes() }
@@ -15,7 +16,8 @@ priv fn metric(mut values: Map<str, u64>, name: str, n: u64) {
     let _ = values.insert(name.clone(), n)
 }
 
-priv fn summarize(mut values: Map<str, u64>, name: str, samples: Vec<Sample>) {
+priv fn batch(samples: Vec<Sample>) -> Sample {
+    assert !samples.is_empty()
     let times: Vec<u64> = []
     let allocations: u64 = 0
     let bytes: u64 = 0
@@ -25,9 +27,23 @@ priv fn summarize(mut values: Map<str, u64>, name: str, samples: Vec<Sample>) {
         bytes = std.num.max(bytes, sample.bytes)
     }
     times.sort()
-    metric(mut values, "$name.us", times[times.len() / 2])
-    metric(mut values, "$name.allocations", allocations)
-    metric(mut values, "$name.bytes", bytes)
+    Sample { at: times[times.len() / 2], allocations, bytes }
+}
+
+// A transient stall must not mask its allocation peak. Three slow rounds still fail.
+priv fn check_batches() {
+    let fast = Sample { at: 1000, allocations: 2, bytes: 100 }
+    let slow = Sample { at: 11403, allocations: 9, bytes: 900 }
+    let burst = batch([fast, slow, fast, fast, fast])
+    assert burst.at == fast.at && burst.allocations == slow.allocations && burst.bytes == slow.bytes
+    assert batch([slow, fast, slow, fast, slow]).at == slow.at
+}
+
+priv fn summarize(mut values: Map<str, u64>, name: str, samples: Vec<Sample>) {
+    let cost = batch(samples)
+    metric(mut values, "$name.us", cost.at)
+    metric(mut values, "$name.allocations", cost.allocations)
+    metric(mut values, "$name.bytes", cost.bytes)
 }
 
 // Ascending sizes are the worst case for inserting into the top list.
@@ -49,28 +65,44 @@ priv fn frames(mut values: Map<str, u64>, mixed: bool) {
         assert top.len() == count
         for i in 0..count { assert top[i] == sorted[i] }
     }
-    for view in ["List", "Grid", "Sizes", "Veins"] {
-        if mixed && !mapped(view) { continue }
-        s.view = view.clone()
-        let name = if mixed { "$view.mixed" } else { view.clone() }
-        let scene = ui.Scene.new<Msg>(1120.0, 720.0)
-        let shell = ui.FakeShell {}
-        let samples: Vec<Sample> = Vec.with_capacity<Sample>(11)
-        let nodes: u64 = 0
-        for n in 0..14u64 {
-            // Maps fit the viewport, so redraw the entire map on every step.
-            if !mapped(view) { scroll(mut s, limit(s) * (n.to_f32() / 13.0)) }
-            scene.invalidate()
-            let start = begin_sample()
-            let result = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-            let cost = elapsed(start)
-            assert !(result is .Idle) && scene.node_count() > 0
-            nodes = std.num.max(nodes, scene.node_count())
-            if n >= 3 { samples.push(cost) }
+    // Interleave all views so one burst of contention can't dominate a view's samples.
+    let views: Vec<str> = if mixed { ["Sizes", "Veins"] } else { ["List", "Grid", "Sizes", "Veins"] }
+    let rounds: Vec<Vec<Sample>> = []
+    let nodes = Vec.filled(views.len(), 0u64)
+    for _ in views { rounds.push([]) }
+    for _ in 0..5 {
+        for i in 0..views.len() {
+            let (cost, count) = frame_round(mut s, views[i])
+            rounds[i].push(cost)
+            nodes[i] = std.num.max(nodes[i], count)
         }
-        metric(mut values, "$name.nodes", nodes)
-        summarize(mut values, name, samples)
     }
+    for i in 0..views.len() {
+        let name = if mixed { "${views[i]}.mixed" } else { views[i].clone() }
+        metric(mut values, "$name.nodes", nodes[i])
+        summarize(mut values, name, rounds[i])
+    }
+}
+
+// Keep wall time (including lock and I/O waits), and the worst counted costs.
+priv fn frame_round(mut s: State, view: str) -> (Sample, u64) {
+    s.view = view.clone()
+    let scene = ui.Scene.new<Msg>(1120.0, 720.0)
+    let shell = ui.FakeShell {}
+    let samples: Vec<Sample> = Vec.with_capacity<Sample>(11)
+    let nodes: u64 = 0
+    for n in 0..14u64 {
+        // Maps fit the viewport, so redraw the entire map on every step.
+        if !mapped(view) { scroll(mut s, limit(s) * (n.to_f32() / 13.0)) }
+        scene.invalidate()
+        let start = begin_sample()
+        let result = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let cost = elapsed(start)
+        assert !(result is .Idle) && scene.node_count() > 0
+        nodes = std.num.max(nodes, scene.node_count())
+        if n >= 3 { samples.push(cost) }
+    }
+    (batch(samples), nodes)
 }
 
 priv fn folders(mut values: Map<str, u64>, root: str) needs { Darwin, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
@@ -174,6 +206,7 @@ priv fn evaluate(values: Map<str, u64>, config: str, probe: str) -> Set<str> nee
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    check_batches()
     let values: Map<str, u64> = Map.new()
     if (try packaged(mut values)).is_err() { std.sys.Stdio.eprintln("Could not measure the packaged app"); return 1 }
     frames(mut values, false)

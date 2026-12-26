@@ -5,7 +5,8 @@ export LC_ALL=C
 fail() { echo "$*" >&2; exit 1; }
 pin=$(awk -F'"' '/^    toolchain:/ { print $2 }' package.blood)
 [[ "$pin" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $(blood --version) == "blood $pin "* ]] || fail "Use the exact Blood version in package.blood."
-grep -Fq "archive=blood-$pin-macos-arm64.tar.gz" .github/workflows/ci.yml || fail "CI must install Blood $pin."
+grep -Fq 'uses: ./.github/actions/blood' .github/workflows/ci.yml || fail "CI must use the pinned Blood setup."
+grep -Fq "archive=blood-$pin-macos-arm64.tar.gz" .github/actions/blood/action.yml || fail "CI must install Blood $pin."
 grep -Fq "refs/tags/v$pin\"" package.lock || fail "Refresh package.lock for Blood $pin."
 manifest=$(mktemp)
 trap 'rm -f "$manifest"' EXIT

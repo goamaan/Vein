@@ -208,3 +208,15 @@ test "a refresh or a look at another tab keeps the item chosen last" {
     }
     assert wrong == "" && tried == 4 * 9 * 2
 }
+
+test "a new folder isn't named over a file selected before it was listed" {
+    for by_hand in [false, true] {
+        let s = sample(5)
+        change(mut s, .NewFolder)
+        hear(mut s, .Acted { out: Outcome { did: true, folder: "/demo/Work/New Folder", select: ["/demo/Work/New Folder"] } })
+        if by_hand { pick(mut s, 3, false, false) }
+        answer_with(mut s, "/demo/Work", made(s), .None)
+        assert s.renaming != by_hand
+        assert selected(s) == [if by_hand { "/demo/Work/file 2.txt" } else { "/demo/Work/New Folder" }]
+    }
+}

@@ -39,7 +39,7 @@ priv enum Job {
 }
 
 /// A copy, move or merge waiting for answers about names that are taken.
-priv struct Tangle { op: Op, list: Vec<Clash>, plan: Vec<Ruling> = [] }
+priv struct Tangle { op: Op, list: Vec<Clash>, plan: Vec<Ruling> = [], number: u64 = 0 }
 /// How the copy in progress is getting on.
 @derive(Copy)
 priv struct Flow { done: u64 = 0, total: u64 = 0, items: u64 = 0, rate: u64 = 0, mark: u64 = 0, mark_ns: u64 = 0 }
@@ -254,6 +254,8 @@ priv struct State {
     flow_now: u64 = 0
     flow: Flow = Flow {}
     tangles: Vec<Tangle> = []
+    /// How many there have been, to tell one from another about the same names.
+    tangled: u64 = 0
     clash_all: bool = false
     /// Items in the Trash waiting for a yes before they are deleted for good.
     doomed: Vec<str> = []
@@ -872,6 +874,9 @@ priv fn arrive(mut s: State, path: str, move items: Vec<Entry>, stamp: i64) {
         s.fresh = Set.new()
         if s.known.len() > 0 { for e in mut items { if e.folder { if s.known.lookup(e.identity) is .Some(n) { e.bytes = n } } } }
     }
+    // Keep Tags on its original file until it closes. The new folder can
+    // start an identity-checked rename without taking the selection yet.
+    if !s.naming.is_empty() && !s.tag_path.is_empty() { s.want = picked_names(s) }
     if same && s.again && s.want.is_empty() { s.want = picked_names(s) }
     if split(s) && same && s.again && s.picks > 0 {
         let selected_before: Map<str, str> = Map.new()
@@ -905,7 +910,7 @@ priv fn arrive(mut s: State, path: str, move items: Vec<Entry>, stamp: i64) {
         if row != UNKNOWN {
             // The maps have no name to type over.
             if mapped(s.view) { change(mut s, .View("List")) }
-            pick(mut s, row, false, false)
+            if s.tag_path.is_empty() { pick(mut s, row, false, false) }
             begin_edit(mut s, row)
         }
     }
@@ -1580,13 +1585,14 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .AskMove(by) => {
             let n = suggestions(s).len()
-            if n > 0 && !s.tag_path.is_empty() && !s.tag_highlight && (by == 1 || by == -1) {
+            if n == 0 { return }
+            if !s.tag_path.is_empty() && !s.tag_highlight && (by == 1 || by == -1) {
                 s.tag_highlight = true
                 s.ask_at = if by == 1 { 0 } else { n - 1 }
                 return
             }
             if !s.tag_path.is_empty() { s.tag_highlight = true }
-            if n > 0 { s.ask_at = ((s.ask_at + n).to_i64() + by).to_u64() % n }
+            s.ask_at = ((s.ask_at + n).to_i64() + by).to_u64() % n
         }
         .Escape => {
             s.refocus = true
@@ -1655,7 +1661,7 @@ priv fn commands(s: State) -> Vec<Choice> {
     }
     if any {
         list.push(Choice { title: "Open", note: if return_renames(s) { "⌘↓" } else { "Return" }, icon: "arrow.up.forward", msg: .Open })
-        if can_tag(s) { list.push(Choice { title: "Tags…", note: "", icon: "tag", msg: .Tags }) }
+        if !s.renaming && can_tag(s) { list.push(Choice { title: "Tags…", note: "", icon: "tag", msg: .Tags }) }
         if can_choose_app(s) { list.push(Choice { title: "Open With…", note: "", icon: "app", msg: .OpenWith }) }
         list.push(Choice { title: "Peek", note: "Space", icon: "eye", msg: .Peek })
         list.push(Choice { title: "Quick Look", note: "⌥Space", icon: "play.rectangle", msg: .Preview })

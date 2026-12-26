@@ -104,7 +104,9 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
     let stall = ""
     let refuse = ""
     let begun = false
+    let number: u64 = 0
     for raw in script.lines() {
+        number += 1
         let line = raw.trim()
         if line.is_empty() || line.starts_with("#") { continue }
         let p = line.split(" ")
@@ -127,7 +129,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             })
             begun = true
         }
-        std.sys.Stdio.eprintln(line)
+        std.sys.Stdio.eprintln("$number  $line")
         if op == "stall" || op == "refuse" || op == "release" {
             let target = std.path.normalize("$start/${p[1]}")
             if op == "stall" { stall = target.clone() }
@@ -160,6 +162,10 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "single" => assert !split(s)
                 "says" => assert s.toast == line[12..]
                 "quit" => assert scene.quit
+                "view" => assert s.view == p[2]
+                "hovering" => assert s.hover != UNKNOWN
+                "cut" => assert s.cut && s.picks == (std.num.parse_u64(p[2]) ?? UNKNOWN)
+                "shows" => stop_at(shows(scene, line[13..]))
                 "rows" => assert "${s.rows.len()}" == p[2]
                 "peek" => assert s.peek && s.page_lines[0] == p[2]
                 "clash" => assert !s.tangles.is_empty()
@@ -186,8 +192,19 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             assert surface.screenshot("$out/${p[1]}.png")
             continue
         }
+        if op == "readable" {
+            stop_at(too_faint(scene, line))
+            continue
+        }
         if op == "motion" {
             scene.prefer(match p[1] { "reduced" => .Reduced, "instant" => .Instant, "full" => .Full, _ => { assert false; .Full } })
+            continue
+        }
+        if op == "menu" {
+            // Input has no right button, so send what the list makes of one.
+            let msg: Msg = .Press { x: std.num.parse_f32(p[1]) ?? 0.0, y: std.num.parse_f32(p[2]) ?? 0.0, wx: std.num.parse_f32(p[1]) ?? 0.0, wy: std.num.parse_f32(p[2]) ?? 0.0, row: if p.len() > 3 { std.num.parse_u64(p[3]) ?? UNKNOWN } else { UNKNOWN }, clicks: 1, toggle: false, range: false, menu: true }
+            change(mut s, move msg)
+            scene.invalidate()
             continue
         }
         let settle = op == "settle"
@@ -213,7 +230,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 assert n + 1 < frames
             }
         }
-        if settle { verify_scene(scene, s, line) }
+        if settle || op == "frames" { verify_scene(scene, s, line) }
     }
     assert begun
     if !out.is_empty() { std.sys.write_text("$out/helpers.log", std.text.join(log, "\n"))? }
@@ -247,8 +264,9 @@ priv fn blank_thumbs(q: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
     }
 }
 
-priv fn verify_scene(scene: ui.Scene<Msg>, s: State, name: str) needs { std.sys.Stdio } {
-    let problems = check(scene, s, name)
+priv fn verify_scene(scene: ui.Scene<Msg>, s: State, name: str) needs { std.sys.Stdio } { stop_at(check(scene, s, name)) }
+
+priv fn stop_at(problems: Vec<str>) needs { std.sys.Stdio } {
     for problem in problems { std.sys.Stdio.eprintln(problem) }
     assert problems.is_empty()
 }

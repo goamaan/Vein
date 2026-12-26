@@ -39,7 +39,7 @@ priv fn place_row(s: State, mut v: ui.View<Msg>, i: u64, p: Place, last: bool) {
             v.describe(0, "Eject")
         } else if p.pin {
             v.row("unpin", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 5.0, hover_bg: .Some(rgb(LINE)) }) }) { mut v =>
-                symbol(mut v, "icon", "xmark", 8.0, 0x5d5556)
+                symbol(mut v, "icon", "xmark", 8.0, FAINT)
             }
             v.on_click(.Unpin(p.path.clone()))
             v.describe(0, "Remove from Sidebar")
@@ -235,7 +235,7 @@ priv fn heading(s: State, mut v: ui.View<Msg>, key: str, w: ui.Sizing, right: bo
     }
 }
 
-priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Columns, looks: [ui.StyleId], date: ui.StyleId, name_st: ui.StyleId, name_on: ui.StyleId, date_on: ui.StyleId) {
+priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Columns, looks: [ui.StyleId], date: ui.StyleId, name_st: ui.StyleId, name_on: ui.StyleId, date_on: ui.StyleId, glow: f32) {
     let i = s.rows[r]
     let e = s.items[i]
     let on = s.picked[i]
@@ -243,10 +243,12 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
     let above = on && r > 0 && s.picked[s.rows[r - 1]]
     let below = on && r + 1 < s.rows.len() && s.picked[s.rows[r + 1]]
     let new = on && s.fresh.len() > 0 && s.fresh.contains(e.name)
+    let warm: f32 = if new { glow } else { 0.0 }
     let look = if new { looks[7] } else if on { looks[2 + (if above { 1 } else { 0 }) + (if below { 2 } else { 0 })] } else if s.hover == r { looks[if s.dropping && e.folder { 6 } else { 1 }] } else { looks[0] }
     v.row_ix(r, ui.Box { h: .Fixed(ROW), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
         v.row("cell", ui.Box { h: .Fixed(ROW), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
-            v.system_symbol("icon", icon_of(e.kind), 20.0, 14.0, 1, .Color { color: if e.folder { rgb(RED) } else { rgb(if on { 0xd9cccd } else { 0x978e8f }) }.with_alpha(if dim { 0.4 } else { 1.0 }) })
+            v.system_symbol("icon", icon_of(e.kind), 20.0, 14.0, 1, .Color { color: on_glow(if dim { FILE_CUT } else if e.folder { RED } else if on { 0xd9cccd } else { FILE }, warm) })
+            let second = if warm > 0.0 { v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(on_glow(0xdcc6c9, warm)) }) } else if on { date_on } else { date }
             if s.renaming && is_edited(s, r) {
                 v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c))
             } else {
@@ -254,20 +256,21 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
                 let used: f32 = 16.0 + 16.0 + 28.0 + 8.0 + (if cols.date { DATE_W + 8.0 } else { 0.0 }) + (if cols.size { SIZE_W + 8.0 } else { 0.0 }) + (if cols.kind { KIND_W + 16.0 } else { 0.0 })
                 let room = width - used
                 let font = ui.Font.sized(BODY, ui.FACE_REGULAR)
+                // Cut items go quiet, but can still be read.
+                let named_as = if dim { v.style(ui.Style { font: ui.Font.sized(BODY, ui.FACE_REGULAR), color: .Some(on_glow(if on { 0xdcc6c9 } else { FAINT }, warm)) }) } else if on { name_on } else { name_st }
                 if e.found {
                     // A result says where it is, or shows the words that matched.
                     let name = fit(mut v, display_name(title), room * 0.6, font)
                     let named = v.measure_text(name, font) + 2.0
                     v.row("found", ui.Box { h: .Fixed(18.0), align: .Center, gap: 10.0 }) { mut v =>
-                        v.text_box("name", name, .Fixed(named), .Fixed(17.0), if on { name_on } else { name_st })
-                        v.text_box("where", fit(mut v, display_name(if e.note.is_empty() { folder_of(e.name) } else { e.note }), std.num.max(room - named - 12.0, 0.0), ui.Font.sized(DETAIL, ui.FACE_REGULAR)), .Fill, .Fixed(16.0), if on { date_on } else { ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR) })
+                        v.text_box("name", name, .Fixed(named), .Fixed(17.0), named_as)
+                        v.text_box("where", fit(mut v, display_name(if e.note.is_empty() { folder_of(e.name) } else { e.note }), std.num.max(room - named - 12.0, 0.0), ui.Font.sized(DETAIL, ui.FACE_REGULAR)), .Fill, .Fixed(16.0), if on { second } else { ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR) })
                     }
-                } else { v.text_box("name", fit(mut v, display_name(title), room, font), .Fill, .Fixed(17.0), if on { name_on } else { name_st }) }
+                } else { v.text_box("name", fit(mut v, display_name(title), room, font), .Fill, .Fixed(17.0), named_as) }
             }
-            let second = if on { date_on } else { date }
             if cols.date { v.text_box("date", date_text(e.modified, e.zone, s.today), .Fixed(DATE_W), .Fixed(16.0), second) }
             if cols.size {
-                v.text_box("size", if e.folder && e.bytes == UNKNOWN { if s.sizing { "…" } else { "—" } } else { size_text(e.bytes) }, .Fixed(SIZE_W), .Fixed(16.0), ink_right(mut v, if on { 0xdcc6c9 } else { SOFT }, DETAIL))
+                v.text_box("size", if e.folder && e.bytes == UNKNOWN { if s.sizing { "…" } else { "—" } } else { size_text(e.bytes) }, .Fixed(SIZE_W), .Fixed(16.0), v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(on_glow(if on { 0xdcc6c9 } else { SOFT }, warm)), text_align: .Some(.Right) }))
             }
             if cols.kind {
                 v.spacer("gutter", .Fixed(0.0), .Fixed(1.0))
@@ -392,7 +395,7 @@ priv fn table(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
             let x = std.num.min(s.band_x, s.band_x2)
             let y = std.num.min(s.band_y, s.band_y2) - top
             v.col("band", ui.Box { h: .Fill, pad: ui.Insets { left: std.num.max(x, 0.0), top: std.num.max(y, 0.0) } }) { mut v =>
-                v.rect("mark", ui.Box { w: .Fixed(std.num.max(s.band_x, s.band_x2) - std.num.max(x, 0.0)), h: .Fixed(std.num.max(s.band_y, s.band_y2) - top - std.num.max(y, 0.0)), style: v.style(ui.Style { bg: .Some(rgb(RED).with_alpha(0.12)), border: .Some(rgb(RED).with_alpha(0.6)), border_w: 1.0, radius: 3.0 }) })
+                v.rect("mark", ui.Box { w: .Fixed(std.num.max(s.band_x, s.band_x2) - std.num.max(x, 0.0)), h: .Fixed(std.num.max(s.band_y, s.band_y2) - top - std.num.max(y, 0.0)), style: v.style(ui.Style { bg: .Some(rgb(RED).with_alpha(BAND)), border: .Some(rgb(RED).with_alpha(0.7)), border_w: 1.0, radius: 3.0 }) })
             }
         }
         splash_view(s, mut v, width, page)
@@ -414,24 +417,28 @@ priv fn table(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
     v.on_input() { move e => list_input(s, move e) }
 }
 
+/// The selection box lies over the names it covers, so it stays thin enough to read them through.
+priv const BAND: f32 = 0.04
+
 /// Files that just arrived glow, then settle into an ordinary selection.
-priv fn arrival(s: State, mut v: ui.View<Msg>) -> ui.Color {
-    let glow = v.spring("arrival", if s.lit { 1.0 } else { 0.0 }, ui.motion.DRIFT)
-    ui.Color.mix_srgb(rgb(PICKED), rgb(RED), std.num.clamp(glow, 0.0, 1.0) * 0.75)
-}
+priv fn arrival(s: State, mut v: ui.View<Msg>) -> f32 { std.num.clamp(v.spring("arrival", if s.lit { 1.0 } else { 0.0 }, ui.motion.DRIFT), 0.0, 1.0) }
+priv fn glowing(glow: f32) -> ui.Color { ui.Color.mix_srgb(rgb(PICKED), rgb(RED), glow * 0.75) }
+/// What is written on the glow whitens with it, so it can be read all the way through.
+priv fn on_glow(color: u32, glow: f32) -> ui.Color { if glow > 0.0 { ui.Color.mix_srgb(rgb(color), rgb(0xffffff), glow) } else { rgb(color) } }
 
 priv fn rows(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32, cols: Columns) {
     let n = s.rows.len()
     let first = std.num.min((top / ROW).to_u64(), n)
     let end = std.num.min(first + (page / ROW).to_u64() + 2, n)
     let base = ui.Style { bg: .Some(rgb(PICKED)) }
+    let glow = arrival(s, mut v)
     // Neighbouring selected rows join into one block, rounded only at its ends.
     let looks: Vec<ui.StyleId> = [
         v.style(ui.Style { radius: 6.0 }), v.style(ui.Style { radius: 6.0, bg: .Some(rgb(HOVER)) })
         v.style(ui.Style { radius: 6.0, ..base }), v.style(ui.Style { radii: .Some(ui.CornerRadii { tl: 0.0, tr: 0.0, br: 6.0, bl: 6.0 }), ..base })
         v.style(ui.Style { radii: .Some(ui.CornerRadii { tl: 6.0, tr: 6.0, br: 0.0, bl: 0.0 }), ..base }), v.style(base)
         v.style(ui.Style { radius: 6.0, bg: .Some(rgb(PICKED_SIDE)), border: .Some(rgb(RED)), border_w: 1.0 })
-        v.style(ui.Style { radius: 6.0, bg: .Some(arrival(s, mut v)) })
+        v.style(ui.Style { radius: 6.0, bg: .Some(glowing(glow)) })
     ]
     let date = ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR)
     let date_on = ink(mut v, 0xdcc6c9, DETAIL, ui.FACE_REGULAR)
@@ -439,14 +446,14 @@ priv fn rows(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32, col
     let name_on = ink(mut v, 0xffffff, BODY, ui.FACE_REGULAR)
     let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * ROW - top, sticky: .None, count: n }
     v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
-        for r in first..end { file_row(s, mut v, r, width, cols, looks.view_of(), date, name_st, name_on, date_on) }
+        for r in first..end { file_row(s, mut v, r, width, cols, looks.view_of(), date, name_st, name_on, date_on, glow) }
     }
 }
 
 priv fn nothing(s: State, mut v: ui.View<Msg>) {
     v.col("nothing", ui.Box { h: .Fill, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
         let searched = !s.query.is_empty()
-        v.system_symbol("drop", if searched { "magnifyingglass" } else { "drop" }, 40.0, 28.0, 1, .Color { color: rgb(0x7c2835) })
+        v.system_symbol("drop", if searched { "magnifyingglass" } else { "drop" }, 40.0, 28.0, 1, .Color { color: rgb(0xb83a4c) })
         v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
         v.text("title", if searched { "Nothing named “${display_name(s.query.trim())}”" } else { if in_trash(s) && !s.locked { "The Trash is empty" } else if s.locked { "Nothing to show" } else { "This folder is empty" } }, ink(mut v, INK, TITLE, ui.FACE_MEDIUM))
         v.text("hint", if searched { "Press Esc to clear the search." } else { if s.locked { "Vein hasn’t put anything here yet." } else if in_trash(s) { "" } else { "Paste files here with ⌘V, or press ⇧⌘N for a new folder." } }, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
@@ -528,7 +535,7 @@ priv fn status(s: State, mut v: ui.View<Msg>) {
         if s.cut && !s.clip.is_empty() { v.text("cut", "${count_of(s.clip.len())} ready to move", ink(mut v, RED_TEXT, DETAIL, ui.FACE_MEDIUM)) }
         // Only worth saying when there was a lot to read.
         if s.picks == 0 && s.query.is_empty() && total >= 1000 && s.took > 0 { v.text("took", "Read in ${took_text(s.took)}", ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR)) }
-        v.text("hint", "⌘K for commands", ink(mut v, 0x968c8d, DETAIL, ui.FACE_REGULAR))
+        v.text("hint", "⌘K for commands", ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR))
     }
 }
 
@@ -569,7 +576,7 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
             })
             v.scroll("card", ui.Box { w: .Fixed(224.0), h: .Fixed(std.num.min(tall, vp.h - 16.0)), style }) { mut v =>
                 v.key(.Escape, ui.Mods {}, .Escape)
-                let hover = v.style(ui.Style { radius: 5.0, hover_bg: .Some(rgb(RED_FILL)) })
+                let hover = v.style(ui.Style { radius: 5.0, hover_bg: .Some(rgb(PICKED)) })
                 for i in 0..items.len() {
                     v.row_ix(i, ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: hover }) { mut v =>
                         v.on_click(items[i].msg.clone())

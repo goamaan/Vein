@@ -590,8 +590,6 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
         let (w, h) = window_size(s.host)
         if w > 0.0 && h > 0.0 { s.window_w = w; s.window_h = h }
     }
-    // Before, so a key goes by what is on screen. And after, as panels may have come or gone.
-    keep_fitted(mut s)
     match move msg {
         .Start => {
             clock(mut s)

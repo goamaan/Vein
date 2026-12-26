@@ -175,7 +175,7 @@ priv fn index_worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Repl
     loop {
         let .Ok(job) = try jobs.recv() else { break }
         if job is .Duplicates { serial, folder, home, hidden } {
-            let result = duplicate_files(folder, home, hidden, jobs)
+            let result = duplicate_files(folder, home, hidden, jobs, replies, serial)
             let _ = replies.send(.Indexed { serial, paths: result.paths.clone(), groups: result.groups.clone(), note: result.note.clone() })
         }
         if job is .Index { serial, folder, query, hidden } {
@@ -187,6 +187,7 @@ priv fn index_worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Repl
 }
 
 priv fn index_message(s: State) -> str {
+    if s.indexed.waiting && s.indexed.duplicates && !s.indexed.note.is_empty() { return s.indexed.note.clone() }
     if s.indexed.waiting { return if s.indexed.duplicates { "Comparing files…   Esc cancels" } else { "Searching Spotlight…" } }
     if !s.indexed.note.is_empty() { return s.indexed.note.clone() }
     if s.indexed.submitted { return "No indexed matches. Some folders may be excluded." }

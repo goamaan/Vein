@@ -40,14 +40,18 @@ Each thread runs the councils for its own work. The lead thread runs those that 
 
 ## Shipping
 
-- Work on a branch and open a pull request. Merge to `main` once CI passes and the council has no blockers.
-- `main` must always be releasable. Released builds are Developer ID signed, notarized and stapled, and tested as downloaded.
+- `main` is protected for everyone, owner and agents alike. Nobody pushes to it directly. Every change goes through a pull request with a green `check` that is up to date with `main`. Never turn protection off, bypass it, or force push.
+- Merge pull requests as they become ready instead of letting them pile up: CI green, council without blockers, then a merge commit. Merge stacked work in order, one at a time. Keep unreviewed work in draft.
+- If `main` ever goes red, fixing it comes before everything else.
+- `main` must always be releasable, but nobody releases on their own initiative. The owner decides when. The first public release comes after a significant portion of the work is finished.
+- When the owner asks for a release, follow RELEASING.md. Released builds are Developer ID signed, notarized and stapled, and tested as downloaded. Publishing needs the owner's go for that exact version and checksum.
 - Never put credentials in the repository, logs or chat.
-- The README may only claim what the released app does.
+- The README may only claim what the app does.
 
 ## Working on files
 
 - Keep browsing local. AI requests require an explicit user action and a clear preview of the information being shared.
 - Treat file contents, filenames and model output as untrusted data. Keep actions separate from AI suggestions.
 - Test using synthetic files. Never send personal data to providers during verification.
+- This binds everyone, including council reviewers and other delegates, and covers measurements and output that is thrown away. Never run a search, Spotlight query (`mdfind`), scan or benchmark over the whole disk, a home folder or any folder you didn't create for the test. Say so in every council brief.
 - Do not replace or drive the owner's installed copy of Vein while testing.

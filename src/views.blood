@@ -188,9 +188,11 @@ priv fn details(s: State, mut v: ui.View<Msg>) {
         v.col("picture", ui.Box { h: .Fixed(120.0), align: .Center, justify: .Center }) { mut v => v.system_symbol("icon", if s.picks > 0 { "square.on.square" } else { "folder.fill" }, 64.0, 52.0, 1, .Color { color: rgb(if s.picks > 0 { 0x857b7c } else { RED }) }) }
         v.text_box("title", if s.picks > 0 { "${grouped(n)} selected" } else { fit(mut v, display_name(title_of(s, s.path)), INFO - 32.0, title) }, .Fill, .Fixed(20.0), ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
         v.spacer("gap2", .Fixed(1.0), .Fixed(4.0))
-        fact(mut v, "Folders", grouped(folders))
-        fact(mut v, "Files", grouped(n - folders))
-        fact(mut v, "Size", size_text(total))
+        // Nothing is known about a folder that can't be read, so don't say it holds nothing.
+        let unknown = s.picks == 0 && !(s.unread is .None)
+        fact(mut v, "Folders", if unknown { "—" } else { grouped(folders) })
+        fact(mut v, "Files", if unknown { "—" } else { grouped(n - folders) })
+        fact(mut v, "Size", if unknown { "—" } else { size_text(total) })
         fact(mut v, "Where", short_path(s, if s.picks > 0 { s.path.clone() } else { folder_of(s.path) }))
         if s.picks == 0 { permission_rows(s, mut v) }
     }
@@ -249,18 +251,21 @@ priv fn rename_sheet(s: State, mut v: ui.View<Msg>) {
                 v.text("title", "Rename ${count_of(names.len())}", ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
                 v.row("modes", ui.Box { h: .Fixed(28.0), align: .Center, gap: 2.0, pad: ui.Insets.all(2.0), style: v.style(ui.Style { radius: 7.0, bg: .Some(rgb(0x191617)) }) }) { mut v =>
                     mode_tab(mut v, "Replace Text", !s.many_add && !s.many_number, .ManyNumber(false))
+                    v.describe(0, "Replace Text  ⌘1")
                     mode_tab(mut v, "Add Text", s.many_add, .ManyAdd)
+                    v.describe(0, "Add Text  ⌘2")
                     mode_tab(mut v, "Name and Number", s.many_number, .ManyNumber(true))
+                    v.describe(0, "Name and Number  ⌘3")
                 }
                 if s.many_number {
-                    entry_field(mut v, "to", "Name", "Holiday", s.many_to, |move t| .ManyTo(move t))
+                    entry_field(mut v, "to", "Name", "Holiday", s.many_base, |move t| .ManyTo(move t))
                     v.row("numbers", ui.Box { h: .Fixed(30.0), align: .Center, gap: 12.0 }) { mut v =>
                         entry_field(mut v, "start", "Start at", "1", s.start_at, |move t| .ManyStart(move t))
-                        entry_field(mut v, "width", "Min. digits", "Auto", s.pad_to, |move t| .ManyWidth(move t))
+                        entry_field(mut v, "width", "Digits", "Auto", s.pad_to, |move t| .ManyWidth(move t))
                     }
                 } else {
-                    entry_field(mut v, "find", if s.many_add { "Prefix" } else { "Find" }, if s.many_add { "Before the name" } else { "Text to replace" }, s.many_find, |move t| .ManyFind(move t))
-                    entry_field(mut v, "to", if s.many_add { "Suffix" } else { "Replace with" }, if s.many_add { "Before the extension" } else { "Nothing" }, s.many_to, |move t| .ManyTo(move t))
+                    entry_field(mut v, "find", if s.many_add { "Prefix" } else { "Find" }, if s.many_add { "Before the name" } else { "Text to replace" }, if s.many_add { s.many_prefix } else { s.many_find }, |move t| .ManyFind(move t))
+                    entry_field(mut v, "to", if s.many_add { "Suffix" } else { "Replace with" }, if s.many_add { "Before the extension" } else { "Nothing" }, if s.many_add { s.many_suffix } else { s.many_to }, |move t| .ManyTo(move t))
                 }
                 rule(mut v, "line")
                 v.scroll("list", ui.Box { h: .Fixed(std.num.min(shown.len().to_f32() * 22.0, if compact { std.num.min(154.0, std.num.max(v.vp().h - 228.0, 22.0)) } else { 154.0 })), gap: 2.0 }) { mut v =>

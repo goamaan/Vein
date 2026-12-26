@@ -543,7 +543,7 @@ test "a copy reports its progress and Cancel leaves nothing half done" {
         let out = perform_with(.Transfer { paths: ["$r/A/f"], ids: [], dir: "$r/store", copy: true, cut: false, ask: true, plan: [] }, mut h, r, b.store, meter)
         assert out.notice.starts_with("Stopped") && !out.problem && !(std.sys.Fs.exists("$r/store/f")?) && h.done.len() == 1
         // Stopping in the middle of a folder clears what had been copied of it.
-        assert !duplicate("$r/A/f", "$r/store/half", meter)
+        assert !duplicate("$r/A/f", "$r/store/half", meter, Darwin.copy_step_cb())
         assert gauge(meter, GAUGE_ITEMS) < 41
     }
 }

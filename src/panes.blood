@@ -20,6 +20,10 @@ priv struct Pane {
     forward: Vec<Spot> = []
     tabs: Vec<Tab> = []
     tab: u64 = 0
+    shown: u64 = 0
+    unread: Unread = .None
+    still: bool = false
+    adopted: u64 = 0
     locked: bool = false
     loading: bool = false
     failed: bool = false
@@ -46,6 +50,9 @@ priv fn exchange(mut s: State, mut other: Pane) {
     std.mem.swap(mut s.forward, mut other.forward)
     std.mem.swap(mut s.tabs, mut other.tabs)
     std.mem.swap(mut s.tab, mut other.tab)
+    std.mem.swap(mut s.shown, mut other.shown)
+    std.mem.swap(mut s.unread, mut other.unread)
+    std.mem.swap(mut s.still, mut other.still)
     std.mem.swap(mut s.locked, mut other.locked)
 }
 
@@ -54,7 +61,27 @@ priv fn refresh_other(mut s: State) {
     s.other_gen += 1
     s.other.loading = true
     s.other.slow = false
+    s.other.adopted = for w in s.waiting { if w.path == s.other.path { break w.gen } } else { 0 }
+    if s.other.adopted != 0 { return }
+    s.waiting.push(Waiting { gen: s.other_gen, path: s.other.path.clone(), hidden: s.hidden, sort: s.other.sort.clone(), down: s.other.down })
     s.outbox.push(.List { path: s.other.path.clone(), gen: s.other_gen, hidden: s.hidden, sort: s.other.sort.clone(), down: s.other.down, other: true })
+}
+
+priv fn resume_other(mut s: State, gen: u64) {
+    if s.other.loading && s.other.adopted != 0 && s.other.adopted == gen { refresh_other(mut s) }
+}
+
+/// A first visit or retry has no usable listing. A background refresh does.
+priv fn opening_other(s: State) -> bool { s.other.loading && s.other.directory.is_empty() }
+
+priv fn cancel_other(mut s: State) {
+    if !opening_other(s) { return }
+    if s.other.tabs.is_empty() && !s.other.failed { toggle_split(mut s); return }
+    s.other_gen += 1
+    s.other.loading = false
+    s.other.slow = false
+    s.other.adopted = 0
+    s.refocus = true
 }
 
 priv fn toggle_split(mut s: State) {
@@ -84,12 +111,26 @@ priv fn toggle_split(mut s: State) {
 priv fn other_arrived(mut s: State, path: str, directory: str, move items: Vec<Entry>, stamp: i64, locked: bool, ok: bool) {
     s.other.loading = false
     s.other.slow = false
+    let retrying = s.other.failed
     s.other.failed = !ok || directory.is_empty() || path != s.other.path
     if s.other.failed {
+        // Failure invalidates the rows but keeps the location, tabs and
+        // history available for Tab, Back and another navigation.
         s.other.directory = ""
-        say(mut s, "The other folder is unavailable. Press ⌘R to retry.", true, false)
+        s.other.items = []
+        s.other.rows = []
+        s.other.picked = []
+        s.other.cursor = 0
+        s.other.anchor = 0
+        s.other.picks = 0
+        s.other.top = 0.0
+        s.other.stamp = stamp
+        s.other.locked = false
+        s.other.still = retrying
+        if s.other.tabs.is_empty() { s.other.tabs.push(Tab { here: Spot { path: s.other.path.clone() } }) }
         return
     }
+    s.other.still = false
     let temp = State { home: s.home.clone(), today: s.today, page: s.page }
     exchange(mut temp, mut s.other)
     // Never implicitly select a replacement that took a parked file’s name.
@@ -114,16 +155,19 @@ priv fn other_arrived(mut s: State, path: str, directory: str, move items: Vec<E
 priv fn switch_pane(mut s: State) -> bool {
     if !split(s) || s.peek || s.lifting || s.dropping || s.band { return false }
     commit_edit(mut s)
-    if s.other.failed && !s.other.loading { refresh_other(mut s); return false }
     // Tab must take effect immediately during background refresh. Otherwise
     // the following keystroke could act on the side the user just left.
-    if (s.loading && !s.again) || (s.other.loading && s.other.directory.is_empty()) {
-        say(mut s, "Waiting for the folder to open…", false, false)
+    if (s.loading && !s.again) || opening_other(s) {
+        let cancellable = opening_other(s) || (s.slow && leaving(s))
+        say(mut s, if cancellable { "Waiting for the folder to open. Press Esc to cancel." } else { "Waiting for the folder to open…" }, false, false)
         return false
     }
     let refresh_left = s.loading
     let refresh_right = s.other.loading
     s.loading = false
+    s.adopted = 0
+    s.slow = false
+    s.retry = false
     s.again = false
     s.other.loading = false
     s.other.slow = false
@@ -140,7 +184,7 @@ priv fn switch_pane(mut s: State) -> bool {
     s.wish = Set.new()
     s.keep_top = false
     s.eager = false
-    s.stale = std.text.lower(s.query.trim()).len() > 1
+    s.stale = s.unread is .None && std.text.lower(s.query.trim()).len() > 1
     s.hover = UNKNOWN
     s.held = false
     s.narrow = false

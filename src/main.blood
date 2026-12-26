@@ -529,7 +529,13 @@ priv fn keep_picture(mut s: State, key: str, pic: Painted) needs { ui.WindowHost
     let _ = s.asked.remove(key)
     // Always room for more than fits on screen, or a big window would redraw previews forever.
     let room = if s.view == "Grid" { lanes(s.view, s.wide) * ((s.page / CELL_H).to_u64() + 2) * 2 } else { 0 }
-    if !key.starts_with("P") { while s.pic_order.len() >= std.num.clamp(room, PICTURES, MOST_PICTURES) { if !forget_picture(mut s, key) { break } } }
+    if !key.starts_with("P") { while s.pic_order.len() >= std.num.clamp(room, PICTURES, MOST_PICTURES) {
+        if forget_picture(mut s, key) { continue }
+        // Everything kept is on screen. One that arrives too late to be isn't needed.
+        let needed = for n in on_screen(s) { if n.0 == key { break true } } else { false }
+        if !needed { return }
+        break
+    } }
     let image: u32 = 0
     if s.host != 0 && pic.w > 0 {
         loop {

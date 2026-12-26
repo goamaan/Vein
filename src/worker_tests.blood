@@ -275,6 +275,17 @@ test "with more pictures on screen than there is room for, the first are shown a
             assert all > GRID_PICTURES && all - none == GRID_PICTURES && draw_pictures(mut s) == 0
             for r in 0..GRID_PICTURES { assert s.pics.lookup(picture_key(s.path, s.items[s.rows[top.to_u64() * lanes(s.view, s.wide) + r]], false)) is .Some(p) && p.image != 0 }
         }
+        // Every place taken by something on screen. One that arrives after it has gone doesn't squeeze in.
+        pick(mut s, 40, false, false)
+        s.details = true
+        choose_app(mut s)
+        s.picker.waiting = false
+        s.picker.apps = Applications { paths: [] }
+        for i in 0..20u64 { s.picker.apps.paths.push("/Applications/App $i.app") }
+        s.ask_at = 9
+        assert draw_pictures(mut s) < 2000 && s.pic_order.len() == MOST_PICTURES
+        keep_picture(mut s, "A:/Applications/Late.app", Painted { w: 2, h: 2, pixels: Vec.filled(16, 255u8) })
+        assert s.pic_order.len() == MOST_PICTURES && s.pics.lookup("A:/Applications/Late.app") is .None
     }
 }
 

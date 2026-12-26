@@ -8,7 +8,7 @@ priv struct Place { title: str, path: str, icon: str, eject: bool = false, pin: 
 
 /// What Vein remembers between launches.
 @derive(std.Json)
-priv struct Settings { favorites: Vec<str> = [], view: str = "List", details: bool = false, rail: bool = true, hidden: bool = false, sort: str = "Name", down: bool = false }
+priv struct Settings { saved: Vec<SavedSearch> = [], favorites: Vec<str> = [], view: str = "List", details: bool = false, rail: bool = true, hidden: bool = false, sort: str = "Name", down: bool = false }
 
 /// A preview already handed to the graphics card.
 @derive(Copy)
@@ -25,7 +25,8 @@ priv enum Job {
     Launch { paths: Vec<str>, app: str, ids: Vec<str> = [] }
     Eject { path: str }
     CopyText { text: str }
-    Seek { gen: u64, dir: str, q: str, hidden: bool }
+    Index { serial: u64, folder: str, query: str, hidden: bool }
+    Seek { gen: u64, dir: str, q: str, hidden: bool, today: i64 = 0 }
     Check { path: str, other: str = "" }
     Thumb { key: str, path: str, side: u64 }
     Save { text: str }
@@ -57,6 +58,7 @@ priv enum Reply {
     Inspected { serial: u64, mode: u64 }
     Handlers { serial: u64, apps: Applications }
     Note { text: str }
+    Indexed { serial: u64, paths: Vec<str>, note: str }
     Found { gen: u64, items: Vec<Entry> }
     Sought { gen: u64 }
     Drawn { key: str, pic: Painted }
@@ -90,6 +92,7 @@ priv struct State {
     view: str = "List"
     details: bool = false
     inspection: Inspection = Inspection {}
+    saved: Vec<SavedSearch> = []
     favorites: Vec<str> = []
     arranging: bool = false
     hover: u64 = UNKNOWN
@@ -159,6 +162,7 @@ priv struct State {
     /// The selection was changed by hand since the last file change began, so its reply leaves it alone.
     touched: bool = false
     cut: bool = false
+    indexed: Indexed = Indexed {}
     picker: AppPicker = AppPicker {}
     finder: bool = false
     ask: str = ""
@@ -270,7 +274,7 @@ priv struct State {
 
 priv enum Msg {
     Split, CancelOther, RetryOther, OtherPrivacy, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
-    Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
+    SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
     Drag { x: f32, y: f32 }, Release
@@ -516,10 +520,10 @@ priv fn tiles(s: State, w: f32, h: f32) -> Vec<Tile> {
 
 /// Rebuilds the visible rows. Items hidden by a search leave the selection.
 priv fn filter(mut s: State) {
-    let q = std.text.lower(s.query.trim())
+    let f = read_filter(s.query, s.today)
     let rows: Vec<u64> = Vec.with_capacity<u64>(s.items.len())
     for i in 0..s.items.len() {
-        if s.items[i].found || q.is_empty() || s.items[i].search.contains(q) { rows.push(i) }
+        if s.items[i].found || ((f.text.is_empty() || s.items[i].search.contains(f.text)) && attributes_match(f, s.items[i])) { rows.push(i) }
         else if s.picked[i] { s.picked[i] = false; s.picks -= 1 }
     }
     s.rows = move rows
@@ -552,12 +556,12 @@ priv fn drop_found(mut s: State) {
 
 /// Searches below this folder too. Asking again stops the search before it.
 priv fn look_deeper(mut s: State) {
-    let q = std.text.lower(s.query.trim())
-    let wanted = q.len() > 1 && s.unread is .None
-    if !wanted && !s.seeking { return }
+    let q = std.text.lower(s.query)
+    let wanted = q.trim().len() > 1 && s.unread is .None && complete_query(s)
+    if !wanted { s.stale = false; if !s.seeking { return } }
     s.seek += 1
     s.seeking = wanted
-    s.outbox.push(.Seek { gen: s.seek, dir: s.path.clone(), q: if wanted { move q } else { "" }, hidden: s.hidden })
+    s.outbox.push(.Seek { gen: s.seek, today: s.today, dir: s.path.clone(), q: if wanted { move q } else { "" }, hidden: s.hidden })
 }
 
 priv fn add_found(mut s: State, move items: Vec<Entry>) {
@@ -1046,7 +1050,7 @@ priv fn many_problem(s: State, names: Vec<str>) -> str {
 }
 
 priv fn settings_of(s: State) -> Settings {
-    Settings { favorites: s.favorites.clone(), view: if split(s) { s.previous_view.clone() } else { s.view.clone() }, details: s.details, rail: s.rail, hidden: s.hidden, sort: s.sort.clone(), down: s.down }
+    Settings { saved: s.saved.clone(), favorites: s.favorites.clone(), view: if split(s) { s.previous_view.clone() } else { s.view.clone() }, details: s.details, rail: s.rail, hidden: s.hidden, sort: s.sort.clone(), down: s.down }
 }
 
 priv fn open_picked(mut s: State) {
@@ -1122,6 +1126,9 @@ priv fn change(mut s: State, move msg: Msg) {
             go(mut s, parent)
             s.want = [move child]
         }
+        .RememberSearch => remember_search(mut s)
+        .Forget(saved) => forget_search(mut s, saved)
+        .Recall(saved) => recall_search(mut s, saved)
         .Split => toggle_split(mut s)
         .CancelOther => cancel_other(mut s)
         .RetryOther => { if s.other.failed && !s.other.loading { refresh_other(mut s) } }
@@ -1360,8 +1367,19 @@ priv fn change(mut s: State, move msg: Msg) {
         .Terminal => { let dir = terminal_folder(s); s.outbox.push(.Launch { paths: [move dir], app: TERMINAL }) }
         .OpenWith => choose_app(mut s)
         .UseApp(p) => use_app(mut s, p)
-        .Finder => { s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
-        .Ask(q) => { s.ask = move q; s.ask_at = 0 }
+        .SearchMac => start_indexed(mut s, false)
+        .SearchDocs => start_indexed(mut s, true)
+        .Finder => { reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
+        .Ask(q) => {
+            if s.indexed.active && s.indexed.submitted {
+                let folder = s.indexed.folder.clone()
+                reset_indexed(mut s)
+                s.indexed.active = true
+                s.indexed.folder = move folder
+            }
+            s.ask = move q
+            s.ask_at = 0
+        }
         .AskMove(by) => {
             let n = suggestions(s).len()
             if n > 0 { s.ask_at = ((s.ask_at + n).to_i64() + by).to_u64() % n }
@@ -1371,7 +1389,7 @@ priv fn change(mut s: State, move msg: Msg) {
             if menu {}
             else if !s.doomed.is_empty() { s.doomed = []; s.doomed_ids = [] }
             else if !s.tangles.is_empty() { untangle(mut s) }
-            else if s.finder { s.finder = false; s.picker = AppPicker { serial: s.picker.serial } }
+            else if s.finder { s.finder = false; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial } }
             else if s.many { s.many = false }
             else if s.renaming { s.renaming = false }
             else if s.peek { s.peek = false }
@@ -1420,6 +1438,8 @@ priv fn commands(s: State) -> Vec<Choice> {
         Choice { title: "New Folder", note: "⇧⌘N", icon: "folder.badge.plus", msg: .NewFolder }
         Choice { title: "New Tab", note: "⌘T", icon: "plus.square", msg: .TabNew }
     ]
+    list.push(Choice { title: "Search This Mac…", note: "Names", icon: "magnifyingglass", msg: .SearchMac })
+    if !s.path.is_empty() && !s.loading { list.push(Choice { title: "Search Document Contents…", note: "PDF & Office", icon: "doc.text", msg: .SearchDocs }) }
     list.push(Choice { title: if split(s) { "Close Split View" } else { "Split View" }, note: "⌘\\", icon: "rectangle.split.2x1", msg: .Split })
     if split(s) {
         list.push(Choice { title: "Switch Pane", note: "Tab", icon: "arrow.left.arrow.right", msg: .SwitchPane })
@@ -1463,6 +1483,7 @@ priv fn commands(s: State) -> Vec<Choice> {
     list.push(Choice { title: "View as Grid", note: "⌥⌘2", icon: "square.grid.2x2", msg: .View("Grid") })
     list.push(Choice { title: "View by Size", note: "⌥⌘3", icon: "square.split.2x2", msg: .View("Sizes") })
     list.push(Choice { title: "View as Veins", note: "⌥⌘4", icon: "point.3.connected.trianglepath.dotted", msg: .View("Veins") })
+    search_commands(s, mut list)
     favorite_commands(s, mut list)
     for key in ["Name", "Date Modified", "Size", "Kind"] {
         list.push(Choice { title: "Sort by $key", note: "", icon: "arrow.up.arrow.down", msg: .Sort(key.clone()) })
@@ -1490,11 +1511,15 @@ priv fn resolve(s: State, text: str) -> str {
 
 priv fn suggestions(s: State) -> Vec<Choice> {
     let q = std.text.lower(s.ask.trim())
+    if s.indexed.active { return indexed_choices(s) }
     if !s.picker.files.is_empty() { return app_choices(s.picker, q) }
     let typed = resolve(s, s.ask)
     if !typed.is_empty() { return [Choice { title: "Go to ${s.ask.trim()}", note: "Folder", icon: "arrow.right", msg: .Go(move typed) }] }
     let ranked: Vec<(u64, Choice)> = []
-    for c in commands(s) { if q.is_empty() || score(c.title, q) > 0 { ranked.push((if q.is_empty() { 1 } else { score(c.title, q) }, c.clone())) } }
+    for c in commands(s) {
+        let rank = if q.is_empty() { 1 } else if c.msg is .Query(_) && (q == "filter" || q == "search") { 2800 } else { score(c.title, q) }
+        if rank > 0 { ranked.push((rank, c.clone())) }
+    }
     if !q.is_empty() {
         for p in sidebar_places(s) { if score(p.title, q) > 0 { ranked.push((score(p.title, q) + 50, Choice { title: p.title.clone(), note: "Sidebar", icon: p.icon.clone(), msg: .Go(p.path.clone()) })) } }
         let seen: Set<str> = Set.new()

@@ -857,6 +857,7 @@ priv fn rewind(mut h: History, home: str, store: str, undo: bool) -> Outcome nee
             } else { out = failed("Couldn’t $verb permissions. $why") }
             if !save_history(store, mut h) {
                 out.problem = true
+                if why.is_empty() { out.notice.push(".") }
                 out.notice.push(" History couldn’t be saved.")
             }
             return move out

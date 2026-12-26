@@ -130,6 +130,12 @@ test "permissions require plain owner access and a local disk that enforces owne
         let h = History {}
         let out = perform(move op, mut h, b.root, "")
         assert out.did && out.problem && out.notice.contains("history")
+        let undo = perform(.Undo, mut h, b.root, "")
+        assert undo.problem && undo.notice == "Undid Permissions. History couldn’t be saved."
+        assert (read_mode(path, id) & 0xfff) == 0x180
+        let redo = perform(.Redo, mut h, b.root, "")
+        assert redo.problem && redo.notice == "Redid Permissions. History couldn’t be saved."
+        assert (read_mode(path, id) & 0xfff) == 0x1c0
         let cmd = std.sys.command("/bin/chmod")
         cmd.args = ["+a", "everyone allow readattr", path.clone()]
         let _ = std.sys.Process.run(cmd)?

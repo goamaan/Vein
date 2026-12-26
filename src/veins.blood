@@ -143,8 +143,9 @@ priv fn veins_view(s: State, mut v: ui.View<Msg>, move all: Vec<Limb>, w: f32, h
             }
             if !batch.is_empty() { put += 1; vessels(s, mut v, put, batch, cam, w, h, grown, busy); batch.clear() }
         }
-        if grown > 0.55 { vein_labels(s, mut v, list, w, h, std.num.clamp((grown - 0.55) * 2.6, 0.0, 1.0)) }
         heart(s, mut v, hx, hy, w, h, size)
+        // Over the heart, since in a small window the name of what is selected may have nowhere else to go.
+        if grown > 0.55 { vein_labels(s, mut v, list, w, h, std.num.clamp((grown - 0.55) * 2.6, 0.0, 1.0)) }
     }
 }
 
@@ -288,6 +289,6 @@ priv fn uncounted(s: State, mut v: ui.View<Msg>) {
             v.text("why", "macOS may ask whether Vein can look in Desktop, Documents and a few others.", ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
             v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
             button(mut v, "go", "Count It", true, true, .Count)
-        } else { v.text("text", if s.sizing { "Counting sizes…" } else { "Nothing here takes up space." }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
+        } else { v.text("text", if s.sizing { "Counting sizes…" } else if any_found(s) { "These matches are inside folders, so they aren’t drawn here." } else { "Nothing here takes up space." }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
     }
 }

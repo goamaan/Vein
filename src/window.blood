@@ -381,14 +381,20 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
 /// How to read Sizes and Veins, in as many words as fit, starting with how much of the folder is in the picture.
 priv fn about_map(s: State, mut v: ui.View<Msg>, drawn: u64, room: f32) {
     let sizes = s.view == "Sizes"
-    let part = if drawn > 0 && drawn < s.rows.len() { "${grouped(drawn)} of ${grouped(s.rows.len())} shown" } else { "" }
     let how = if sizes { "Largest first." } else { "The thicker the vein, the more space it takes." }
-    let lead = if part.is_empty() { how } else if sizes { "$part, largest first." } else { "$part. $how" }
+    let part = if drawn > 0 && drawn < s.rows.len() { "${grouped(drawn)} of ${grouped(s.rows.len())} shown" } else { "" }
+    // Only what is in the open folder has a place in the picture, and something bigger may still be on its way.
+    let lead = if part.is_empty() { how.clone() } else if any_found(s) { "$part. Matches inside folders aren’t drawn." }
+        else if s.sizing { "$part, still counting sizes." } else if sizes { "$part, largest first." } else { "Largest $part. $how" }
     let font = ui.Font.sized(CAPTION, ui.FACE_MEDIUM)
     let text = "$lead Double-click a folder to ${if sizes { "look inside" } else { "follow it" }}."
     if v.measure_text(text, font) > room { text = lead.clone() }
-    if v.measure_text(text, font) > room { text = if !part.is_empty() { part.clone() } else { "Thicker takes more space" } }
+    if v.measure_text(text, font) > room { text = if !part.is_empty() { part.clone() } else { "Thicker is larger" } }
     v.text("about", text, ink(mut v, FAINT, CAPTION, ui.FACE_MEDIUM))
+}
+priv fn any_found(s: State) -> bool {
+    if !s.query.is_empty() { for r in s.rows { if s.items[r].found { return true } } }
+    false
 }
 
 priv fn table(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {

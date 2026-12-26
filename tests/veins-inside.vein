@@ -30,8 +30,8 @@ expect shows Open
 key Esc
 menu 952 416
 frames 20
-# The headless text is a little wider than the real one, so the name is shortened here.
-item Show in It…older
+# The menu is wide enough for this in full.
+item Show in Its Folder
 settle
 expect path Archive
 expect selected Plan.txt

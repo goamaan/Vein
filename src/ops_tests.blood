@@ -655,5 +655,14 @@ test "a copy made next to the original is called a duplicate, also by Undo and R
         // Anywhere else it is a copy.
         let copy = perform(.Transfer { paths: ["$r/A/one.txt"], ids: [], dir: "$r/B", copy: true, cut: false, ask: true, plan: [] }, mut h, r, b.store)
         assert copy.notice == "Copied 1 item" && copy.undo == "Copy"
+        // Two from different folders, and the one from elsewhere is skipped.
+        std.sys.write_text("$r/B/two.txt", "another")?
+        let asked = perform(haul(["$r/A/one.txt", "$r/B/two.txt"], "$r/A", true, []), mut h, r, b.store)
+        assert asked.clashes.len() == 1
+        let some = perform(haul(["$r/A/one.txt", "$r/B/two.txt"], "$r/A", true, [Ruling { path: "$r/B/two.txt", how: "skip", seen: asked.clashes[0].seen.clone() }]), mut h, r, b.store)
+        assert some.notice == "Duplicated 1 item" && some.undo == "Duplicate"
+        // Nothing was there any more.
+        let none = perform(.Transfer { paths: ["$r/A/gone.txt"], ids: [], dir: "$r/A", copy: true, cut: false, ask: true, plan: [] }, mut h, r, b.store)
+        assert none.problem && none.notice.starts_with("Duplicated 0 of 1.")
     }
 }

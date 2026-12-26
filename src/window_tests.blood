@@ -1486,6 +1486,60 @@ test "Sizes and Veins say how much of the folder they draw, and the status bar c
     assert words(drawn(few, 1120.0, 720.0)).contains("Largest first. Double-click a folder to look inside.\n")
 }
 
+test "Sizes and Veins never claim more than they draw while a search or the counting goes on" {
+    let s = garden()
+    for view in ["Sizes", "Veins"] {
+        s.view = view.clone()
+        s.sizing = true
+        assert words(drawn(s, 1120.0, 720.0)).contains(" of 40 shown, still counting sizes.")
+        s.sizing = false
+        assert words(drawn(s, 1120.0, 720.0)).contains(if view == "Sizes" { " of 40 shown, largest first." } else { "Largest 14 of 40 shown. The thicker" })
+    }
+    // What is found further down can be larger than anything drawn.
+    let s = sample(3)
+    s.view = "Sizes"
+    change(mut s, .Query("file 1"))
+    let deep = found("Archive/file 1.txt")
+    deep.bytes = 1_000_000
+    hear(mut s, .Found { gen: s.seek, items: [deep] })
+    let text = words(drawn(s, 1120.0, 720.0))
+    assert text.contains("1 of 2 shown. Matches inside folders aren’t drawn.") && !text.contains("argest first")
+    // With nothing else to draw, it doesn't say that the matches take no space.
+    s.sizing = false
+    s.items[s.rows[0]].bytes = 0
+    let text = words(drawn(s, 1120.0, 720.0))
+    assert text.contains("These matches are inside folders") && !text.contains("takes up space")
+}
+
+test "the line above Sizes and Veins stays on one line in a narrow window" {
+    let s = garden()
+    let line = ui.key("vein").child("window").child("browser").child("body").child("main").child("headings").child("about")
+    for view in ["Sizes", "Veins"] {
+        s.view = view.clone()
+        for few in [false, true] {
+            // With all of it in the picture there is no number to fall back on.
+            if few { s.rows = [30, 31, 32] }
+            for (rail, side) in [(false, false), (true, false), (true, true)] {
+                s.rail = rail
+                s.details = side
+                for w in [480.0f32, 560.0, 640.0, 800.0, 1120.0] {
+                    let .Some(r) = drawn(s, w, 480.0).rect_of(line) else { assert false; return }
+                    assert r.h < 20.0
+                }
+            }
+        }
+        s = garden()
+    }
+}
+
+test "in Veins a selected name is drawn over the heart, not behind it" {
+    let s = garden()
+    pick(mut s, limbs(s)[0].row, false, false)
+    let text = words(drawn(s, 1120.0, 720.0))
+    let name = "\n${s.items[chosen(s)].name}\n"
+    assert text.find(name)? > text.find(" inside\n")?
+}
+
 test "whatever is selected in Veins has its name in the picture" {
     let s = garden()
     let all = limbs(s)
@@ -1504,7 +1558,7 @@ test "whatever is selected in Veins has its name in the picture" {
 test "Details for the open folder describe the folder, also while a search shows something else" {
     let s = sample(3)
     s.details = true
-    let facts = "Folders\n1\nFiles\n3\nSize\n3 B\n"
+    let facts = "Folders\n1\nFiles\n3\nSize\n3 B in files\n"
     assert words(drawn(s, 700.0, 520.0)).contains(facts)
     change(mut s, .Query("rep"))
     hear(mut s, .Found { gen: s.seek, items: [Entry { name: "Archive/report.txt", search: "report.txt", found: true, bytes: 5_000_000, identity: "1:9" }] })
@@ -1512,6 +1566,12 @@ test "Details for the open folder describe the folder, also while a search shows
     clear_picks(mut s)
     let text = words(drawn(s, 1120.0, 720.0))
     assert text.contains("1 match") && text.contains(facts)
+    // A folder that hasn't been measured isn't empty.
+    let s = State { home: "/demo", path: "/demo/Work", details: true }
+    s.items = [Entry { name: "a", search: "a", identity: "1:1", folder: true, bytes: UNKNOWN }]
+    s.rows = [0]
+    s.picked = [false]
+    assert words(drawn(s, 1120.0, 720.0)).contains("Size\n—\n")
 }
 
 test "several cut items are them, and an empty Trash takes no space" {

@@ -596,7 +596,7 @@ priv fn app_picture(s: State, mut v: ui.View<Msg>, path: str, on: bool) {
         if s.pics.lookup("A:$path") is .Some(p) {
             if p.image != 0 { v.image("image", ui.Size { w: 24.0, h: 24.0 }, ui.ImageId { raw: p.image }); return }
         }
-        symbol(mut v, "icon", "app", 16.0, if on { RED_TEXT } else { SOFT })
+        symbol(mut v, "icon", "app.fill", 17.0, if on { RED_TEXT } else { SOFT })
     }
 }
 

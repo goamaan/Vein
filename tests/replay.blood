@@ -26,9 +26,12 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
     seeker(on.find, on.replies, s.home, true)
     grower(on.grow, on.replies, s.meter, true)
     while on.info.len() > 0 {
-        if (on.info.try_recv()) is .Ok(.Inspect { serial, path, id }) {
-            assert on.replies.try_send(.Inspected { serial, mode: read_mode(path, id), tags: if id.is_empty() { Tags {} } else { read_tags(path, id) } }).is_ok()
+        let .Ok(job) = on.info.try_recv() else { break }
+        if job is .ReadAccess { path, .. } {
+            assert path.starts_with("${s.home}/")
+            if path == stall { assert on.info.try_send(move job).is_ok(); break }
         }
+        if inspection_reply(job) is .Some(reply) { assert on.replies.try_send(move reply).is_ok() }
     }
     blank_thumbs(on.paint, on.replies)
     blank_thumbs(on.enlarge, on.replies)
@@ -169,6 +172,15 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             dump(scene, s, "$out/${p[1]}.json")?
             continue
         }
+        if op == "mode" {
+            let target = std.path.normalize("$start/${p[1]}")
+            assert target.starts_with("$start/") && paths.contains(target)
+            let .Some(fd) = permission_fd(target) else { assert false; return }
+            defer { let _ = Darwin.close_only(fd) }
+            let bits: u16 = match p[2] { "600" => 0x180, "644" => 0x1a4, "700" => 0x1c0, "755" => 0x1ed, _ => { assert false; return } }
+            assert (try Darwin.set_mode(fd, bits)).is_ok()
+            continue
+        }
         if op == "expect" {
             let target = if p.len() > 2 { std.path.normalize("$start/${p[2].replace("%20", " ")}") } else { start.clone() }
             assert target == start || target.starts_with("$start/")
@@ -197,6 +209,13 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "rows" => assert "${s.rows.len()}" == p[2]
                 "peek" => assert s.peek && s.page_lines[0] == p[2]
                 "clash" => assert !s.tangles.is_empty()
+                "permission-focus" => {
+                    let card = ui.key("vein").child("permissions").child("frame").child("card")
+                    let control = if p[2] == "close" { card.child("close") } else { card.child("grid").child(p[2]).child(p[3]) }
+                    assert scene.rect_of(control).is_some()
+                    assert scene.focused() == control
+                }
+                "mode" => assert mode_number(read_mode(target, "")) == p[3]
                 "file" => assert std.sys.Fs.read_text(target)? == p[3]
                 "absent" => assert !std.sys.Fs.exists(target)?
                 "log" => assert log.contains(line[11..].clone())

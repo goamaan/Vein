@@ -78,8 +78,8 @@ This builds `dist/Vein.app` and opens it. Drag the app to Applications to keep i
 - **Trash:** macOS hides it from apps without Full Disk Access. Until you allow that, Vein shows only what it put there itself.
 - **Permissions:** `make app` signs the app only for this Mac, so macOS asks for them again after each build. `make app SIGN="Apple Development"` signs with your own certificate instead, which should keep them.
 - **Other disks:** a file you replace on another disk goes to that disk's Trash, and Vein can't undo it.
-- **Search** doesn't read PDFs or Office documents yet, and skips your Library folder.
-- **Not built yet:** tags, editing permissions and connecting to servers. See the [roadmap](ROADMAP.md).
+- **Version 0.1.0** skips your Library folder in search. It can show permissions but can’t edit them, tag files or search PDF and Office document contents.
+- **When building from source**, you can use Edit Permissions in ⌘K or Get Info on one file or folder you own. Preview the mode before applying it. ⌘Z restores the previous mode if the item and permissions still match. See the [roadmap](ROADMAP.md) for limits and other changes since 0.1.0.
 - **Settings and undo history** are kept in `~/Library/Application Support/Vein`.
 
 ## The code

@@ -831,6 +831,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
         rename_sheet(s, mut v)
         finder(s, mut v)
         settings_sheet(s, mut v)
+        permissions_sheet(s, mut v)
         clash_sheet(s, mut v)
         delete_sheet(s, mut v)
     }

@@ -6,6 +6,7 @@ Package {
     src: "src"
     ffi: .Some { value: Ffi {
         symbols: [
+            "fchmod", "getuid", "geteuid", "filesec_init", "filesec_free", "fstatx_np", "filesec_query_property",
             "fstatfs", "fgetxattr", "fsetxattr", "fremovexattr", "CFDataCreate", "CFDataGetLength", "CFDataGetBytes",
             "CFPropertyListCreateWithData", "CFPropertyListCreateData", "CFGetTypeID", "CFArrayGetTypeID", "CFStringGetTypeID",
             "CFArrayGetCount", "CFArrayGetValueAtIndex", "CFStringGetLength", "CFStringGetCString",

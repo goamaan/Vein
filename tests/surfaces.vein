@@ -17,6 +17,15 @@ settle
 key i c
 settle
 expect shows POSIX permissions
+expect shows Edit…
+key k c
+type Edit Permissions
+key Enter
+settle
+expect shows Permissions for “notes.txt”
+expect shows Apply
+key Esc
+settle
 expect shows Add Tag…
 key k c
 type Tags

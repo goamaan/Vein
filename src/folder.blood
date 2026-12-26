@@ -2,6 +2,13 @@ namespace vein
 
 // Direct macOS calls, all safe to use from any thread. Listing in bulk avoids one metadata
 priv shareable extern service Darwin {
+    fn set_mode(fd: i32, mode: u16) -> i32 fails { std.os.Errno } = "fchmod"
+    fn real_user() -> u32 = "getuid"
+    fn effective_user() -> u32 = "geteuid"
+    fn security() -> u64 = "filesec_init"
+    fn free_security(sec: u64) = "filesec_free"
+    fn security_stat(fd: i32, mut st: std.sys.CStat, sec: u64) -> i32 fails { std.os.Errno } = "fstatx_np"
+    fn has_property(sec: u64, key: i32, mut present: i32) -> i32 fails { std.os.Errno } = "filesec_query_property"
     fn get(fd: i32, key: std.ffi.CStr, mut buffer: [u8], pos: u32, flags: i32) -> i64 fails { std.os.Errno } = "fgetxattr"
     fn set(fd: i32, key: std.ffi.CStr, buffer: [u8], pos: u32, flags: i32) -> i32 fails { std.os.Errno } = "fsetxattr"
     fn remove(fd: i32, key: std.ffi.CStr, flags: i32) -> i32 fails { std.os.Errno } = "fremovexattr"

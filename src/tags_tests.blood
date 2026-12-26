@@ -203,6 +203,11 @@ test "a concurrent tag edit explains the conflict without replacing tags or reco
         assert h.done.is_empty() && read_tags(path, id).bytes == other
         let missing = change_tags(path, "stale", other, [], mut h, b.store)
         assert missing.problem && missing.notice.contains("permissions") && read_tags(path, id).bytes == other
+        let s = sample(1)
+        say(mut s, missing.notice, true, false)
+        let scene = drawn(s, 480.0, 320.0)
+        let card = ui.key("vein").child("toast").child("card")
+        assert scene.rect_of(card) is .Some(r) && r.x >= 16.0 && r.x + r.w <= 464.0
     }
 }
 

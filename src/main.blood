@@ -606,6 +606,14 @@ priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
     for e in mut s.items { if e.folder && !e.found { if sizes.lookup(e.name) is .Some(n) { e.bytes = n } } }
 }
 
+priv fn overlay_open(s: State) -> bool {
+    s.finder || s.preferences || s.many || !s.tangles.is_empty() || !s.doomed.is_empty()
+}
+
+priv fn resume_rename(s: State) -> bool {
+    s.renaming && s.edit_focus && !overlay_open(s) && is_edited(s, s.edit_row)
+}
+
 priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) needs { std.sys.Clock, Mac, Darwin, ui.WindowHost } {
     // Until the new picture arrives, only allow stepping, closing and housekeeping.
     if s.holding && !during_handoff(msg) { return }
@@ -688,7 +696,11 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             change(mut s, move other)
         }
     }
-    if !s.finder { s.tag_path = "" }
+    if !s.finder {
+        s.tag_path = ""
+        s.tag_id = ""
+        if !s.picker.files.is_empty() { s.picker = AppPicker { serial: s.picker.serial } }
+    }
     if !s.finder && s.indexed.active { reset_indexed(mut s) }
     if s.closing && s.acting == 0 && s.tabs.len() < 2 { s.closing = false; cmds.quit() }
     if s.other.loading && s.other_gen != old_other { cmds.after(std.time.millis(SLOW_MS), .OtherLoading(s.other_gen)) }
@@ -698,6 +710,13 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     if s.save { s.save = false; s.outbox.push(.Save { text: std.json.encode(settings_of(s)) }) }
     if s.peek && s.picks != 1 { s.peek = false }
     inspect(mut s)
+    // A late folder listing can start a rename under an open sheet.
+    // Keep the request pending until the overlay gives the keyboard back.
+    if resume_rename(s) {
+        cmds.focus(rename_id(s))
+        s.edit_focus = false
+        s.refocus = false
+    }
     want_pictures(mut s)
     gauge_set(s.meter, GAUGE_GROW, s.gen)
     if s.blooming { cmds.after(std.time.millis(1), .Bloomed) }
@@ -718,11 +737,10 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             _ => on.help.try_send(job.clone())
         }
     }
-    if s.renaming && s.edit_focus && !s.preferences { cmds.focus(rename_id(s)); s.edit_focus = false; s.refocus = false }
     if s.finder && !old_scope { cmds.focus(ask_id()) }
     else if s.many && !was_many || (s.many && number) { cmds.focus(many_id(s)) }
     else if find { cmds.focus(search_id()) }
-    else if s.refocus && !s.preferences && !s.renaming && !s.many && !s.finder { cmds.focus(list_id()) }
+    else if s.refocus && !overlay_open(s) && !s.renaming { cmds.focus(list_id()) }
     s.refocus = false
     if s.toast_n != old_toast { cmds.after(std.time.millis(if s.toast_bad { 7000 } else { 4500 }), .Dismiss(s.toast_n)) }
     if !s.polling && (s.indexed.waiting || s.other.loading || s.inspection.waiting || (s.finder && s.picker.waiting) || s.loading || s.acting > 0 || s.sizing || s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0) {

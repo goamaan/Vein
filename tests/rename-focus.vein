@@ -1,0 +1,42 @@
+file note.txt demo
+settle
+stall .
+key n cs
+frames 8
+key k c
+release .
+settle
+type Find Duplicates
+settle
+expect shows Find Duplicates
+key Esc
+settle
+type Project
+key Enter
+settle
+expect selected Project
+expect path .
+
+# Open With must also keep its own filter when the folder arrives.
+key End
+expect selected note.txt
+stall .
+key n cs
+frames 8
+key k c
+type Open With
+key Enter
+frames 8
+expect shows Filter applications
+release .
+settle
+type Editor
+settle
+expect shows /Demo/Editor.app
+key Esc
+settle
+type FolderTwo
+key Enter
+settle
+expect selected FolderTwo
+expect file note.txt demo

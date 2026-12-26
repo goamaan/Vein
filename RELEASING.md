@@ -1,6 +1,6 @@
 # Cut a Vein release
 
-The lead decides when to release on the owner's behalf. The owner can call for or stop a release at any time. If the owner stops a release, do not proceed on an earlier approval. Work locally in a clean checkout of the current `origin/main`. Never push to main, bypass branch protection, publish on a schedule, or put the signing identity in CI. A request to cut a release authorizes preparation through the verified draft. Publication needs a separate, explicit decision from the lead.
+The lead decides when to release on the owner's behalf. The owner can call for or stop a release at any time. If the owner stops a release, get fresh lead approval before resuming. Work locally in a clean checkout of the current `origin/main`. Never push to main, bypass branch protection, publish on a schedule, or put the signing identity in CI. A request to cut a release authorizes preparation through the verified draft. Publication needs a separate, explicit decision from the lead.
 
 ## Rehearse
 
@@ -19,7 +19,7 @@ Switch to an up-to-date, clean main checkout again before staging and before pub
 
 Rerun the same command to resume. If a push run was cancelled, rerun CI on that exact commit and wait for success. Keep the local `dist/releases/vX.Y.Z-COMMIT/` directory, including its checkout, `build.json`, `draft.json` and `verified.json`. A verified artifact is reused byte for byte. Missing uploads can resume before verification. A different tag, changed assets, different draft or missing approved build stops the workflow. Restore the original local artifacts or investigate with the lead. Do not overwrite assets. If GitHub left a partial asset in `starter` state, confirm the recorded draft ID and that there is no verification receipt. Have the lead remove just that incomplete upload before retrying. If a draft was created but its ID was never saved, stop for the lead to reconcile it. If a build was interrupted before its record was written, confirm no draft exists and move the incomplete directory aside before rerunning. A rebuild needs new verification and approval.
 
-## Owner checks and approval
+## Manual checks and lead approval
 
 Run a release council against the pinned commit and exact artifact. Send the lead the draft link, downloaded ZIP path, version, full commit, SHA-256 and scores. Use a fresh macOS user account (`fresh-account`) or the owner's manual checks (`owner`). Record which was used and the results for this version and checksum in the version PR description. Use synthetic data only. Do not replace or drive the owner's installed Vein.
 

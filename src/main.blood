@@ -318,7 +318,7 @@ priv fn hear(mut s: State, move reply: Reply) {
             let gone = why is .Gone || why is .None
             let stays = !ok && gone && s.went && !s.path.is_empty() && (s.shown == s.tab || s.shown == UNKNOWN)
             // A search in the old folder doesn't follow into the new one.
-            if s.slow && leaving(s) && !stays { s.query = s.going.query.clone() }
+            if s.slow && leaving(s) && !stays { s.query = s.going.query.clone(); s.eager = false }
             let retry = std.mem.replace(mut s.retry, false)
             if ok { s.directory = move directory; let same = s.path == path; s.locked = locked; s.unread = .None; s.slow = false; arrive(mut s, path, move items, stamp); if !same { s.took = took }; if old { reload(mut s) }; return }
             if stays {

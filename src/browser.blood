@@ -1125,6 +1125,7 @@ priv fn close_window(mut s: State) -> bool {
 priv fn clear_search(mut s: State) {
     let name = spot(s).name
     s.query = ""
+    s.eager = false
     drop_found(mut s)
     look_deeper(mut s)
     choose_names(mut s, if name.is_empty() { [] } else { [move name] })

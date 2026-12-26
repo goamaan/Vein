@@ -465,6 +465,29 @@ test "a search typed before a folder has opened waits for it" {
     assert asked
 }
 
+test "a search given up before its folder opens selects nothing there" {
+    // Typed before the first folder arrives, then cleared.
+    for keys in ["", "Esc", "clear"] {
+        let s = State { home: "/demo" }
+        request(mut s, Spot { path: "/demo" })
+        change(mut s, .Query("kind:pdf"))
+        assert s.eager
+        change(mut s, if keys == "" { .Query("") } else if keys == "Esc" { .Escape } else { .ClearSearch })
+        answer_with(mut s, "/demo", sample(5).items.clone(), .None)
+        assert s.query == "" && s.rows.len() == 6 && s.picks == 0
+    }
+    // Typed over the old folder while the next one is slow. That one keeps its own search, or none.
+    for own in ["", "file"] {
+        let s = sample(5)
+        request(mut s, Spot { path: "/demo/Next", query: own.clone() })
+        change(mut s, .Slow(s.gen))
+        change(mut s, .Query("kind:pfd"))
+        assert s.eager
+        answer_with(mut s, "/demo/Next", sample(5).items.clone(), .None)
+        assert s.query == own && s.rows.len() > 0 && s.picks == 0
+    }
+}
+
 test "cancelling a slow tab returns to the tab on screen" {
     let s = sample(3)
     s.sort = "Kind"

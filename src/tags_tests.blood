@@ -130,3 +130,15 @@ test "Finder tags disclose the limit even when all matches are in the open folde
         assert tag_limit_text(480.0) == "First 1,000"
     }
 }
+
+test "Show in Its Folder clears a top-level tag filter and keeps the match selected" {
+    let s = sample(2)
+    change(mut s, .Query("tag:Blue"))
+    let tagged = s.items[2].clone()
+    tagged.found = true
+    add_found(mut s, [tagged])
+    assert s.picks == 1 && s.rows.len() == 1
+    change(mut s, .Enclose)
+    assert !s.loading && !s.seeking && s.query.is_empty() && s.rows.len() == 3
+    assert selected(s) == ["/demo/Work/file 1.txt"] && !s.items[s.rows[chosen(s)]].found
+}

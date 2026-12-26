@@ -1375,8 +1375,9 @@ priv fn change(mut s: State, move msg: Msg) {
         .Enclose => {
             if s.picks == 0 { return }
             let path = full(s, s.rows[chosen(s)])
-            go(mut s, folder_of(path))
-            s.want = [leaf(path)]
+            let dir = folder_of(path)
+            if dir == s.path { change(mut s, .Show(leaf(path))) }
+            else { go(mut s, dir); s.want = [leaf(path)] }
         }
         .Show(name) => { if !s.query.is_empty() { s.query = ""; drop_found(mut s); look_deeper(mut s) }; choose_names(mut s, [move name]); if s.picks > 0 { show_row(mut s, s.cursor) } }
         .NewFolder => { let dir = s.path.clone(); act(mut s, .MakeFolder { dir: move dir }) }

@@ -197,7 +197,10 @@ priv fn seeker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, ho
 priv fn painter(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) needs { Mac } {
     loop {
         let .Ok(job) = try jobs.recv() else { break }
-        if job is .Thumb { key, path, side } { if replies.send(.Drawn { key: key.clone(), pic: thumbnail(path, side) }).is_err() { break } }
+        if job is .Thumb { key, path, side } {
+            let pic = if key.starts_with("A:") { app_icon(path) } else { thumbnail(path, side) }
+            if replies.send(.Drawn { key: key.clone(), pic }).is_err() { break }
+        }
     }
 }
 
@@ -453,6 +456,16 @@ priv fn want_pictures(mut s: State) {
     want_peek(mut s)
     if s.asked.len() >= 6 { return }
     let need: Vec<(str, str, u64)> = []
+    if s.finder && !s.picker.files.is_empty() && !s.picker.waiting {
+        // A page has up to nine rows. Start at the keyboard selection and
+        // include its neighbours so even short, resized pages have icons.
+        let apps = suggestions(s)
+        for offset in 0..9u64 {
+            let next = s.ask_at + offset
+            if next < apps.len() && apps[next].msg is .UseApp(path) { need.push(("A:$path", path.clone(), 64)) }
+            if offset > 0 && offset <= s.ask_at && s.ask_at - offset < apps.len() && apps[s.ask_at - offset].msg is .UseApp(path) { need.push(("A:$path", path.clone(), 64)) }
+        }
+    }
     if s.picks == 1 {
         let e = s.items[s.rows[chosen(s)]].clone()
         let path = std.path.join(s.path, e.name)
@@ -567,6 +580,11 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             let list = suggestions(s)
             if !s.picker.files.is_empty() {
                 if i < list.len() && list[i].msg is .UseApp(p) { use_app(mut s, p) }
+            } else if i < list.len() && list[i].msg is .OpenWith {
+                // This command replaces the palette in place. Sending focus to
+                // the browser first would swallow the next filter keystrokes.
+                choose_app(mut s)
+                cmds.focus(ask_id())
             } else {
                 s.finder = false
                 s.refocus = true

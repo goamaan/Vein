@@ -14,20 +14,21 @@ app:
 	codesign --force --sign "$(SIGN)" dist/Vein.app
 	codesign --verify --strict dist/Vein.app
 
-.PHONY: ci-package ci-native ci-language budget-driver
-check: rules e2e budgets host-check ci-language
-
-ci-native: e2e host-check
+check: ci-language e2e budgets host-check
 
 ci-language: rules
-	blood test
-	blood check
 	blood lint src/*.blood
+	blood check
+	blood test
 
 # Keep the edit and run loop fast. CI, make app and release use full LTO.
 run: RELEASE_FLAGS := --release
 run: app
 	open dist/Vein.app
+
+.PHONY: ci-language ci-source ci-package budget-driver
+# Language checks use the root store. Each native driver builds in its own tree.
+ci-source: ci-language e2e host-check
 
 # Run smoke only after both budget passes, even with -j2.
 ci-package: budgets

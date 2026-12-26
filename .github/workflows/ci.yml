@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [ci-package, ci-native, ci-language]
+        target: [ci-package, ci-source]
     name: ${{ matrix.target }}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-15

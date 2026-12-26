@@ -1,6 +1,6 @@
 # Scripted journeys
 
-Run `make check smoke` locally. CI splits the same commands across three Macs. Use `make -j2 ci-package` for the app, budgets and smoke, `make -j2 ci-native` for the scripted journeys and native host, or `make -j2 ci-language` for repository rules, tests, type checking and lint. Use `make e2e` for just the journeys, or `make replay SCRIPT=tests/browse.vein OUT=dist/captures` for one. Scripts are trusted test code. Use synthetic data only.
+Run `make check` and `make smoke` locally, as CI does. Use `make e2e` for just the journeys, or `make replay SCRIPT=tests/browse.vein OUT=dist/captures` for one. Scripts are trusted test code. Use synthetic data only.
 
 The separate Blood driver replaces the native entry point in a disposable build tree. It dispatches real UI input, renders with OutlineText and drains Vein’s reader, search, size and file operation queues synchronously. The clipboard is private to the scene and state. Helpers are logged instead of launched. Thumbnails are blank and there is no volume watcher. Each script starts in Work inside a fresh temporary home with its own Trash. The app bundle gets a separate test with the native host and Metal.
 
@@ -13,6 +13,10 @@ The separate Blood driver replaces the native entry point in a disposable build 
 - `button NAME` answers a question about a name that is taken. `hold NAME` presses the same button with the mouse, and `let-go` lets go of it, so a script can do something in between. See `held.vein`.
 - Use `stall PATH`, `release PATH`, and `refuse PATH` for slow and inaccessible folders. `expect opening`, `expect refused` (`expect refused again` after a retry), `expect says TEXT` and `expect quit` check what Vein does about them. The examples exercise the assertions. Encode spaces in file assertion paths as %20.
 - In a local replay, `shot NAME` saves a Metal PNG and `dump NAME` saves JSON with node count and row names. The external requests go to helpers.log.
+
+## Parallel CI
+
+CI splits `make check smoke` across two Macs. Run `make -j2 ci-package` for the app, both budget passes and smoke. Run `make -j2 ci-source` for the repository rules, language checks, scripted journeys and native host. Only the app and budget harness builds overlap on the first Mac. Both must finish before measurement begins.
 
 # Budgets
 

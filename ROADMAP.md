@@ -22,7 +22,7 @@ The order reflects how often we expect a feature to help, the time it saves and 
 | --- | --- | --- | --- | --- |
 | 1 | Edit permissions | Frequent for some workflows | Keep existing organization and access settings | Large, including undo and conflict handling |
 | 2 | Light appearance and more keyboard settings | Daily for people who need them | Make the window comfortable to use | Medium |
-| 3 | Rename presets | Occasional | Save repetitive work and verify file contents | Medium to large |
+| 3 | Rename presets | Occasional | Save repetitive work | Medium |
 | 4 | Organize into folders with a preview of every move | Occasional | Sort a backlog in one pass | Large |
 
 Sorting by kind will stay local. Any future AI naming help would be optional and show exactly what would be shared.

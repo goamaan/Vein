@@ -291,3 +291,18 @@ test "a held Get Info click cannot open permissions for the replacement" {
     pane_input(mut s, mut scene, .Up { x, y })
     assert !editing_access(s)
 }
+
+test "a permission change records its selection and never reselects over a newer click" {
+    assert aimed(.EditPermissions) && !harmless(.EditPermissions)
+    let s = sample(2)
+    pick(mut s, 1, false, false)
+    change(mut s, .EditPermissions)
+    hear(mut s, .AccessReady { serial: s.permissions.serial, result: AccessRead { access: Access { bits: 0x180 } } })
+    change(mut s, .TogglePermission(6))
+    change(mut s, .ApplyPermissions)
+    assert s.acting == 1 && s.act_hands.len() == 1 && s.act_hands[0] == s.hands
+    pick(mut s, 2, false, false)
+    hear(mut s, .Acted { out: Outcome { did: true, select: ["/demo/Work/file 0.txt"] } })
+    answer_with(mut s, "/demo/Work", s.items.clone(), .None)
+    assert s.acting == 0 && s.act_hands.is_empty() && selected(s) == ["/demo/Work/file 1.txt"]
+}

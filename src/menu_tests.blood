@@ -273,6 +273,10 @@ test "nothing is said to work that can't, and keys say why" {
     let s = plain(); change(mut s, .GoTo); change(mut s, .Finder); s.going_to = true
     pick(mut s, 1, false, false); change(mut s, .OpenWith)
     assert s.finder && !s.going_to
+    let s = plain(); pick(mut s, 1, false, false); s.going_to = true; show_tags(mut s)
+    assert s.finder && !s.going_to
+    let s = plain(); change(mut s, .GoTo); change(mut s, .Escape)
+    assert !s.finder && !s.going_to
 }
 
 test "choosing an item never types or deletes in a field" {
@@ -479,10 +483,19 @@ test "a new folder is named in the list, whatever view it was made from" {
         arrive(mut s, path, items, 0)
         assert s.renaming && s.view == (if mapped(view) { "List" } else { view })
     }
+    // Peek, opened while the folder was being read, makes room for the name.
+    let s = plain()
+    pick(mut s, 1, false, false)
+    change(mut s, .Peek)
+    let items = s.items.clone()
+    let path = s.path.clone()
+    s.naming = full(s, 0)
+    arrive(mut s, path, items, 0)
+    assert s.renaming && !s.peek
 }
 
 test "scrolling and pointing never touch the menus, and moving between files changes nothing in them" {
-    assert passes_by(.Wheel(4.0)) && passes_by(.Hover(2)) && passes_by(.Rested(1)) && !passes_by(.Trash) && !passes_by(.Poll)
+    assert passes_by(.Wheel(4.0)) && passes_by(.OtherWheel { dy: 4.0, height: 200.0 }) && passes_by(.Hover(2)) && passes_by(.Rested(1)) && !passes_by(.Trash) && !passes_by(.Poll)
     let s = sample(5)
     pick(mut s, 1, false, false)
     let before = facts_of(s)

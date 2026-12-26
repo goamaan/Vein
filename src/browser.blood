@@ -367,6 +367,8 @@ priv fn begin_edit(mut s: State, row: u64) {
     if row >= s.rows.len() || mapped(s.view) { return }
     let e = s.items[s.rows[row]].clone()
     let name = leaf(e.name)
+    // The name box is in the list, which Peek covers.
+    s.peek = false
     s.cursor = row
     s.renaming = true
     s.edit_focus = true
@@ -1058,7 +1060,7 @@ priv fn can_empty(s: State) -> bool { in_trash(s) && !s.locked && !(s.loading &&
 /// Asked before every message, so nothing is allocated for an ordinary folder.
 priv fn in_trash(s: State) -> bool { s.path.ends_with("/.Trash") && s.path == trash_dir(s.home) }
 /// The Trash, or a folder inside it.
-priv fn under_trash(s: State) -> bool { in_trash(s) || s.path.starts_with("${trash_dir(s.home)}/") }
+priv fn under_trash(s: State) -> bool { in_trash(s) || (s.path.contains("/.Trash/") && s.path.starts_with("${trash_dir(s.home)}/")) }
 /// Only what is directly in the Trash can be put back or deleted. A search also finds things inside it.
 priv fn can_settle(s: State) -> bool { in_trash(s) && s.picks > 0 && s.pick_deep == 0 }
 /// What is in the Trash can be looked at, put back or deleted. A new name or a copy would have nowhere to be put back to.
@@ -1627,7 +1629,7 @@ priv fn change(mut s: State, move msg: Msg) {
             if menu {}
             else if !s.doomed.is_empty() { s.doomed = []; s.doomed_ids = [] }
             else if !s.tangles.is_empty() { untangle(mut s) }
-            else if s.finder { s.finder = false; s.preferences = false; s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial } }
+            else if s.finder { s.finder = false; s.going_to = false; s.preferences = false; s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial } }
             else if s.many { s.many = false }
             else if s.renaming { s.renaming = false }
             else if s.peek { s.peek = false }

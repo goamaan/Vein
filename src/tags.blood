@@ -129,6 +129,7 @@ priv fn show_tags(mut s: State) {
     s.tag_id = s.items[s.rows[chosen(s)]].identity.clone()
     s.inspection = Inspection { serial: s.inspection.serial }
     s.peek = false
+    s.going_to = false
     s.finder = true
     s.ask = ""
     s.ask_at = 0

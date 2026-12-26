@@ -32,7 +32,7 @@ expect dimmed Duplicate
 expect dimmed Compress
 key F2
 settle
-expect says Things in the Trash can’t be changed. Put them back first.
+expect says Things in the Trash can’t be changed until they’re put back.
 key d c
 settle
 expect rows 1

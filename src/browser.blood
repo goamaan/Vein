@@ -173,6 +173,9 @@ priv struct State {
     edit_focus: bool = false
     /// A new folder that should open for naming once it is listed.
     naming: str = ""
+    /// What was clicked in Details while a name was typed, and the file it is for once the name is saved.
+    next: Option<Msg> = .None
+    next_path: str = ""
     clip: Vec<str> = []
     /// Which files those were, when Vein put them there.
     clip_ids: Vec<str> = []
@@ -1127,12 +1130,24 @@ priv fn can_empty(s: State) -> bool { in_trash(s) && !s.locked && !(s.loading &&
 priv fn in_trash(s: State) -> bool { s.path.ends_with("/.Trash") && s.path == trash_dir(s.home) }
 /// The Trash, or a folder inside it.
 priv fn under_trash(s: State) -> bool { in_trash(s) || (s.path.contains("/.Trash/") && s.path.starts_with("${trash_dir(s.home)}/")) }
+/// Something selected is in the Trash. A search from a folder above it finds things in there too.
+priv fn picked_trash(s: State) -> bool {
+    if s.picks == 0 { return false }
+    if under_trash(s) { return true }
+    if s.pick_deep == 0 { return false }
+    let bin = "${trash_dir(s.home)}/"
+    let here = if s.path == "/" { "/" } else { "${s.path}/" }
+    if !bin.starts_with(here) { return false }
+    for i in s.rows { if s.picked[i] && s.items[i].name.starts_with(bin[here.len()..]) { return true } }
+    false
+}
 /// Only what is directly in the Trash can be put back or deleted. A search also finds things inside it.
 priv fn can_settle(s: State) -> bool { in_trash(s) && s.picks > 0 && s.pick_deep == 0 }
 /// What is in the Trash can be looked at, put back or deleted. A new name or a copy would have nowhere to be put back to.
 priv fn kept(mut s: State) -> bool {
-    if s.picks > 0 && under_trash(s) { s.finder = false; say(mut s, "Things in the Trash can’t be changed. Put them back first.", false, false) }
-    under_trash(s)
+    let bin = picked_trash(s)
+    if bin { s.finder = false; say(mut s, "Things in the Trash can’t be changed until they’re put back.", false, false) }
+    bin
 }
 priv fn whole_trash(mut s: State) -> bool {
     if s.picks > 0 && under_trash(s) && !can_settle(s) { s.finder = false; say(mut s, "This is inside a folder in the Trash. Delete or put back the folder instead.", false, false) }
@@ -1179,6 +1194,29 @@ priv fn commit_edit(mut s: State) {
     let id = s.edit_id.clone()
     let name = s.edit.value.clone()
     if name != leaf(path) { act(mut s, .Rename { path: move path, id: move id, name: move name }); s.saving = s.acting }
+}
+
+/// Tags or Edit Permissions clicked while a name is typed. The name is saved first, and they need the file to have it.
+priv fn after_name(mut s: State, move msg: Msg) {
+    let busy = s.acting
+    commit_edit(mut s)
+    if s.acting == busy { change(mut s, move msg) }
+    // Behind a long copy, it would open out of nowhere much later.
+    else if busy > 0 { say(mut s, "Vein is finishing another change.", true, false) }
+    else { s.next = .Some(move msg) }
+}
+
+/// Opens it as soon as the file is listed under its new name. Anything else done meanwhile has ended it.
+priv fn open_next(mut s: State) {
+    if s.acting > 0 || s.loading { return }
+    let name = std.path.relative(s.path, s.next_path)
+    let row = for r in 0..s.rows.len() { let e = s.items[s.rows[r]]; if e.name == name && e.identity == s.edit_id { break r } } else { UNKNOWN }
+    // Search results come back one by one.
+    if row == UNKNOWN && s.seeking { return }
+    if std.mem.replace(mut s.next, .None) is .Some(msg) && row != UNKNOWN {
+        pick(mut s, row, false, false)
+        change(mut s, move msg)
+    }
 }
 
 /// Where a drop would land: a sidebar place, the folder under the pointer, or the open folder.
@@ -1353,10 +1391,15 @@ priv fn privacy_job(home: str, path: str, why: Unread) -> Job {
     Job.Launch { paths: ["x-apple.systempreferences:com.apple.preference.security?$page"], app: "" }
 }
 
+/// What comes by itself or many times a second, and leaves a menu open.
+priv fn keeps_menu(msg: Msg) -> bool {
+    msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_)
+}
+
 priv fn change(mut s: State, move msg: Msg) {
     if editing_access(s) && !permission_message(msg) { return }
     let previous = std.mem.replace(mut s.ask_list, .None)
-    let keep_menu = msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_)
+    let keep_menu = keeps_menu(msg)
     let menu = s.menu
     if !keep_menu { s.menu = false }
     // Carrying on in the window means it shouldn't close by itself later.
@@ -1691,7 +1734,7 @@ priv fn change(mut s: State, move msg: Msg) {
         .Terminal => { let dir = terminal_folder(s); s.outbox.push(.Launch { paths: [move dir], app: TERMINAL }) }
         .OpenWith => choose_app(mut s)
         .UseApp(p) => use_app(mut s, p)
-        .EditPermissions => edit_permissions(mut s)
+        .EditPermissions => if s.renaming { after_name(mut s, .EditPermissions) } else { edit_permissions(mut s) }
         .TogglePermission(bit) => toggle_permission(mut s, bit)
         .ApplyPermissions => apply_permissions(mut s)
         .Preferences => {
@@ -1702,7 +1745,7 @@ priv fn change(mut s: State, move msg: Msg) {
             s.preferences = true
         }
         .Option { key, value } => set_option(mut s, key, value)
-        .Tags => show_tags(mut s)
+        .Tags => if s.renaming { after_name(mut s, .Tags) } else { show_tags(mut s) }
         .Tag(value) => toggle_tag(mut s, value)
         .Duplicates => start_duplicates(mut s)
         .ShowDuplicates => show_duplicates(mut s)
@@ -1808,7 +1851,7 @@ priv fn commands(s: State) -> Vec<Choice> {
         list.push(Choice { title: "Quick Look", note: "⌥Space", icon: "play.rectangle", msg: .Preview })
         let one = s.items[s.rows[chosen(s)]].found
         if one { list.push(Choice { title: "Show in Its Folder", note: "", icon: "folder", msg: .Enclose }) }
-        let alive = !under_trash(s)
+        let alive = !picked_trash(s)
         if alive && can_rename(s) { list.push(Choice { title: if s.picks == 1 { "Rename" } else { "Rename ${count_of(s.picks)}…" }, note: if return_renames(s) { "Return" } else { "F2" }, icon: "pencil", msg: .Rename }) }
         if alive { list.push(Choice { title: "Duplicate", note: "⌘D", icon: "plus.square.on.square", msg: .Duplicate }) }
         list.push(Choice { title: "Copy", note: "⌘C", icon: "doc.on.doc", msg: .Copy })
@@ -1817,7 +1860,7 @@ priv fn commands(s: State) -> Vec<Choice> {
         if can_settle(s) {
             list.push(Choice { title: "Put Back", note: "", icon: "arrow.uturn.backward", msg: .PutBack })
             list.push(Choice { title: "Delete Forever…", note: "⌘⌫", icon: "trash.slash", msg: .Delete })
-        } else if alive { list.push(Choice { title: "Move to Trash", note: "⌘⌫", icon: "trash", msg: .Trash }) }
+        } else if !under_trash(s) { list.push(Choice { title: "Move to Trash", note: "⌘⌫", icon: "trash", msg: .Trash }) }
     }
     if can_empty(s) { list.push(Choice { title: "Empty Trash…", note: "", icon: "trash.slash", msg: .EmptyTrash }) }
     if !s.clip.is_empty() { list.push(Choice { title: "Paste ${count_of(s.clip.len())}", note: "⌘V", icon: "doc.on.clipboard", msg: .Paste(false) }) }

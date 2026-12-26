@@ -62,11 +62,11 @@ priv fn facts_of(s: State) -> Facts {
     if !free { return Facts { pin_here: favorite_target(s) == s.path, holding: alone, peek: s.peek, tabs: s.tabs.len() > 1, details: s.details, trash: in_trash(s), picks: s.picks } }
     // While a name is being typed, the item it belongs to is spoken for.
     let pick = s.picks > 0 && !s.renaming
-    let alive = !under_trash(s)
+    let alive = !picked_trash(s)
     let pin = favorite_target(s)
     Facts {
         free, pick, alive, picks: s.picks, open: pick && can_open(s), apps: pick && can_choose_app(s), rename: pick && alive && can_rename(s)
-        make: can_make_folder(s) && !leaving(s), here: !s.path.is_empty(), trash: in_trash(s), bin: alive || can_settle(s), settle: can_settle(s), empty: can_empty(s), peek: s.peek, details: s.details, tabs: s.tabs.len() > 1
+        make: can_make_folder(s) && !leaving(s), here: !s.path.is_empty(), trash: in_trash(s), bin: !under_trash(s) || can_settle(s), settle: can_settle(s), empty: can_empty(s), peek: s.peek, details: s.details, tabs: s.tabs.len() > 1
         pin: !s.renaming && can_pin(s, pin), pin_here: pin == s.path, back: !s.back.is_empty(), forward: !s.forward.is_empty(), up: !s.path.is_empty() && s.path != "/"
     }
 }

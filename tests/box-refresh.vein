@@ -1,0 +1,24 @@
+# A selection box is made smaller while Vein's own duplicate is being listed. Only what is selected at the end goes to the Trash.
+file a.txt a
+file b.txt b
+file c.txt c
+file d.txt d
+file e.txt e
+settle
+key Home
+stall .
+move 700 400
+key d c
+down 700 400
+move 500 100
+frames 8
+move 500 212
+frames 2
+up 500 212
+expect selected e.txt
+release .
+settle
+key Delete c
+settle
+expect absent e.txt
+expect file b.txt b

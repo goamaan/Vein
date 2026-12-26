@@ -133,7 +133,7 @@ priv fn show_tags(mut s: State) {
     s.ask = ""
     s.ask_at = 0
     s.ask_on = ""
-    s.ask_look = .None
+    s.ask_look = false
     s.ask_wait = 0
 }
 

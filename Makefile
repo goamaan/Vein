@@ -1,23 +1,26 @@
-.PHONY: budgets rules app check run smoke release e2e replay driver
+.PHONY: host-check budgets rules app check run smoke release e2e replay driver
 
 # macOS ties permissions such as Full Disk Access to the signature. "-" changes with every build, so
 # they have to be granted again. To keep them: make app SIGN="Apple Development"
 SIGN ?= -
+RELEASE_FLAGS := --release --opt 2 --lto full
 
 app:
 	mkdir -p dist/Vein.app/Contents/MacOS dist/Vein.app/Contents/Resources
 	cp assets/Vein.icns dist/Vein.app/Contents/Resources/
 	plutil -lint Info.plist
 	cp Info.plist dist/Vein.app/Contents/
-	blood build --release -o dist/Vein.app/Contents/MacOS/Vein
+	blood build $(RELEASE_FLAGS) -o dist/Vein.app/Contents/MacOS/Vein
 	codesign --force --sign "$(SIGN)" dist/Vein.app
 	codesign --verify --strict dist/Vein.app
 
-check: rules e2e budgets
+check: rules e2e budgets host-check
 	blood test
 	blood check
 	blood lint src/*.blood
 
+# Keep the edit and run loop fast. CI, make app and release use full LTO.
+run: RELEASE_FLAGS := --release
 run: app
 	open dist/Vein.app
 
@@ -42,10 +45,14 @@ rules:
 	bash scripts/check-tree.sh
 
 budgets: app
-	bash scripts/build-check.sh budgets --release
+	bash scripts/build-check.sh budgets $(RELEASE_FLAGS)
 	dist/budgets/run
 	@echo "Repeat with a fresh process and filesystem fixture"
 	dist/budgets/run
+
+host-check:
+	bash scripts/build-check.sh host $(RELEASE_FLAGS)
+	dist/host/run
 
 .PHONY: release-plan release-prepare release-stage release-publish release-dry-run
 release-plan release-prepare release-stage release-publish release-dry-run:

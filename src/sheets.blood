@@ -24,7 +24,7 @@ priv fn clash_side(s: State, mut v: ui.View<Msg>, key: str, title: str, path: st
                     return
                 }
             }
-            v.system_symbol("icon", icon_of(kind), 44.0, 36.0, 1, .Color { color: rgb(if kind == "Folder" { RED } else { 0x857b7c }) })
+            v.system_symbol("icon", icon_of(kind), 44.0, 36.0, 1, .Color { color: rgb(if kind == "Folder" { RED } else { FILE }) })
         }
         v.col("facts", ui.Box { gap: 3.0 }) { mut v =>
             v.text("title", title, ink(mut v, SOFT, CAPTION, ui.FACE_SEMIBOLD))
@@ -131,7 +131,7 @@ priv fn progress(s: State, mut v: ui.View<Msg>) {
                     let first = if f.total > 0 { "${s.doing} ${size_text(f.done)} of ${size_text(f.total)}" } else if f.items > 0 { "${s.doing} ${grouped(f.items)} items" } else { "${s.doing}…" }
                     v.text_box("first", first, .Fill, .Fixed(17.0), ink(mut v, 0xffffff, BODY, ui.FACE_MEDIUM))
                     let rest = pace(f)
-                    if !rest.is_empty() { v.text_box("second", rest, .Fill, .Fixed(14.0), v.style(ui.Style { font: ui.Font.sized(CAPTION, ui.FACE_REGULAR), color: .Some(rgb(0xffffff).with_alpha(0.72)) })) }
+                    if !rest.is_empty() { v.text_box("second", rest, .Fill, .Fixed(14.0), v.style(ui.Style { font: ui.Font.sized(CAPTION, ui.FACE_REGULAR), color: .Some(rgb(0xffffff)) })) }
                 }
                 if s.doing == "Copying" || s.doing == "Moving" {
                     v.row("stop", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: v.style(ui.Style { corners: .Circle, bg: .Some(rgb(0x000000).with_alpha(0.32)), hover_bg: .Some(rgb(0x000000).with_alpha(0.6)) }) }) { mut v => symbol(mut v, "x", "xmark", 11.0, 0xffffff) }
@@ -154,14 +154,17 @@ priv fn pace(f: Flow) -> str {
 
 priv fn ripple(y: f32, t: f32) -> f32 { 4.5 * (y * 5.0 + t * 4.2).sin() + 2.5 * (y * 11.0 - t * 6.1).sin() }
 
+/// Dark to bright. White words sit on all of it, so the brightest is as bright as it can be.
+priv const LIQUID: [u32; 4] = [0x5b0f1d, 0xa8192e, 0xc9283e, 0xd3374d]
+
 priv fn liquid(mut c: ui.canvas.Ctx, w: f32, h: f32, level: f32, loose: bool, t: f32) {
     let bands: u64 = 20
     // With nothing to measure against, the liquid rocks back and forth.
     let front = if loose { w * (0.5 + 0.32 * (t * 1.3).sin()) } else { w * level }
     let swell: f32 = if level > 0.985 { 0.0 } else { 1.0 }
-    let dark = rgb(0x5b0f1d)
-    let body = rgb(0xb81c33)
-    let hot = rgb(0xff4d62)
+    let dark = rgb(LIQUID[0])
+    let body = rgb(LIQUID[1])
+    let hot = rgb(LIQUID[2])
     for k in 0..bands {
         let y0 = k.to_f32() * h / bands.to_f32()
         let y1 = (k + 1).to_f32() * h / bands.to_f32()
@@ -173,14 +176,14 @@ priv fn liquid(mut c: ui.canvas.Ctx, w: f32, h: f32, level: f32, loose: bool, t:
         c.tri(ui.canvas.Pt.new(mid_a, y0), ui.canvas.Pt.new(mid_b, y1), ui.canvas.Pt.new(0.0, y1), body, body, dark, 0)
         c.tri(ui.canvas.Pt.new(mid_a, y0), ui.canvas.Pt.new(a, y0), ui.canvas.Pt.new(mid_b, y1), body, hot, body, 0)
         c.tri(ui.canvas.Pt.new(a, y0), ui.canvas.Pt.new(b, y1), ui.canvas.Pt.new(mid_b, y1), hot, hot, body, 0)
-        c.line(ui.canvas.Pt.new(a, y0), ui.canvas.Pt.new(b, y1), ui.canvas.StrokeStyle { width: 2.0, ..ui.canvas.StrokeStyle.plain(rgb(0xffa3ae)) })
+        c.line(ui.canvas.Pt.new(a, y0), ui.canvas.Pt.new(b, y1), ui.canvas.StrokeStyle { width: 2.0, ..ui.canvas.StrokeStyle.plain(rgb(LIQUID[3])) })
         c.line(ui.canvas.Pt.new(a, y0), ui.canvas.Pt.new(b, y1), ui.canvas.StrokeStyle { width: 14.0, ..ui.canvas.StrokeStyle.plain(rgb(RED).with_alpha(0.10)) })
     }
     for n in 0..5u64 {
         let k = n.to_f32()
         let age = (t * (0.35 + k * 0.07) + k * 0.23) % 1.0
         let x = front * (0.15 + 0.17 * k)
-        if front > 40.0 { c.arc(ui.canvas.Pt.new(x + 4.0 * (t * 2.0 + k).sin(), h * (1.05 - 1.1 * age)), 1.4 + k * 0.4, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 1.0, ..ui.canvas.StrokeStyle.plain(rgb(0xffb8c0).with_alpha(0.5 * (1.0 - age))) }) }
+        if front > 40.0 { c.arc(ui.canvas.Pt.new(x + 4.0 * (t * 2.0 + k).sin(), h * (1.05 - 1.1 * age)), 1.4 + k * 0.4, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 1.0, ..ui.canvas.StrokeStyle.plain(rgb(LIQUID[3]).with_alpha(0.8 * (1.0 - age))) }) }
     }
 }
 
@@ -284,7 +287,7 @@ priv fn peek(s: State, mut v: ui.View<Msg>, left: f32, top: f32) {
                 }
                 if !lines.is_empty() && ease > 0.6 {
                     v.scroll("text", ui.Box { h: .Fill, pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
-                        let number = v.style(ui.Style { font: ui.Font.sized(CAPTION, ui.FACE_MONO), color: .Some(rgb(0x5d5556)), text_align: .Some(.Right) })
+                        let number = v.style(ui.Style { font: ui.Font.sized(CAPTION, ui.FACE_MONO), color: .Some(rgb(FAINT)), text_align: .Some(.Right) })
                         let words = ink(mut v, 0xe6dfdf, DETAIL, ui.FACE_MONO)
                         for i in 0..lines.len() {
                             v.row_ix(i, ui.Box { h: .Fixed(18.0), align: .Center, gap: 14.0 }) { mut v =>
@@ -295,12 +298,12 @@ priv fn peek(s: State, mut v: ui.View<Msg>, left: f32, top: f32) {
                     }
                     return
                 }
-                v.system_symbol("icon", icon_of(e.kind), 104.0, 88.0, 1, .Color { color: rgb(if e.folder { RED } else { 0x857b7c }).with_alpha(ease) })
+                v.system_symbol("icon", icon_of(e.kind), 104.0, 88.0, 1, .Color { color: rgb(if e.folder { RED } else { FILE }).with_alpha(ease) })
             }
         }
         if ease > 0.7 {
             v.col("about", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: to_y + h + 12.0 } }) { mut v =>
-                let bar = v.style(ui.Style { overlay: true, corners: .Capsule, bg: .Some(rgb(0x231e1f).with_alpha(0.92)), border: .Some(rgb(0x433a3b)), border_w: 1.0, opacity: (ease - 0.7) / 0.3 })
+                let bar = v.style(ui.Style { overlay: true, corners: .Capsule, bg: .Some(rgb(0x231e1f)), border: .Some(rgb(0x433a3b)), border_w: 1.0, opacity: (ease - 0.7) / 0.3 })
                 v.row("bar", ui.Box { w: .Hug, h: .Fixed(38.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 16.0, right: if s.holding { 16.0 } else { 5.0 } }, style: bar }) { mut v =>
                     if s.holding {
                         v.text("loading", "Loading preview…", ink(mut v, SOFT, BODY, ui.FACE_MEDIUM))

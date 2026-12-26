@@ -237,10 +237,11 @@ priv fn vein_labels(s: State, mut v: ui.View<Msg>, list: Vec<Node>, w: f32, h: f
             used.push(Tile { row: n.row, x, y, w: wide, h: tall })
             put += 1
             v.col_ix(put, pinned(x, y)) { mut v =>
+                // The rest go quiet while one is pointed at, but can still be read.
                 let faint = s.hover != UNKNOWN && !lit
-                let back = v.style(ui.Style { radius: 5.0, bg: .Some(rgb(CANVAS).with_alpha(if must { 0.96 } else { 0.86 })), opacity: shown * (if faint { 0.35 } else { 1.0 }) })
+                let back = v.style(ui.Style { radius: 5.0, bg: .Some(rgb(CANVAS)), opacity: shown })
                 v.col("tag", ui.Box { w: .Fixed(wide), h: .Fixed(tall), justify: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
-                    v.text_box("name", line, .Fill, .Fixed(if head { 16.0 } else { 15.0 }), ink(mut v, if lit { 0xffffff } else if head { INK } else { SOFT }, if head { DETAIL } else { CAPTION }, if head { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+                    v.text_box("name", line, .Fill, .Fixed(if head { 16.0 } else { 15.0 }), ink(mut v, if lit { 0xffffff } else if faint { FAINT } else if head { INK } else { SOFT }, if head { DETAIL } else { CAPTION }, if head { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
                     if head { v.text_box("size", size, .Fill, .Fixed(14.0), ink(mut v, if lit { RED_TEXT } else { FAINT }, CAPTION, ui.FACE_REGULAR)) }
                 }
                 if head { v.describe(ui.SELECTABLE | (if s.picked[s.rows[n.row]] { ui.SELECTED } else { 0 }), "${n.name}, $size") }

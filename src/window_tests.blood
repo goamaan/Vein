@@ -960,3 +960,33 @@ test "Finder location shortcuts and Add to Sidebar reach the browser" {
         assert s.going.path == paths[i]
     }
 }
+
+priv fn contrast(a: ui.Color, b: ui.Color) -> f32 {
+    let x = 0.2126 * a.r + 0.7152 * a.g + 0.0722 * a.b + 0.05
+    let y = 0.2126 * b.r + 0.7152 * b.g + 0.0722 * b.b + 0.05
+    std.num.max(x, y) / std.num.min(x, y)
+}
+
+test "words can be read on the liquid and on arriving files, all the way through" {
+    // Canvases and moving screens are left out of the contrast check in the journeys.
+    for color in LIQUID { assert contrast(rgb(color), rgb(0xffffff)) >= 4.5 }
+    for i in 0..21u64 {
+        let glow = i.to_f32() / 20.0
+        assert contrast(glowing(glow), on_glow(0xdcc6c9, glow)) >= 4.5
+        for symbol in [RED, 0xd9cccd] { assert contrast(glowing(glow), on_glow(symbol, glow)) >= 3.0 }
+    }
+}
+
+/// As the screen blends it, in linear light.
+priv fn under(c: u32) -> ui.Color {
+    let (a, b) = (rgb(c), rgb(RED))
+    ui.Color { r: a.r + (b.r - a.r) * BAND, g: a.g + (b.g - a.g) * BAND, b: a.b + (b.b - a.b) * BAND, a: 1.0 }
+}
+
+test "names and symbols can be read through the selection box" {
+    // The toolkit's contrast check doesn't count what is drawn on top.
+    for bg in [CANVAS, PICKED] {
+        for text in [FAINT, 0xdcc6c9, 0xffffff] { if bg == CANVAS || text != FAINT { assert contrast(under(bg), under(text)) >= 4.5 } }
+        assert contrast(under(bg), under(RED)) >= 3.0
+    }
+}

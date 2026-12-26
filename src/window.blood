@@ -233,7 +233,7 @@ priv fn heading(s: State, mut v: ui.View<Msg>, key: str, w: ui.Sizing, right: bo
     }
 }
 
-priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Columns, looks: [ui.StyleId], date: ui.StyleId, name_st: ui.StyleId, name_on: ui.StyleId, date_on: ui.StyleId) {
+priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Columns, looks: [ui.StyleId], date: ui.StyleId, name_st: ui.StyleId, name_on: ui.StyleId, date_on: ui.StyleId, glow: f32) {
     let i = s.rows[r]
     let e = s.items[i]
     let on = s.picked[i]
@@ -241,10 +241,11 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
     let above = on && r > 0 && s.picked[s.rows[r - 1]]
     let below = on && r + 1 < s.rows.len() && s.picked[s.rows[r + 1]]
     let new = on && s.fresh.len() > 0 && s.fresh.contains(e.name)
+    let warm: f32 = if new { glow } else { 0.0 }
     let look = if new { looks[7] } else if on { looks[2 + (if above { 1 } else { 0 }) + (if below { 2 } else { 0 })] } else if s.hover == r { looks[if s.dropping && e.folder { 6 } else { 1 }] } else { looks[0] }
     v.row_ix(r, ui.Box { h: .Fixed(ROW), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
         v.row("cell", ui.Box { h: .Fixed(ROW), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
-            v.system_symbol("icon", icon_of(e.kind), 20.0, 14.0, 1, .Color { color: rgb(if dim { FAINT } else if e.folder { RED } else if on { 0xd9cccd } else { 0x978e8f }) })
+            v.system_symbol("icon", icon_of(e.kind), 20.0, 14.0, 1, .Color { color: on_glow(if dim { FAINT } else if e.folder { RED } else if on { 0xd9cccd } else { 0x978e8f }, warm) })
             if s.renaming && is_edited(s, r) {
                 v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c))
             } else {
@@ -264,10 +265,10 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
                     }
                 } else { v.text_box("name", fit(mut v, display_name(title), room, font), .Fill, .Fixed(17.0), named_as) }
             }
-            let second = if on { date_on } else { date }
+            let second = if warm > 0.0 { v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(on_glow(0xdcc6c9, warm)) }) } else if on { date_on } else { date }
             if cols.date { v.text_box("date", date_text(e.modified, e.zone, s.today), .Fixed(DATE_W), .Fixed(16.0), second) }
             if cols.size {
-                v.text_box("size", if e.folder && e.bytes == UNKNOWN { if s.sizing { "…" } else { "—" } } else { size_text(e.bytes) }, .Fixed(SIZE_W), .Fixed(16.0), ink_right(mut v, if on { 0xdcc6c9 } else { SOFT }, DETAIL))
+                v.text_box("size", if e.folder && e.bytes == UNKNOWN { if s.sizing { "…" } else { "—" } } else { size_text(e.bytes) }, .Fixed(SIZE_W), .Fixed(16.0), v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(on_glow(if on { 0xdcc6c9 } else { SOFT }, warm)), text_align: .Some(.Right) }))
             }
             if cols.kind {
                 v.spacer("gutter", .Fixed(0.0), .Fixed(1.0))
@@ -387,7 +388,7 @@ priv fn table(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
             let x = std.num.min(s.band_x, s.band_x2)
             let y = std.num.min(s.band_y, s.band_y2) - top
             v.col("band", ui.Box { h: .Fill, pad: ui.Insets { left: std.num.max(x, 0.0), top: std.num.max(y, 0.0) } }) { mut v =>
-                v.rect("mark", ui.Box { w: .Fixed(std.num.max(s.band_x, s.band_x2) - std.num.max(x, 0.0)), h: .Fixed(std.num.max(s.band_y, s.band_y2) - top - std.num.max(y, 0.0)), style: v.style(ui.Style { bg: .Some(rgb(RED).with_alpha(0.12)), border: .Some(rgb(RED).with_alpha(0.6)), border_w: 1.0, radius: 3.0 }) })
+                v.rect("mark", ui.Box { w: .Fixed(std.num.max(s.band_x, s.band_x2) - std.num.max(x, 0.0)), h: .Fixed(std.num.max(s.band_y, s.band_y2) - top - std.num.max(y, 0.0)), style: v.style(ui.Style { bg: .Some(rgb(RED).with_alpha(BAND)), border: .Some(rgb(RED).with_alpha(0.7)), border_w: 1.0, radius: 3.0 }) })
             }
         }
         splash_view(s, mut v, width, page)
@@ -409,24 +410,28 @@ priv fn table(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
     v.on_input() { move e => list_input(s, move e) }
 }
 
+/// The selection box lies over the names it covers, so it stays thin enough to read them through.
+priv const BAND: f32 = 0.04
+
 /// Files that just arrived glow, then settle into an ordinary selection.
-priv fn arrival(s: State, mut v: ui.View<Msg>) -> ui.Color {
-    let glow = v.spring("arrival", if s.lit { 1.0 } else { 0.0 }, ui.motion.DRIFT)
-    ui.Color.mix_srgb(rgb(PICKED), rgb(RED), std.num.clamp(glow, 0.0, 1.0) * 0.75)
-}
+priv fn arrival(s: State, mut v: ui.View<Msg>) -> f32 { std.num.clamp(v.spring("arrival", if s.lit { 1.0 } else { 0.0 }, ui.motion.DRIFT), 0.0, 1.0) }
+priv fn glowing(glow: f32) -> ui.Color { ui.Color.mix_srgb(rgb(PICKED), rgb(RED), glow * 0.75) }
+/// What is written on the glow whitens with it, so it can be read all the way through.
+priv fn on_glow(color: u32, glow: f32) -> ui.Color { ui.Color.mix_srgb(rgb(color), rgb(0xffffff), glow) }
 
 priv fn rows(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32, cols: Columns) {
     let n = s.rows.len()
     let first = std.num.min((top / ROW).to_u64(), n)
     let end = std.num.min(first + (page / ROW).to_u64() + 2, n)
     let base = ui.Style { bg: .Some(rgb(PICKED)) }
+    let glow = arrival(s, mut v)
     // Neighbouring selected rows join into one block, rounded only at its ends.
     let looks: Vec<ui.StyleId> = [
         v.style(ui.Style { radius: 6.0 }), v.style(ui.Style { radius: 6.0, bg: .Some(rgb(HOVER)) })
         v.style(ui.Style { radius: 6.0, ..base }), v.style(ui.Style { radii: .Some(ui.CornerRadii { tl: 0.0, tr: 0.0, br: 6.0, bl: 6.0 }), ..base })
         v.style(ui.Style { radii: .Some(ui.CornerRadii { tl: 6.0, tr: 6.0, br: 0.0, bl: 0.0 }), ..base }), v.style(base)
         v.style(ui.Style { radius: 6.0, bg: .Some(rgb(PICKED_SIDE)), border: .Some(rgb(RED)), border_w: 1.0 })
-        v.style(ui.Style { radius: 6.0, bg: .Some(arrival(s, mut v)) })
+        v.style(ui.Style { radius: 6.0, bg: .Some(glowing(glow)) })
     ]
     let date = ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR)
     let date_on = ink(mut v, 0xdcc6c9, DETAIL, ui.FACE_REGULAR)
@@ -434,7 +439,7 @@ priv fn rows(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32, col
     let name_on = ink(mut v, 0xffffff, BODY, ui.FACE_REGULAR)
     let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * ROW - top, sticky: .None, count: n }
     v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
-        for r in first..end { file_row(s, mut v, r, width, cols, looks.view_of(), date, name_st, name_on, date_on) }
+        for r in first..end { file_row(s, mut v, r, width, cols, looks.view_of(), date, name_st, name_on, date_on, glow) }
     }
 }
 

@@ -207,3 +207,37 @@ key Enter
 settle
 expect says Added “Slow” to the sidebar
 expect shows xmark
+key Esc
+settle
+# Selecting by dragging a box, still held
+down 700 420
+move 260 90
+frames 2
+readable
+up 260 90
+settle
+key 2 co
+settle
+down 1000 500
+move 260 110
+frames 2
+readable
+up 260 110
+settle
+# Something that just arrived, without the fade that usually hides the brightest moment
+motion reduced
+key Home
+key d c
+frames 4
+expect shows Projects copy
+readable
+settle
+key 1 co
+settle
+key Home
+key d c
+frames 4
+expect shows Projects copy 2
+readable
+settle
+motion full

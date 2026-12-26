@@ -35,15 +35,7 @@ jobs:
           fetch-depth: 0
       - name: Verify the checked-out commit and tree
         run: python3 scripts/ci_tree.py
-      - name: Install pinned Blood
-        working-directory: ${{ runner.temp }}
-        run: |
-          archive=blood-0.0.22-macos-arm64.tar.gz
-          curl -fLsS --retry 3 "https://github.com/anomalyco/blood/releases/download/v0.0.22/$archive" -o "$archive"
-          echo "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4  $archive" | shasum -a 256 -c -
-          mkdir toolchain
-          tar -xzf "$archive" -C toolchain
-          echo "$PWD/toolchain" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/blood
       - run: blood pkg fetch
       - run: git diff --exit-code -- package.lock
       - run: make -j2 ${{ matrix.target }}

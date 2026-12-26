@@ -46,6 +46,7 @@ priv fn choose_app(mut s: State) {
     s.peek = false
     s.ask = ""
     s.ask_at = 0
+    s.ask_on = ""
     s.finder = true
 }
 

@@ -1,0 +1,57 @@
+# Move to Trash is typed in ⌘K, and the folder that arrives has nothing selected. Redo Move to Trash comes first then, and must not be done instead.
+dir Here
+dir Empty
+dir Other
+file Here/alpha.txt a
+file Other/precious.txt p
+settle
+key Home
+key Down
+key Down
+key Enter
+settle
+expect path Other
+key Home
+expect selected precious.txt
+key Back c
+settle
+expect absent Other/precious.txt
+key z c
+settle
+expect file Other/precious.txt p
+key Up c
+settle
+key Home
+key Down
+key Enter
+settle
+expect path Here
+key Home
+expect selected alpha.txt
+key t c
+settle
+key Up c
+settle
+key Home
+key Enter
+settle
+expect path Empty
+expect unselected
+key 1 c
+settle
+expect path Here
+expect selected alpha.txt
+stall Empty
+key 2 c
+frames 60
+expect selected alpha.txt
+key k c
+type Move to Trash
+frames 3
+release Empty
+settle
+key Enter
+settle
+expect says The selection changed just then, so nothing was done.
+expect file Other/precious.txt p
+expect file Here/alpha.txt a

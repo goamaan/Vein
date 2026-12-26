@@ -1,0 +1,78 @@
+# Move to Trash is typed in ⌘K over alpha.txt. The tab finishes opening before Return, and selects its own file.
+file alpha.txt a
+file beta.txt b
+settle
+key Home
+expect selected alpha.txt
+key t c
+settle
+key Home
+key Down
+expect selected beta.txt
+key 1 c
+settle
+expect selected alpha.txt
+stall .
+key 2 c
+frames 60
+expect selected alpha.txt
+key k c
+type Move to Trash
+frames 3
+release .
+settle
+key Enter
+settle
+expect file alpha.txt a
+expect file beta.txt b
+expect says The selection changed just then, so nothing was done.
+# Asked again, it is done, and undone.
+key k c
+type Move to Trash
+key Enter
+settle
+expect absent beta.txt
+expect file alpha.txt a
+key z c
+settle
+expect file beta.txt b
+expect file alpha.txt a
+# The same with the mouse.
+key 1 c
+settle
+key Home
+expect selected alpha.txt
+key 2 c
+settle
+key Home
+key Down
+expect selected beta.txt
+key 1 c
+settle
+expect selected alpha.txt
+stall .
+key 2 c
+frames 60
+key k c
+type Move to Trash
+frames 20
+release .
+settle
+move 560 176
+down 560 176
+up 560 176
+settle
+expect says The selection changed just then, so nothing was done.
+expect file alpha.txt a
+expect file beta.txt b
+key k c
+type Move to Trash
+frames 20
+move 560 176
+down 560 176
+up 560 176
+settle
+expect absent beta.txt
+key z c
+settle
+expect file beta.txt b

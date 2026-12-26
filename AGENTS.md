@@ -9,7 +9,7 @@ Vein is a fast, native macOS file browser. Write application and test code in Bl
 Run a council:
 
 - Before building: product direction, feature priority, UX flows, architecture, data formats, and anything hard to undo.
-- After building: every milestone, before it is merged. Fix what it finds and run a fresh round until all three reviewers have no blockers.
+- After building: every milestone, before it is merged. Fix what it finds and run a fresh round until all available reviewers have no blockers.
 - Before every release, and before loosening any budget or removing any check.
 - When stuck, or when two reasonable approaches disagree.
 
@@ -17,7 +17,7 @@ Skip it only for mechanical changes such as typos, or a fix that a council just 
 
 Each thread runs the councils for its own work. The lead thread runs those that cross threads. Council delegates are reviewers and must not launch another council. Reviews must not grow the scope.
 
-Give reviewers a pinned commit and the relevant check results. Use read-only review by default. Request a targeted reproduction when needed. Collect related fixes before starting a fresh three-provider round. If a provider reports a quota reset, coordinate retries with the lead, give the current release priority and review the latest commit once capacity returns. A failed request never counts as clearance.
+Give reviewers a pinned commit and the relevant check results. Use read-only review by default. Request a targeted reproduction when needed. Collect related fixes before starting a fresh round. An unavailable provider does not block a merge or release. Record “no score” and the reason in the PR, never substitute another provider, and require clearance from every available reviewer. A failed request never counts as clearance or resolves a blocker.
 
 ## Who does what
 
@@ -48,6 +48,7 @@ Give reviewers a pinned commit and the relevant check results. Use read-only rev
 - If `main` ever goes red, fixing it comes before everything else.
 - `main` must always be releasable. The lead decides when to release. The owner can call for or stop one at any time.
 - For each release, follow RELEASING.md. A successful manual `release-check` on the exact main release commit is required. Released builds are Developer ID signed, notarized and stapled, and tested as downloaded. Publishing needs the lead's explicit go for that exact version and checksum.
+- Only the owner may waive the hand check for a named version. Record the waiver and that the check was not performed in the version PR. All automated checks and publication approvals still apply.
 - Never put credentials in the repository, logs or chat.
 - The README may only claim what the app does.
 

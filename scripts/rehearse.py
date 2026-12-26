@@ -1,6 +1,7 @@
 """Offline transport for the release dry run. No live GitHub or signing fallback."""
 import copy
 import hashlib
+import json
 import re
 import os
 from pathlib import Path
@@ -95,7 +96,7 @@ def rehearse(flow, scenarios):
     source = Path.cwd()
     print("Offline rehearsal using a disposable Git repository and simulated CI, signing and draft storage.")
     for key in list(os.environ):
-        if key.startswith("GIT_"):
+        if key.startswith("GIT_") or key == "WAIVED_BY":
             del os.environ[key]
     os.environ.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_DATE="2001-01-01T00:00:00Z",
                       GIT_COMMITTER_DATE="2001-01-01T00:00:00Z")
@@ -146,8 +147,20 @@ def exercise(flow, host, case):
     server = copy.copy(host)
     server.remote = copy.deepcopy(host.remote)
     server.assets = dict(host.assets)
-    server.fault = case
     approval = os.environ.copy()
+    scenario = case
+    if case.startswith("waived-"):
+        case = case.removeprefix("waived-")
+        os.environ.update(MANUAL="waived", WAIVED_BY="owner")
+    server.fault = case
+    if case == "missing-owner":
+        os.environ.pop("WAIVED_BY")
+    if case == "empty-owner":
+        os.environ["WAIVED_BY"] = ""
+    if case == "wrong-owner":
+        os.environ["WAIVED_BY"] = "lead"
+    if case == "mixed":
+        os.environ["WAIVED_BY"] = "owner"
     if case == "owner":
         os.environ["MANUAL"] = "owner"
     if case == "approval":
@@ -194,15 +207,22 @@ def exercise(flow, host, case):
             except ConnectionError:
                 print("Resuming after lost response")
             flow.ship(server, "1", "0.1.0", "publish")
+            saved = json.loads((where / "approval.json").read_text())
+            flow.require(saved["manual"] == os.environ["MANUAL"] and
+                         saved.get("waived_by") == os.getenv("WAIVED_BY") and
+                         saved["tag_name"] == "v0.1.0" and saved["target_commitish"] == host.release_sha and
+                         saved["sha256"] == hashlib.sha256(host.assets[flow.ZIP]).hexdigest(),
+                         "approval record differs")
         else:
             flow.ship(server, "1", "0.1.0", "confirm")
-        print("confirmed", case)
+        print("confirmed", scenario)
     except flow.Refusal as error:
         if case == "normal":
             raise
-        print("refused", case, str(error))
+        print("refused", scenario, str(error))
     finally:
         provenance.write_bytes(record)
         os.environ.pop("OWNER_GO", None)
+        os.environ.pop("WAIVED_BY", None)
         os.environ.update(approval)
         Path("untracked").unlink(missing_ok=True)

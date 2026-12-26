@@ -791,6 +791,9 @@ priv fn arrive(mut s: State, path: str, move items: Vec<Entry>, stamp: i64) {
         s.fresh = Set.new()
         if s.known.len() > 0 { for e in mut items { if e.folder { if s.known.lookup(e.identity) is .Some(n) { e.bytes = n } } } }
     }
+    // Keep Tags on its original file until it closes. The new folder can
+    // start an identity-checked rename without taking the selection yet.
+    if !s.naming.is_empty() && !s.tag_path.is_empty() { s.want = picked_names(s) }
     // Whatever was clicked while the list was being read wins over what was selected before.
     if same && s.again && s.touched { s.want = picked_names(s); s.naming = "" }
     if split(s) && same && s.again && s.picks > 0 {
@@ -822,7 +825,10 @@ priv fn arrive(mut s: State, path: str, move items: Vec<Entry>, stamp: i64) {
     if !s.naming.is_empty() {
         let new = std.mem.replace(mut s.naming, "")
         let row = for r in 0..s.rows.len() { if full(s, s.rows[r]) == new { break r } } else { UNKNOWN }
-        if row != UNKNOWN { pick(mut s, row, false, false); begin_edit(mut s, row) }
+        if row != UNKNOWN {
+            if s.tag_path.is_empty() { pick(mut s, row, false, false) }
+            begin_edit(mut s, row)
+        }
     }
     look_deeper(mut s)
     if !same && s.dive.rising { aim_rise(mut s) }

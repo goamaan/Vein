@@ -1204,3 +1204,29 @@ test "preferences preserve a newer version and never obscure pending conflicts" 
     change(mut s, .Preferences)
     assert !s.preferences && s.many
 }
+
+test "a delayed rename waits for every sheet and the tag picker to close" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for overlay in ["Tags", "Rename", "Settings", "Conflict", "Delete"] {
+            let on = new_lines()
+            defer release_lines(move on)
+            let s = sample(2)
+            pick(mut s, 1, false, false)
+            change(mut s, .NewFolder)
+            if overlay == "Tags" { show_tags(mut s) }
+            hear(mut s, .Acted { out: Outcome { did: true, folder: "/demo/Work/New Folder", select: ["/demo/Work/New Folder"] } })
+            if overlay == "Rename" { s.many = true }
+            if overlay == "Settings" { s.preferences = true }
+            if overlay == "Conflict" { s.tangles = [Tangle { op: .MakeFolder { dir: "/demo/Work" }, list: [one_clash("/demo/Work/x", false)] }] }
+            if overlay == "Delete" { s.doomed = ["/demo/Work/x"] }
+            let items = made(s)
+            answer_with(mut s, "/demo/Work", items, .None)
+            let _ = run_update(mut s, .Faded, on)
+            if overlay == "Tags" { assert s.finder && tag_target_selected(s) }
+            assert s.renaming && s.edit_focus
+            let _ = run_update(mut s, .Escape, on)
+            assert s.renaming && !s.edit_focus && s.edit_path == "/demo/Work/New Folder"
+            assert selected(s) == ["/demo/Work/New Folder"]
+        }
+    }
+}

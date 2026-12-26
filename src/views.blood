@@ -74,7 +74,7 @@ priv fn grid(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32) {
                     v.col_ix(r, ui.Box { w: .Fixed(cell_w(width)), h: .Fixed(CELL_H), align: .Center, pad: ui.Insets.all(4.0) }) { mut v =>
                         v.col("cell", ui.Box { h: .Fixed(CELL_H - 8.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 8.0), style: look }) { mut v =>
                             picture(s, mut v, e, 108.0, 72.0, false, if e.folder { 46.0 } else { 38.0 }, on, dim, warm_at)
-                            if s.renaming && is_edited(s, r) { v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c)) }
+                            if s.renaming && is_edited(s, r) { name_box(s, mut v) }
                             else {
                                 let (one, two) = two_lines(mut v, display_name(leaf(e.name)), cell_w(width) - 26.0, name_font)
                                 let look = centred(mut v, if dim { if on { 0xdcc6c9 } else { FAINT } } else if on { 0xffffff } else { INK }, DETAIL, warm_at)

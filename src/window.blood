@@ -129,43 +129,68 @@ priv fn crumbs(s: State, mut v: ui.View<Msg>, room: f32) {
     }
 }
 
-priv fn view_tab(s: State, mut v: ui.View<Msg>, view: str, label: str, icon: str) {
+priv fn view_tab(s: State, mut v: ui.View<Msg>, view: str, label: str) {
     let on = s.view == view
     let style = v.style(ui.Style { radius: 5.0, bg: .Some(if on { rgb(0x383132) } else { ui.Color.clear() }), hover_bg: .Some(rgb(if on { 0x383132 } else { RAISED })), animate: true })
     v.row(view, ui.Box { w: .Fixed(28.0), h: .Fixed(24.0), align: .Center, justify: .Center, style }) { mut v =>
-        symbol(mut v, "icon", icon, 12.0, if on { INK } else { FAINT })
+        symbol(mut v, "icon", view_icon(view), 12.0, if on { INK } else { FAINT })
     }
     v.on_click(.View(view.clone()))
     v.describe(0, label)
 }
 
+/// What fits in the row of buttons at the top of the window.
+@derive(Copy)
+priv struct Tools { show_rail: bool, free: f32, search: f32, side: bool, folder: bool, roomy: bool }
+priv fn tools_of(s: State, wide: f32, width: f32, rail: bool) -> Tools {
+    // The window buttons take room from everything else, and so does the button that brings the sidebar back.
+    let show_rail = !rail && wide >= (if split(s) { 700.0 } else { 640.0 })
+    let free = width - (if rail { 0.0 } else if show_rail { 102.0 } else { 72.0 }) - 30.0
+    let roomy = free >= 540.0 && !split(s)
+    // In the narrowest windows the folder's name needs the room more than New Folder, which the menus have too.
+    Tools { show_rail, free, roomy, side: !split(s) || width >= 745.0, folder: free >= 405.0, search: if free > 620.0 { 220.0 } else if free >= 600.0 { 150.0 } else if free >= 430.0 { 120.0 } else { 104.0 } }
+}
+
+/// The one button for the views, where all four don't fit, and where the menu it opens starts.
+priv const VIEWS: f32 = 42.0
+priv fn views_at(s: State, wide: f32) -> f32 {
+    let rail = frame_of(s, wide, 0.0).rail
+    let t = tools_of(s, wide, if rail { wide - RAIL - 1.0 } else { wide }, rail)
+    wide - 12.0 - t.search - 10.0 - 30.0 - (if t.side { 30.0 } else { 0.0 }) - (if t.folder { 30.0 } else { 0.0 }) - 8.0 - VIEWS
+}
+
+priv fn view_icon(view: str) -> str { match view { "Grid" => "square.grid.2x2", "Sizes" => "square.split.2x2", "Veins" => "point.3.connected.trianglepath.dotted", _ => "list.bullet" } }
+
 priv fn toolbar(s: State, mut v: ui.View<Msg>, width: f32, rail: bool) {
     // The window buttons sit over this row when the sidebar is hidden.
     let inset: f32 = if rail { 12.0 } else { 84.0 }
-    // They take room from everything else, and so does the button that brings the sidebar back.
-    let show_rail = !rail && v.vp().w >= (if split(s) { 700.0 } else { 640.0 })
-    let free = width - (if rail { 0.0 } else if show_rail { 102.0 } else { 72.0 }) - 30.0
-    let search: f32 = if free > 620.0 { 220.0 } else if free >= 560.0 { 150.0 } else { 120.0 }
+    let Tools { show_rail, free, search, side, folder, roomy } = tools_of(s, v.vp().w, width, rail)
     v.row("tools", ui.Box { h: .Fixed(TOP), align: .Center, gap: 2.0, pad: ui.Insets { left: inset, right: 12.0 } }) { mut v =>
         if show_rail { tool(mut v, "Show Sidebar", "sidebar.left", true, .Rail) }
         tool(mut v, "Back", "chevron.left", !s.back.is_empty(), .Back)
         tool(mut v, "Forward", "chevron.right", !s.forward.is_empty(), .Forward)
         v.spacer("a", .Fixed(6.0), .Fixed(1.0))
-        let roomy = free > 600.0 && !split(s)
-        crumbs(s, mut v, free - 12.0 - search - 12.0 - 28.0 * 4.0 - 40.0 - (if roomy { 134.0 } else { 0.0 }))
+        crumbs(s, mut v, free - 12.0 - search - 12.0 - 28.0 * 4.0 - 40.0 - (if roomy { 134.0 } else { VIEWS + 10.0 }) + (if folder { 0.0 } else { 30.0 }) + (if side { 0.0 } else { 30.0 }))
         v.space()
         if roomy {
             v.row("views", ui.Box { w: .Fixed(122.0), h: .Fixed(28.0), align: .Center, gap: 2.0, pad: ui.Insets.all(2.0), style: v.style(ui.Style { radius: 7.0, bg: .Some(rgb(0x1d1a1b)) }) }) { mut v =>
-                view_tab(s, mut v, "List", "View as List", "list.bullet")
-                view_tab(s, mut v, "Grid", "View as Grid", "square.grid.2x2")
-                view_tab(s, mut v, "Sizes", "View by Size", "square.split.2x2")
-                view_tab(s, mut v, "Veins", "View as Veins", "point.3.connected.trianglepath.dotted")
+                view_tab(s, mut v, "List", "View as List")
+                view_tab(s, mut v, "Grid", "View as Grid")
+                view_tab(s, mut v, "Sizes", "View by Size")
+                view_tab(s, mut v, "Veins", "View as Veins")
             }
-            v.spacer("c", .Fixed(6.0), .Fixed(1.0))
+        } else {
+            v.row("view", ui.Box { w: .Fixed(VIEWS), h: .Fixed(28.0), align: .Center, justify: .Center, gap: 1.0, style: v.style(ui.Style { radius: 7.0, bg: .Some(rgb(0x1d1a1b)), hover_bg: .Some(rgb(RAISED)) }) }) { mut v =>
+                symbol(mut v, "icon", view_icon(s.view), 12.0, INK)
+                v.system_symbol("more", "chevron.down", 10.0, 8.0, 2, .Color { color: rgb(SOFT) })
+            }
+            v.on_click(.Views)
+            v.describe(0, "View: ${s.view}")
         }
+        v.spacer("c", .Fixed(6.0), .Fixed(1.0))
         split_button(s, mut v)
-        tool(mut v, "New Folder", "folder.badge.plus", can_make_folder(s), .NewFolder)
-        if !split(s) || width >= 745.0 { tool(mut v, if s.details { "Hide Details" } else { "Show Details" }, "sidebar.right", true, .Details) }
+        if folder { tool(mut v, "New Folder", "folder.badge.plus", can_make_folder(s), .NewFolder) }
+        if side { tool(mut v, if s.details { "Hide Details" } else { "Show Details" }, "sidebar.right", true, .Details) }
         v.spacer("b", .Fixed(6.0), .Fixed(1.0))
         let empty = s.query.is_empty()
         let box = v.style(ui.Style { bg: .Some(rgb(0x201c1d)), border: .Some(rgb(if empty { LINE } else { 0x6d2632 })), border_w: 1.0, radius: 7.0 })
@@ -180,7 +205,7 @@ priv fn toolbar(s: State, mut v: ui.View<Msg>, width: f32, rail: bool) {
                 v.row("still", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v => v.text_box("text", if empty { "Search" } else { s.query }, .Fill, .Fixed(16.0), field) }
                 v.on_click(.Find)
                 v.describe(0, "Search")
-            } else { v.field("filter", "Search", s.query, ui.FieldSpec { h: .Fixed(24.0), style: field }, |move q| .Query(move q)) }
+            } else { v.text_field("filter", "Search", s.search, ui.FieldSpec { h: .Fixed(24.0), style: field }, |move c| .Search(move c)) }
             if search >= 220.0 && !empty && !s.loading && !s.query.trim().is_empty() && complete_query(s) {
                 let saved = saved_index(s) != UNKNOWN
                 tool(mut v, if saved { "Remove Saved Search" } else { "Save Search" }, if saved { "bookmark.fill" } else { "bookmark" }, true, .RememberSearch)
@@ -244,6 +269,12 @@ priv fn heading(s: State, mut v: ui.View<Msg>, key: str, w: ui.Sizing, right: bo
     }
 }
 
+/// The name being typed. Tab saves it, as in Finder. A click elsewhere takes the keyboard from it only for a moment.
+priv fn name_box(s: State, mut v: ui.View<Msg>) {
+    v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c))
+    v.on_input() { move e => if e.kind is .Blur { .Send(.NameLeft) } else if e.kind is .Key { key: .Tab, .. } { .Send(.CommitEdit) } else { .Pass } }
+}
+
 priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Columns, looks: [ui.StyleId], date: ui.StyleId, name_st: ui.StyleId, name_on: ui.StyleId, date_on: ui.StyleId, glow: f32) {
     let i = s.rows[r]
     let e = s.items[i]
@@ -259,7 +290,7 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
             v.system_symbol("icon", icon_of(e.kind), 20.0, 14.0, 1, .Color { color: on_glow(if dim { FILE_CUT } else if e.folder { RED } else if on { 0xd9cccd } else { FILE }, warm) })
             let second = if warm > 0.0 { v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(on_glow(0xdcc6c9, warm)) }) } else if on { date_on } else { date }
             if s.renaming && is_edited(s, r) {
-                v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c))
+                name_box(s, mut v)
             } else {
                 let title = if e.found { leaf(e.name) } else { e.name.clone() }
                 let used: f32 = 16.0 + 16.0 + 28.0 + 8.0 + (if cols.date { DATE_W + 8.0 } else { 0.0 }) + (if cols.size { SIZE_W + 8.0 } else { 0.0 }) + (if cols.kind { KIND_W + 16.0 } else { 0.0 })
@@ -329,8 +360,10 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
         }
         .Leave => if s.dropping { .Send(.Outside) } else if s.hover == UNKNOWN { .Pass } else { .Send(.Hover(UNKNOWN)) }
         .Wheel { dy, .. } => .Send(.Wheel(dy))
-        .Text { text } => if s.renaming { .Pass } else { .Send(.Type { text: text.clone(), at: e.time_ns }) }
+        .Blur => if s.edit_away { .Send(.NameLeft) } else { .Pass }
+        .Text { text } => if s.edit_away { .Send(.NameText(text.clone())) } else if s.renaming { .Pass } else { .Send(.Type { text: text.clone(), at: e.time_ns }) }
         .Key { key, repeat } => {
+            if s.edit_away && (key is .Space || key is .Backspace || key is .Left || key is .Right) { return .Send(if key is .Space { Msg.NameText(" ") } else { Msg.NameLeft }) }
             if s.renaming { return .Pass }
             if split(s) && !m.cmd && !m.ctrl && !m.opt && !m.shift && !s.peek {
                 if key is .Tab { return if repeat { .Take } else { .Send(.SwitchPane) } }
@@ -623,13 +656,15 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
     if !s.menu { return }
     let items = s.menu_rows
     let vp = v.vp()
-    let tall = items.len().to_f32() * 28.0 + 12.0
+    let views = items.len() > 0 && items[0].msg is .View(_)
+    let closes = views && split(s)
+    let tall = items.len().to_f32() * 28.0 + 12.0 + (if closes { 26.0 } else { 0.0 })
     // As wide as its longest title, within reason, like any Mac menu.
     let room: f32 = 131.0
     for c in items { room = std.num.clamp(v.measure_text(c.title, ui.Font.sized(BODY, ui.FACE_REGULAR)) + 1.0, room, 227.0) }
-    let wide = room + 93.0
-    let x = std.num.max(std.num.min(s.menu_x, vp.w - wide - 8.0), 8.0)
-    let y = std.num.max(std.num.min(s.menu_y, vp.h - tall - 8.0), 8.0)
+    let wide = room + 93.0 + (if views { 20.0 } else { 0.0 })
+    let x = std.num.max(std.num.min(if views { views_at(s, vp.w) } else { s.menu_x }, vp.w - wide - 8.0), 8.0)
+    let y = std.num.max(std.num.min(if views { TOP - 6.0 } else { s.menu_y }, vp.h - tall - 8.0), 8.0)
     v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
         v.rect("shade", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
         v.on_click(.CloseMenu)
@@ -646,11 +681,15 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
                 for i in 0..items.len() {
                     v.row(row_id(s, items[i]), ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: hover }) { mut v =>
                         v.on_click(.MenuPick { name: row_id(s, items[i]), aim: s.menu_aim })
+                        let on = if items[i].msg is .View(view) { view == s.view } else { false }
+                        if on { v.describe(ui.SELECTED, items[i].title); v.system_symbol("on", "checkmark", 14.0, 10.0, 2, .Color { color: rgb(INK) }) }
+                        else if views { v.spacer("on", .Fixed(14.0), .Fixed(1.0)) }
                         symbol(mut v, "icon", items[i].icon, 12.0, SOFT)
                         v.text_box("title", fit(mut v, items[i].title, room, ui.Font.sized(BODY, ui.FACE_REGULAR)), .Fill, .Fixed(17.0), ink(mut v, INK, BODY, ui.FACE_REGULAR))
                         v.text("key", items[i].note, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
                     }
                 }
+                if closes { v.row("closes", ui.Box { h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => v.text("note", "Other views close Split View.", ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR)) } }
             }
         }
     }

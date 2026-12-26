@@ -1,0 +1,51 @@
+# Where the four view buttons don't fit, one button opens a menu of them.
+file one.txt 1
+file two.txt 2
+dir Sub
+settle
+size 700 640
+settle
+down 438 26
+up 438 26
+settle
+expect shows View by Size
+item View as Grid
+settle
+expect no-menu
+key Home
+key End
+key F2
+settle
+type three
+# Opening it leaves a name being typed alone. Esc closes only the menu, and typing goes on.
+down 438 26
+up 438 26
+settle
+expect shows View by Size
+key Esc
+settle
+expect no-menu
+expect file two.txt 2
+type s
+# Choosing a view saves it.
+down 438 26
+up 438 26
+settle
+item View as List
+settle
+expect file threes.txt 2
+# In Split View as well, where it says what the others do.
+key \ c
+settle
+down 468 26
+up 468 26
+settle
+expect shows Other views close Split View.
+item View as List
+settle
+expect shows Move to Work
+down 468 26
+up 468 26
+settle
+item View as Grid
+settle

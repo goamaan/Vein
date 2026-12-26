@@ -169,8 +169,12 @@ priv struct State {
     edit_id: str = ""
     edit_row: u64 = 0
     edit: ui.TextField = ui.TextField {}
+    /// The search field. What is searched for is `query`.
+    search: ui.TextField = ui.TextField {}
     /// Set until the name field has the keyboard.
     edit_focus: bool = false
+    /// It has been scrolled out of the window, where nothing is drawn, so the list has the keyboard for it.
+    edit_away: bool = false
     /// A new folder that should open for naming once it is listed.
     naming: str = ""
     /// What was clicked in Details while a name was typed, and the file it is for once the name is saved.
@@ -218,6 +222,8 @@ priv struct State {
     menu: bool = false
     /// What the right-click menu was opened over.
     menu_aim: i64 = 0
+    /// What was in Peek when it closed by itself, because that file went away.
+    peek_aim: i64 = 0
     /// What the menu offered when it opened. It stays as it is until it closes, so nothing moves under the pointer.
     menu_rows: Vec<Choice> = []
     menu_x: f32 = 0.0
@@ -339,7 +345,7 @@ priv struct State {
 priv enum Msg {
     Split, CancelOther, RetryOther, OtherPrivacy, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
     EditPermissions, FocusPermission { serial: u64, waiting: bool }, TogglePermission(u64), ApplyPermissions
-    Preferences, Option { key: str, value: str }, Tags, Tag(str), Duplicates, ShowDuplicates, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
+    Preferences, Option { key: str, value: str }, Tags, Tag(str), Duplicates, ShowDuplicates, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Search(ui.FieldChange), Views, NameLeft, NameText(str), Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
     Drag { x: f32, y: f32 }, Release
@@ -384,6 +390,13 @@ priv fn chosen(s: State) -> u64 {
 
 /// Whether this row is the one being renamed.
 priv fn is_edited(s: State, row: u64) -> bool { s.renaming && row < s.rows.len() && s.items[s.rows[row]].identity == s.edit_id && full(s, s.rows[row]) == s.edit_path }
+
+/// Whether the line with the name being typed is among those drawn.
+priv fn name_drawn(s: State) -> bool {
+    let line = s.edit_row / lanes(s.view, s.wide)
+    let first = (s.top / line_h(s.view)).to_u64()
+    line >= first && line < first + (s.page / line_h(s.view)).to_u64() + 2
+}
 
 /// Follows the file being renamed when the list moves, or stops if it has gone, been replaced or been left behind.
 priv fn keep_editing(mut s: State) {
@@ -1168,15 +1181,17 @@ priv fn can_empty(s: State) -> bool { in_trash(s) && !s.locked && !(s.loading &&
 priv fn in_trash(s: State) -> bool { s.path.ends_with("/.Trash") && s.path == trash_dir(s.home) }
 /// The Trash, or a folder inside it.
 priv fn under_trash(s: State) -> bool { in_trash(s) || (s.path.contains("/.Trash/") && s.path.starts_with("${trash_dir(s.home)}/")) }
-/// Something selected is in the Trash. A search from a folder above it finds things in there too.
+/// Something selected is in the Trash, or is the Trash itself, which is listed with the hidden files. A search from a
+/// folder above it finds things in there too.
 priv fn picked_trash(s: State) -> bool {
     if s.picks == 0 { return false }
     if under_trash(s) { return true }
-    if s.pick_deep == 0 { return false }
+    if s.pick_deep == 0 && s.path != s.home { return false }
     let bin = "${trash_dir(s.home)}/"
     let here = if s.path == "/" { "/" } else { "${s.path}/" }
     if !bin.starts_with(here) { return false }
-    for i in s.rows { if s.picked[i] && s.items[i].name.starts_with(bin[here.len()..]) { return true } }
+    let part = bin[here.len()..]
+    for i in s.rows { if s.picked[i] && (s.items[i].name.starts_with(part) || (s.items[i].name.len() + 1 == part.len() && part.starts_with(s.items[i].name))) { return true } }
     false
 }
 /// Only what is directly in the Trash can be put back or deleted. A search also finds things inside it.
@@ -1184,7 +1199,10 @@ priv fn can_settle(s: State) -> bool { in_trash(s) && s.picks > 0 && s.pick_deep
 /// What is in the Trash can be looked at, put back or deleted. A new name or a copy would have nowhere to be put back to.
 priv fn kept(mut s: State) -> bool {
     let bin = picked_trash(s)
-    if bin { s.finder = false; say(mut s, "Things in the Trash can’t be changed until they’re put back.", false, false) }
+    if bin {
+        s.finder = false
+        say(mut s, if selected(s).contains(trash_dir(s.home)) { "The Trash itself can’t be changed." } else { "Things in the Trash can’t be changed until they’re put back." }, false, false)
+    }
     bin
 }
 priv fn whole_trash(mut s: State) -> bool {
@@ -1433,7 +1451,7 @@ priv fn privacy_job(home: str, path: str, why: Unread) -> Job {
 
 /// What comes by itself or many times a second, and leaves a menu open.
 priv fn keeps_menu(msg: Msg) -> bool {
-    msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_)
+    msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_) || msg is .NameLeft
 }
 
 priv fn change(mut s: State, move msg: Msg) {
@@ -1834,6 +1852,23 @@ priv fn change(mut s: State, move msg: Msg) {
             else { clear_picks(mut s); by_hand(mut s) }
         }
         .CloseMenu => s.refocus = true
+        // A name being typed stays as it is until a view is chosen.
+        .Views => {
+            s.menu = true
+            s.menu_aim = target(s)
+            s.menu_rows = []
+            for c in commands(s) { if c.msg is .View(_) { s.menu_rows.push(c.clone()) } }
+        }
+        // The name box has lost the keyboard to a click on something. Whatever that does comes next, and saves the name if
+        // it should. If it does nothing, typing goes on in the box, which may have been scrolled away.
+        .NameLeft => if s.renaming { s.refocus = true; show_row(mut s, s.edit_row) }
+        // Typed while its line is scrolled away.
+        .NameText(text) => if s.renaming {
+            show_row(mut s, s.edit_row)
+            let end = s.edit.selection.end()
+            s.edit.select(end, end)
+            let _ = s.edit.commit(text, 0)
+        }
         .TabNew => {
             let path = s.path.clone()
             stash_tab(mut s)

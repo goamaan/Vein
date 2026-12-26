@@ -24,7 +24,7 @@ priv fn clash_side(s: State, mut v: ui.View<Msg>, key: str, title: str, path: st
                     return
                 }
             }
-            v.system_symbol("icon", icon_of(kind), 44.0, 36.0, 1, .Color { color: rgb(if kind == "Folder" { RED } else { 0x857b7c }) })
+            v.system_symbol("icon", icon_of(kind), 44.0, 36.0, 1, .Color { color: rgb(if kind == "Folder" { RED } else { FILE }) })
         }
         v.col("facts", ui.Box { gap: 3.0 }) { mut v =>
             v.text("title", title, ink(mut v, SOFT, CAPTION, ui.FACE_SEMIBOLD))
@@ -297,7 +297,7 @@ priv fn peek(s: State, mut v: ui.View<Msg>, left: f32, top: f32) {
                     }
                     return
                 }
-                v.system_symbol("icon", icon_of(e.kind), 104.0, 88.0, 1, .Color { color: rgb(if e.folder { RED } else { 0x857b7c }).with_alpha(ease) })
+                v.system_symbol("icon", icon_of(e.kind), 104.0, 88.0, 1, .Color { color: rgb(if e.folder { RED } else { FILE }).with_alpha(ease) })
             }
         }
         if ease > 0.7 {

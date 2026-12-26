@@ -7,8 +7,51 @@ priv fn dump(scene: ui.Scene<Msg>, s: State, path: str) needs { std.sys.Fs } fai
     std.sys.write_text(path, "{\"nodes\":${scene.node_count()},\"rows\":${std.json.encode(names)}}\n")?
 }
 
+/// Problems on a screen at rest. Text must reach 4.5:1 and symbols 3:1 against what is really behind them.
+/// Moving screens are skipped, because fades are meant to pass through low contrast.
 priv fn check(scene: ui.Scene<Msg>, s: State, name: str) -> Vec<str> {
     if scene.node_count() == 0 { return ["$name drew no controls"] }
     if s.picks > s.rows.len() { return ["$name selected more items than are visible"] }
-    []
+    if scene.wants_frame_now() { [] } else { too_faint(scene, name) }
 }
+
+/// Text and symbols too close in colour to what is behind them. Backgrounds the toolkit can't work out, such as
+/// the gradient behind Veins, are left out.
+priv fn too_faint(scene: ui.Scene<Msg>, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let found: Vec<ui.LayoutFinding> = []
+    ui.lint_contrast(scene, ui.ContrastConfig {}, mut found)
+    for f in found {
+        let i = f.node.to_u64()
+        out.push("LOW $name: \"${words_at(scene, i)}\" is ${f.measured}:1, needs ${f.limit}:1, alpha ${scene.slab.shown.alpha[i]}")
+    }
+    out
+}
+
+/// What a control says, or the name of its symbol.
+priv fn words_at(scene: ui.Scene<Msg>, i: u64) -> str {
+    let d = scene.slab.v.decl
+    let at = d.text_at[i].to_u64()
+    std.text.from_utf8_slice(d.bytes.view_of()[at..at + d.text_len[i].to_u64()]) ?? ""
+}
+
+/// Empty if some control on screen says exactly this. Otherwise everything that is on screen, so a script that
+/// missed the surface it meant to reach fails and says where it is instead.
+priv fn shows(scene: ui.Scene<Msg>, words: str) -> Vec<str> {
+    let seen: Vec<str> = []
+    for i in 0..scene.node_count() {
+        if !(scene.slab.shown.alpha[i] > 0.5) || hidden_at(scene, i) { continue }
+        let here = words_at(scene, i)
+        if here == words { return [] }
+        if !here.is_empty() { seen.push(move here) }
+    }
+    ["Looking for \"$words\" among: ${std.text.join(seen, " | ")}"]
+}
+
+/// Scrolled or cut off entirely, however solid it would be.
+priv fn hidden_at(scene: ui.Scene<Msg>, i: u64) -> bool {
+    let r = scene.slab.shown.presented[i]
+    let c = ui.engine.safe_clip(scene.slab.shown.clip[i])
+    !meets(r, ui.Rect.new(0.0, 0.0, scene.slab.v.vw, scene.slab.v.vh)) || (!ui.engine.is_no_clip(c) && !meets(r, c))
+}
+priv fn meets(a: ui.Rect, b: ui.Rect) -> bool { a.x + a.w > b.x && a.x < b.x + b.w && a.y + a.h > b.y && a.y < b.y + b.h }

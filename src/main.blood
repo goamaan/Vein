@@ -493,13 +493,20 @@ priv fn on_screen(s: State) -> Vec<(str, str, u64)> {
     }
     if s.view == "Grid" {
         let across = lanes(s.view, s.wide)
-        let first = (s.top / CELL_H).to_u64() * across
-        for r in first..std.num.min(first + ((s.page / CELL_H).to_u64() + 2) * across, s.rows.len()) {
-            let e = s.items[s.rows[r]]
-            if pictured(e, false) { need.push((picture_key(s.path, e, false), std.path.join(s.path, e.name), 208)) }
+        // Those showing, then the line below and the line above, which scroll in next. A picture is from 12 to 84
+        // points down its cell, over the name.
+        let first = ((s.top + CELL_H - 84.0) / CELL_H).to_u64()
+        let end = std.num.max((s.top + s.page + CELL_H - 12.0) / CELL_H, 0.0).to_u64()
+        for n in 0..end + 2 {
+            // The last turn is for the line above.
+            let line = if n + first <= end { first + n } else if n + first == end + 1 && first > 0 { first - 1 } else { break }
+            for r in line * across..std.num.min((line + 1) * across, s.rows.len()) {
+                if need.len() >= MOST_PICTURES { return move need }
+                let e = s.items[s.rows[r]]
+                if pictured(e, false) { need.push((picture_key(s.path, e, false), std.path.join(s.path, e.name), 208)) }
+            }
         }
     }
-    need.truncate(MOST_PICTURES)
     move need
 }
 

@@ -1,0 +1,20 @@
+# A folder just left is listed twice in ⌘K, as Recent and as Folder. The arrows still reach the file below them.
+dir Archive
+file Archive-notes.txt note
+settle
+key Home
+key Enter
+settle
+expect path Archive
+key Up c
+settle
+expect path .
+key k c
+type Archive
+settle
+key Down
+key Down
+key Enter
+settle
+expect path .
+expect selected Archive-notes.txt

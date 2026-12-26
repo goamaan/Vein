@@ -131,6 +131,11 @@ key k c
 type Saved Search
 settle
 expect shows Saved Search · kind:pdf · ~/Work
+key Esc
+settle
+key k c
+type Remove Saved
+settle
 expect shows Remove Saved Search · kind:pdf · ~/Work
 key Esc
 settle

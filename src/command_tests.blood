@@ -2,8 +2,8 @@ namespace vein
 
 /// Commands in ⌘K that mean the same whatever is selected or open.
 priv fn anywhere(msg: Msg) -> bool {
-    msg is .TabNew || msg is .SearchMac || msg is .Split || msg is .SwitchPane || msg is .Undo || msg is .Redo || msg is .Hidden || msg is .Rail || msg is .Details || msg is .View(_) || msg is .Sort(_)
-        || msg is .ShowDuplicates || msg is .Recall(_) || msg is .Forget(_) || msg is .Query(_) || msg is .Preferences
+    msg is .TabNew || msg is .SearchMac || msg is .Split || msg is .SwitchPane || msg is .Hidden || msg is .Rail || msg is .Details || msg is .View(_) || msg is .Sort(_)
+        || msg is .ShowDuplicates || msg is .Recall(_) || msg is .Query(_) || msg is .Preferences
 }
 
 /// A selected file in a folder, in the Trash, in one of two panes, or among what a search shows, with something copied before.
@@ -15,6 +15,7 @@ priv fn command_scene(place: str) -> State {
     s.clip = ["/demo/one.txt"]
     s.undo = "Move to Trash"
     s.redo = "Move to Trash"
+    s.saved = [SavedSearch { path: "/demo/Reports", query: "name:frame" }]
     // This folder is in the sidebar, between two others.
     if place == "a folder" { s.favorites = ["/demo/One", "/demo/Work", "/demo/Two"] }
     move s
@@ -36,7 +37,7 @@ priv fn swaps() -> Vec<str> { ["the same", "another file", "one more file", "not
 
 /// Nothing was started, opened or asked for.
 priv fn untouched(s: State, picks: u64) -> bool {
-    !s.finder && !s.menu && s.acting == 0 && !s.renaming && !s.many && !s.peek && s.picks == picks && s.clip == ["/demo/one.txt"] && s.doomed.is_empty() && s.saved.is_empty() && !s.indexed.active && s.tag_path.is_empty() && s.picker.files.is_empty()
+    !s.finder && !s.menu && s.acting == 0 && !s.renaming && !s.many && !s.peek && s.picks == picks && s.clip == ["/demo/one.txt"] && s.doomed.is_empty() && s.saved.len() == 1 && !s.indexed.active && s.tag_path.is_empty() && s.picker.files.is_empty()
 }
 
 test "a command typed in ⌘K does nothing once the selection or folder it was typed for has changed" {
@@ -332,13 +333,86 @@ test "when the folder itself is replaced at the same path, nothing is done to th
                     tried += 1
                     let picks = s.picks
                     let _ = run_update(mut s, if menu { Msg.MenuPick { name: row_id(s, c), aim } } else { Msg.AskPick(move id) }, on)
-                    if row == 2 { assert s.toast == "The selection changed just then, so nothing was done." && untouched(s, picks) }
-                    // With nothing selected, only these are left, and none of them takes anything away.
-                    else { assert has_ext(["New Folder", "Paste 1 item", "Copy Path", "Copy Name", "Copy Shell-Quoted Path", "Show in Finder", "Open in Terminal", "Find Duplicates", "Search Document Contents…", "Remove from Sidebar", "Move Favorite Up", "Move Favorite Down"], c.title) }
+                    // With nothing selected too. Paste would otherwise move what was cut into the new folder.
+                    assert s.toast == "The selection changed just then, so nothing was done." && untouched(s, picks)
                 }
             }
         }
         assert tried > 40
+    }
+}
+
+/// The title of every command ⌘K can offer, wherever it is opened.
+priv fn all_titles() -> Vec<str> {
+    // What Save Search is called once the open search is saved.
+    let titles: Vec<str> = ["Remove Saved Search"]
+    for place in ["a folder", "the Trash", "two panes", "a search"] {
+        for several in [false, true] {
+            let s = command_scene(place)
+            if several { change(mut s, .SelectAll) }
+            for c in commands(s) { if !titles.contains(c.title) { titles.push(c.title.clone()) } }
+        }
+    }
+    titles
+}
+
+/// No file was changed, nor anything begun that would lead to it, and no saved search was removed.
+priv fn kept(s: State) -> bool { s.acting == 0 && !s.renaming && !s.many && s.doomed.is_empty() && s.clip == ["/demo/one.txt"] && s.saved.len() == 1 }
+
+test "typing the name of a command that isn't offered never changes a file by another command" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let wrong = ""
+        let missing: Set<str> = Set.new()
+        for place in ["a folder", "the Trash", "two panes", "a search"] {
+            for title in all_titles() {
+                // What the field holds after each letter.
+                let steps: Vec<str> = []
+                for i in 1..title.len() { if title.byte(i) < 128 || title.byte(i) > 191 { steps.push(title[0..i].clone()) } }
+                steps.push(title.clone())
+                let n = steps.len()
+                // Nothing is selected from the start, or the change comes before a letter or before Return.
+                for how in ["from the start", "nothing", "another folder"] {
+                    for at in [0u64, 1, n / 2, n - 1, n] {
+                        if at > 0 && how == "from the start" { continue }
+                        let on = new_lines()
+                        defer release_lines(move on)
+                        let s = command_scene(place)
+                        s.meter = Darwin.blank(8, 8)
+                        defer Darwin.give_up(s.meter)
+                        if how == "from the start" { swap(mut s, "nothing") }
+                        let _ = run_update(mut s, .Finder, on)
+                        for i in 0..n {
+                            if i == at && how != "from the start" { swap(mut s, how) }
+                            let _ = run_update(mut s, .Ask(steps[i].clone()), on)
+                        }
+                        if at == n && how != "from the start" { swap(mut s, how) }
+                        // The one that names its search is what was asked for as well.
+                        let offered = for c in suggestions(s) { if c.title == title || (c.msg is .Forget(_) && c.title.starts_with(title)) { break true } } else { false }
+                        if !offered { let _ = missing.insert(title.clone()) }
+                        let _ = run_update(mut s, .AskPick(""), on)
+                        if (how != "from the start" || !offered) && !kept(s) { wrong.push("$title, $place, $how, $at: ${s.doing} ${s.saved.len()}. ") }
+                    }
+                }
+            }
+        }
+        assert wrong == ""
+        for title in ["Move to Trash", "Rename", "Duplicate", "Compress", "Cut", "Put Back", "Delete Forever…", "Copy to Archive", "Move to Archive"] { assert missing.contains(title) }
+    }
+}
+
+test "another command's name never offers Undo or Redo" {
+    let s = sample(5)
+    s.undo = "Rename"
+    s.redo = "Move to Trash"
+    change(mut s, .Finder)
+    for (typed, undo, redo) in [("", true, true), ("Undo", true, false), ("und", true, false), ("redo move", false, true), ("Move to Trash", false, false), ("trash", false, false), ("Rename", false, false), ("rnm", false, false), (" REDO ", false, true)] {
+        change(mut s, .Ask(typed.clone()))
+        let list = suggestions(s)
+        let (u, r) = (false, false)
+        for c in list { if c.msg is .Undo { u = true }; if c.msg is .Redo { r = true } }
+        // Only nine fit, so with nothing typed they may be further down.
+        if typed.is_empty() { continue }
+        assert u == undo && r == redo
     }
 }
 
@@ -351,7 +425,7 @@ test "no two items in the right-click menu go by the same name" {
     assert trash == 2
     let aim = target(s)
     assert menu_choice(mut s, "Move to Trash ⌘⌫", aim) is .Some(m) && m is .Trash
-    assert menu_choice(mut s, "Move to Trash F6", aim) is .Some(m) && m is .Across(_)
+    assert menu_choice(mut s, row_id(s, Choice { title: "Move to Trash", note: "F6", icon: "", msg: .Across(false) }), aim) is .Some(m) && m is .Across(_)
 }
 
 /// ⌘K open in the real update loop, with something typed.
@@ -378,14 +452,14 @@ test "the highlight in ⌘K stays on one place or file when the list changes by 
                 s.back = [one.clone(), two.clone()]
                 asking(mut s, "photos", on)
                 defer Darwin.give_up(s.meter)
-                assert suggestions(s).len() == 2 && lit(s) == "Photos /demo/One/Photos"
+                assert suggestions(s).len() == 2 && lit(s) == "Photos Recent /demo/One/Photos"
                 let _ = run_update(mut s, .AskMove(1), on)
-                assert lit(s) == "Photos /demo/Two/Photos"
+                assert lit(s) == "Photos Recent /demo/Two/Photos"
                 let drawn_id = lit(s)
                 s.back = match change_by { "a newcomer" => [three.clone(), one.clone(), two.clone()], "the other gone" => [two.clone()], "it is gone" => [one.clone(), three.clone()], _ => [] }
                 let _ = run_update(mut s, .Release, on)
                 let stays = change_by == "a newcomer" || change_by == "the other gone"
-                assert lit(s) == if stays { "Photos /demo/Two/Photos" } else { "" }
+                assert lit(s) == if stays { "Photos Recent /demo/Two/Photos" } else { "" }
                 let _ = run_update(mut s, .AskPick(if click { move drawn_id } else { "" }), on)
                 assert !s.finder && (s.toast == "The selection changed just then, so nothing was done.") == !stays
                 assert if stays { s.loading && s.going.path == "/demo/Two/Photos" } else { !s.loading && s.path == "/demo/Work" }
@@ -397,7 +471,7 @@ test "the highlight in ⌘K stays on one place or file when the list changes by 
         let s = sample(3)
         asking(mut s, "file 1", on)
         defer Darwin.give_up(s.meter)
-        assert lit(s) == "file 1.txt /demo/Work/file 1.txt"
+        assert lit(s) == "file 1.txt Text /demo/Work/file 1.txt"
         s.path = "/demo/Elsewhere"
         let _ = run_update(mut s, .Release, on)
         assert lit(s).is_empty()
@@ -426,6 +500,130 @@ test "a command that is offered again once a refresh has landed doesn't move the
         let _ = run_update(mut s, .AskMove(1), on)
         assert lit(s) == row_id(s, next)
     }
+}
+
+test "no two rows in ⌘K go by the same name, so the arrows reach every one" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(3)
+        // Archive is in the sidebar, among the recent folders and in the list, and a file is where a recent folder was.
+        s.favorites = ["/demo/Work/Archive"]
+        s.back = [Spot { path: "/demo/Work/Archive" }, Spot { path: "/demo/Work/file 1.txt" }]
+        for words in ["archive", "file 1"] {
+            s.finder = false
+            asking(mut s, words, on)
+            defer Darwin.give_up(s.meter)
+            let list = suggestions(s)
+            assert list.len() > 1
+            let seen: Set<str> = Set.new()
+            for i in 0..list.len() {
+                if i > 0 { let _ = run_update(mut s, .AskMove(1), on) }
+                assert seen.insert(row_id(s, list[i])) && ask_row(s, list) == i
+            }
+        }
+        for place in ["a folder", "the Trash", "two panes", "a search"] {
+            let s = command_scene(place)
+            let seen: Set<str> = Set.new()
+            for c in commands(s) { assert seen.insert(row_id(s, c)) }
+        }
+    }
+}
+
+test "a tag that another app has just added isn't taken off by Return" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for had in [false, true] {
+            let on = new_lines()
+            defer release_lines(move on)
+            let s = sample(3)
+            s.meter = Darwin.blank(8, 8)
+            defer Darwin.give_up(s.meter)
+            pick(mut s, 1, false, false)
+            let _ = run_update(mut s, .Tags, on)
+            let (none, red): (Vec<str>, Vec<str>) = ([], ["Red\n6"])
+            hear(mut s, .Inspected { serial: s.inspection.serial, mode: 0, tags: Tags { available: true, names: if had { red.clone() } else { none.clone() } } })
+            let _ = run_update(mut s, .Ask("red"), on)
+            assert lit(s).starts_with("Red")
+            s.inspection.tags.names = if had { move none } else { move red }
+            let _ = run_update(mut s, .Release, on)
+            let _ = run_update(mut s, .AskPick(""), on)
+            assert s.acting == 0 && s.toast.contains("nothing was done")
+        }
+    }
+}
+
+test "⌘K doesn't offer Undo or Redo while a change is still being made" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        defer release_lines(move on)
+        // ⌘Z is still going when ⌘K opens, so what Redo says isn't what it would do by its turn.
+        let s = command_scene("a folder")
+        s.redo = "New Folder"
+        act(mut s, .Undo)
+        for words in ["redo new folder", "undo"] {
+            s.finder = false
+            asking(mut s, words, on)
+            defer Darwin.give_up(s.meter)
+            for c in suggestions(s) { assert !(c.msg is .Undo) && !(c.msg is .Redo) }
+            let _ = run_update(mut s, .AskPick(""), on)
+            assert s.acting == 1
+        }
+        // What was typed there isn't answered by the one that then becomes the newest.
+        s.finder = false
+        asking(mut s, "redo new folder", on)
+        defer Darwin.give_up(s.meter)
+        hear(mut s, .Acted { out: Outcome { did: true, undo: "", redo: "Move to Trash" } })
+        let _ = run_update(mut s, .Release, on)
+        let _ = run_update(mut s, .AskPick(""), on)
+        assert s.acting == 0
+    }
+}
+
+test "nothing listed under a command's name becomes Redo when a change is finished" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(3)
+        asking(mut s, "Move to Trash", on)
+        defer Darwin.give_up(s.meter)
+        assert suggestions(s).is_empty()
+        hear(mut s, .Acted { out: Outcome { did: true, undo: "", redo: "Move to Trash" } })
+        let _ = run_update(mut s, .Release, on)
+        let _ = run_update(mut s, .AskPick(""), on)
+        assert s.acting == 0 && s.redo == "Move to Trash"
+    }
+}
+
+test "copying or moving to the other pane is refused once that pane shows another folder" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for how in ["the same", "another by that name", "replaced at the same path"] {
+            for menu in [false, true] {
+                let on = new_lines()
+                defer release_lines(move on)
+                let s = command_scene("two panes")
+                s.meter = Darwin.blank(8, 8)
+                defer Darwin.give_up(s.meter)
+                let _ = run_update(mut s, if menu { Msg.Press { x: 300.0, y: 100.0, wx: 300.0, wy: 100.0, row: 2, clicks: 1, toggle: false, range: false, menu: true } } else { Msg.Finder }, on)
+                if !menu { let _ = run_update(mut s, .Ask("Move to Archive"), on) }
+                let id = for c in if menu { menu_items(s) } else { commands(s) } { if c.msg is .Across(copy) && !copy { break row_id(s, c) } } else { "" }
+                assert !id.is_empty()
+                if how == "another by that name" { s.other.path = "/demo/Elsewhere/Archive" }
+                if how == "replaced at the same path" { s.other.directory = "7:1" }
+                let _ = run_update(mut s, if menu { Msg.MenuPick { name: move id, aim: s.menu_aim } } else { Msg.AskPick("") }, on)
+                assert s.acting == (if how == "the same" { 1 } else { 0 }) && s.toast.contains("nothing was done") == (how != "the same")
+            }
+        }
+    }
+}
+
+test "a file selected by hand stays selected when a duplicate was still to be shown" {
+    let s = sample(3)
+    let e = s.items[1].clone()
+    reveal_duplicate(mut s, Candidate { path: "/demo/Work/${e.name}", id: e.identity.clone(), length: e.bytes, modified: e.modified })
+    pick(mut s, 3, false, false)
+    change(mut s, .NewFolder)
+    answer_with(mut s, "/demo/Work", s.items.clone(), .None)
+    assert selected(s) == ["/demo/Work/file 2.txt"]
 }
 
 test "Return with nothing listed in ⌘K does nothing" {

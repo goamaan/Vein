@@ -8,7 +8,7 @@ priv fn many_id(s: State) -> ui.Id { ui.key("vein").child("many").child("frame")
 priv fn rename_id(s: State) -> ui.Id {
     let row = for r in 0..s.rows.len() { if is_edited(s, r) { break r } } else { s.cursor }
     let rows = list_id().child("rows")
-    if s.view == "Grid" { return rows.index(row / lanes(s.view, s.wide)).index(row).child("cell").child("edit") }
+    if s.view == "Grid" { return rows.index(EDIT_LINE).index(row).child("cell").child("edit") }
     rows.index(row).child("cell").child("edit")
 }
 

@@ -465,7 +465,18 @@ priv fn lines(n: u64, across: u64) -> u64 { (n + across - 1) / across }
 priv fn mapped(view: str) -> bool { view == "Sizes" || view == "Veins" }
 priv fn tall(s: State, wide: f32) -> f32 { if mapped(s.view) { 0.0 } else { lines(s.rows.len(), lanes(s.view, wide)).to_f32() * line_h(s.view) + 8.0 } }
 /// How far down a list of this size is on screen. It may have grown since it was last scrolled.
-priv fn top_in(s: State, wide: f32, page: f32) -> f32 { std.num.clamp(s.top, 0.0, std.num.max(tall(s, wide) - page, 0.0)) }
+priv fn top_in(s: State, wide: f32, page: f32) -> f32 {
+    // A name being typed stays on screen when the list changes size, or its box would go and take the keyboard along.
+    let top = if s.renaming && !s.edit_focus && ((wide - s.wide).abs() > 0.1 || (page - s.page).abs() > 0.1) { top_showing(s, s.edit_row, wide, page) } else { s.top }
+    std.num.clamp(top, 0.0, std.num.max(tall(s, wide) - page, 0.0))
+}
+
+/// The nearest place to scroll to that has all of a row on screen.
+priv fn top_showing(s: State, row: u64, wide: f32, page: f32) -> f32 {
+    let h = line_h(s.view)
+    let y = (row / lanes(s.view, wide)).to_f32() * h
+    if y < s.top { y } else if y + h + 8.0 > s.top + page { y + h + 8.0 - page } else { s.top }
+}
 priv fn limit(s: State) -> f32 { std.num.max(tall(s, s.wide) - s.page, 0.0) }
 priv fn scroll(mut s: State, top: f32) { measure(mut s); if top == top { s.top = std.num.clamp(top, 0.0, limit(s)) } }
 
@@ -481,10 +492,8 @@ priv fn measure(mut s: State) {
 priv fn show_row(mut s: State, row: u64) {
     if mapped(s.view) { return }
     measure(mut s)
-    let h = line_h(s.view)
-    let y = (row / lanes(s.view, s.wide)).to_f32() * h
-    if y < s.top { scroll(mut s, y) }
-    else if y + h + 8.0 > s.top + s.page { scroll(mut s, y + h + 8.0 - s.page) }
+    let top = top_showing(s, row, s.wide, s.page)
+    scroll(mut s, top)
 }
 
 /// The row under a point in the file area, or UNKNOWN over empty space.

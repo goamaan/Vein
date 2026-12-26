@@ -655,7 +655,8 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     let old_other = s.other_gen
     let was_lifting = s.lifting
     let had_overlay = overlay_open(s)
-    let copying = (msg is .Copy || msg is .Cut) && s.picks > 0
+    // A refused Cut or Paste must leave both clipboards untouched.
+    let copying = (msg is .Copy || (msg is .Cut && !visiting(s))) && s.picks > 0
     let was_many = s.many
     let old_scope = s.finder
     // Rows that come up by themselves where ⌘K listed nothing are new under the pointer too.
@@ -713,7 +714,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
         .CloseWindow => if close_window(mut s) { cmds.quit() }
         .Chosen(_) => {}
         .Stop => gauge_set(s.meter, GAUGE_STOP, 1)
-        .Paste(move_here) => { read_clipboard(mut s); change(mut s, .Paste(move_here)) }
+        .Paste(move_here) => { if !visiting(s) { read_clipboard(mut s) }; change(mut s, .Paste(move_here)) }
         .Drop { copy } => {
             splash(mut s)
             // Vein knows its own drags. Going through macOS can respell accented names.

@@ -1,0 +1,40 @@
+# Back is restoring Far on the same path. A refresh must not make beta a valid target.
+dir Far
+file beta.txt keep
+settle
+key Home
+stall Far
+key Enter
+frames 8
+key End
+expect selected beta.txt
+stall .
+key [ c
+expect loading
+key r c
+expect loading
+key Back c
+expect says Can’t move anything to the Trash while “Work” is opening.
+release .
+settle
+expect file beta.txt keep
+expect selected Far
+# Repeat after the slow hint. A refusal to read must leave no actionable rows.
+stall Far
+key Enter
+frames 30
+expect opening
+key End
+stall .
+key [ c
+frames 30
+expect opening
+key r c
+key Back c
+expect says Can’t move anything to the Trash while “Work” is opening.
+refuse .
+release .
+settle
+expect refused
+expect unselected
+expect file beta.txt keep

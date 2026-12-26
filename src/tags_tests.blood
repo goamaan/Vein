@@ -205,3 +205,21 @@ test "a concurrent tag edit explains the conflict without replacing tags or reco
         assert missing.problem && missing.notice.contains("permissions") && read_tags(path, id).bytes == other
     }
 }
+
+test "revealing a local tag result cancels a slow visit and ignores its late listing" {
+    let s = sample(2)
+    let items = s.items.clone()
+    change(mut s, .Query("tag:Blue"))
+    let tagged = items[2].clone()
+    tagged.found = true
+    add_found(mut s, [tagged])
+    change(mut s, .Go("/demo/Slow"))
+    let gen = s.gen
+    change(mut s, .Slow(gen))
+    change(mut s, .Enclose)
+    assert !leaving(s) && s.gen != gen
+    hear(mut s, .Listed { gen, path: "/demo/Slow", items: [], ok: true, stamp: 3, locked: false, took: 1 })
+    answer_with(mut s, "/demo/Work", items, .None)
+    assert s.path == "/demo/Work" && s.query.is_empty() && s.rows.len() == 3
+    assert selected(s) == ["/demo/Work/file 1.txt"]
+}

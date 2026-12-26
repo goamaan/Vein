@@ -1376,8 +1376,13 @@ priv fn change(mut s: State, move msg: Msg) {
             if s.picks == 0 { return }
             let path = full(s, s.rows[chosen(s)])
             let dir = folder_of(path)
-            if dir == s.path { change(mut s, .Show(leaf(path))) }
-            else { go(mut s, dir); s.want = [leaf(path)] }
+            if dir == s.path && !s.loading { change(mut s, .Show(leaf(path))) }
+            else {
+                go(mut s, dir)
+                // Cancelling a slow visit restores the old folder's filter.
+                if dir == s.path { s.query = ""; s.going.query = "" }
+                s.want = [leaf(path)]
+            }
         }
         .Show(name) => { if !s.query.is_empty() { s.query = ""; drop_found(mut s); look_deeper(mut s) }; choose_names(mut s, [move name]); if s.picks > 0 { show_row(mut s, s.cursor) } }
         .NewFolder => { let dir = s.path.clone(); act(mut s, .MakeFolder { dir: move dir }) }

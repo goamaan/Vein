@@ -15,7 +15,7 @@ If there’s already a `Credits.txt` in Delivery, Vein shows the sizes and dates
 
 ![Vein compares the two copies of Credits.txt and highlights Keep Both](assets/screenshots/replace.png)
 
-**Changed your mind?** Press ⌘Z. Vein remembers up to 100 changes, even after you quit and reopen it. Put Back restores an item from the Trash to its original folder. [Some changes can’t be undone.](#good-to-know)
+**Changed your mind?** Press ⌘Z. Vein remembers up to 100 changes, even after you quit and reopen it. Put Back returns items Vein put in your Mac’s Trash to their original folders. [Some changes can’t be undone.](#good-to-know)
 
 ## See where your disk space went
 
@@ -64,7 +64,8 @@ Open the ZIP, drag Vein to Applications, then open it there. Vein is signed with
 
 ## Good to know
 
-- **Undo and Trash.** Permanent deletion can’t be undone. If you replace a file on another disk, the original goes to that disk’s Trash and Vein can’t restore it. Without Full Disk Access, Vein shows only the items it put in the Trash itself.
+- **Undo and other disks.** Permanent deletion can’t be undone. Vein also can’t undo changes that send files to another disk’s Trash. This includes moving files off that disk, trashing them there or replacing them there. Use Finder to restore those originals.
+- **Trash access.** Without Full Disk Access, Vein shows only the items it put in the Trash itself.
 - **Search.** ⌘F skips your Library folder and doesn’t search inside PDFs or Office documents.
 - **Favorites.** Select a folder and press ⌃⌘T to add it to the sidebar. Use Edit next to Favorites to reorder shortcuts. Removing a shortcut leaves the folder alone.
 - **Permissions.** ⌘I shows the POSIX permissions for the selection or, with nothing selected, the open folder. Access lists and macOS privacy controls also affect what you can do.

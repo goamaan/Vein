@@ -326,7 +326,7 @@ frames 1
 readable
 settle
 motion full
-# Run on the small synthetic folder even when no copies are present.
+# This folder includes the copies made above. duplicates.vein checks the empty result.
 key Esc
 settle
 key k c

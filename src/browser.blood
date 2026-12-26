@@ -1121,10 +1121,10 @@ priv fn close_window(mut s: State) -> bool {
     !s.closing
 }
 
-/// Clears the search and keeps its selected item selected.
 /// Whether the best match is still to be chosen: something was searched for, and is still what is searched for.
 priv fn best_wanted(s: State) -> bool { !s.eager.is_empty() && s.eager == s.query }
 
+/// Clears the search and keeps its selected item selected.
 priv fn clear_search(mut s: State) {
     let name = if s.picks == 1 { s.items[s.rows[chosen(s)]].name.clone() } else { spot(s).name }
     s.query = ""
@@ -1388,7 +1388,13 @@ priv fn change(mut s: State, move msg: Msg) {
             go(mut s, folder_of(path))
             s.want = [leaf(path)]
         }
-        .Show(name) => { if !s.query.is_empty() { s.query = ""; drop_found(mut s); look_deeper(mut s) }; choose_names(mut s, [move name]); if s.picks > 0 { show_row(mut s, s.cursor) } }
+        .Show(name) => {
+            if !s.query.is_empty() { s.query = ""; drop_found(mut s); look_deeper(mut s) }
+            choose_names(mut s, [name.clone()])
+            if s.picks > 0 { s.touched = true; show_row(mut s, s.cursor) }
+            // A refresh on its way must not bring back what was selected before. It may also be what lists this.
+            if s.loading && !leaving(s) { s.touched = s.picks > 0; s.want = [move name]; s.naming = "" }
+        }
         .NewFolder => {
             // It would be made in the folder on screen, which is about to go.
             if leaving(s) && !under_trash(s) { say(mut s, "Can’t make a folder while “${display_name(title_of(s, s.going.path))}” is opening.", false, false); return }

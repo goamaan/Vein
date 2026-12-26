@@ -501,6 +501,28 @@ test "a file chosen by name is never swapped for the best match of an earlier se
     assert s.picks == 0 || s.items[s.rows[chosen(s)]].name == "file 3.txt"
 }
 
+test "a file chosen while its folder is read again stays chosen, even one that wasn’t listed yet" {
+    for late in [false, true] {
+        for then_clicked in [false, true] {
+            let s = sample(5)
+            pick(mut s, 1, false, false)
+            s.touched = false
+            let items = s.items.clone()
+            if late { items.push(Entry { name: "late.txt", search: "late.txt", kind: "Text", identity: "9:9" }) }
+            reload(mut s)
+            // Something else was clicked first.
+            pick(mut s, 4, false, false)
+            let name = if late { "late.txt" } else { "file 3.txt" }
+            change(mut s, .Show(name.clone()))
+            assert s.picks == (if late { 0 } else { 1 })
+            // A click after that wins in turn.
+            if then_clicked { pick(mut s, 2, false, false); name = "file 1.txt" }
+            answer_with(mut s, "/demo/Work", items, .None)
+            assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == name
+        }
+    }
+}
+
 test "an unfinished filter chooses nothing, before the folder opens or after" {
     for early in [true, false] {
         for q in ["kind:", "kind:pd", "kind:pfd", "size:>", "name:", "name:  ", "  ", "file kind:p"] {

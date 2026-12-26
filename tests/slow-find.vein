@@ -1,4 +1,5 @@
 # The first folder is slow. Something is typed in its search field, and then a file in it is found another way.
+dir Slow
 file alpha.txt a
 file beta.txt b
 file note.txt n
@@ -17,5 +18,61 @@ expect loading
 release .
 settle
 expect path .
-expect rows 3
+expect rows 4
 expect selected alpha.txt
+# A slow refresh doesn't bring back what was selected before, whichever way the file was chosen.
+key f c
+type note
+settle
+expect selected note.txt
+stall .
+key r c
+key k c
+type Search This Mac
+key Enter
+type alpha.txt
+key Enter
+frames 10
+key Enter
+frames 3
+expect loading
+expect selected alpha.txt
+release .
+settle
+expect selected alpha.txt
+stall .
+key Down
+key r c
+key k c
+type note
+key Enter
+frames 3
+expect loading
+expect selected note.txt
+release .
+settle
+expect selected note.txt
+key Back c
+settle
+expect absent note.txt
+expect file alpha.txt a
+expect file beta.txt b
+# Nor does a folder that was still opening, when the file is in the one on screen.
+key z c
+settle
+key Home
+expect selected Slow
+stall Slow
+key Enter
+frames 60
+expect opening
+key k c
+type Search This Mac
+key Enter
+type beta.txt
+key Enter
+frames 10
+key Enter
+settle
+expect path .
+expect selected beta.txt

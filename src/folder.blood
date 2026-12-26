@@ -129,6 +129,7 @@ priv struct Raw { name: str, dev: u32, object: u32, modified: i64, flags: u32, i
 
 // One lazy kernel buffer per walk. Raw records own their names, so the next
 // directory can overwrite the buffer as soon as enumeration returns.
+priv const BULK_COMMON: u32 = 0x8000_0000 | 0x1 | 0x2 | 0x8 | 0x400 | 0x40000 | 0x2000000
 priv const BULK_BYTES: u64 = 262144
 priv struct DirectoryBuffer { data: Vec<u8> = [] }
 
@@ -143,8 +144,7 @@ priv fn bulk_while(dir: str, mut buffer: DirectoryBuffer, each: |move Raw| -> bo
     let want = std.bytes.Bytes.new()
     want.push_u16_le(5)
     want.push_u16_le(0)
-    let common: u32 = 0x8000_0000 | 0x1 | 0x2 | 0x8 | 0x400 | 0x40000 | 0x2000000
-    want.push_u32_le(common)
+    want.push_u32_le(BULK_COMMON)
     want.push_u32_le(0)
     want.push_u32_le(0)
     want.push_u32_le(0x200)
@@ -160,33 +160,38 @@ priv fn bulk_while(dir: str, mut buffer: DirectoryBuffer, each: |move Raw| -> bo
     loop {
         let .Ok(count) = try Darwin.getattrlistbulk(fd, want.view_of(), mut buffer.data.items.slice_mut(0, BULK_BYTES), 0) else { return false }
         if count <= 0 { return true }
-        let b = buffer.data.view_of()
-        let at: u64 = 0
-        for _ in 0..count {
-            if at + 4 > b.len() { return false }
-            let size = read_u32(b, at).to_u64()
-            if size < 68 || at + size > b.len() { return false }
-            // Some disks leave details out, which moves everything after them. Use the slower way there.
-            if (read_u32(b, at + 4) & common) != common { return false }
-            let file = read_u32(b, at + 16)
-            if (file & 0x200) != 0 && size < 76 { return false }
-            let base = at + 24
-            let start = base + read_u32(b, base).to_u64()
-            let length = read_u32(b, base + 4).to_u64()
-            if length < 2 || start + length > at + size { at += size; continue }
-            let name = std.text.from_utf8_slice(b[start..start + length - 1]) ?? ""
-            // A damaged disk can hold dates too far away to count in nanoseconds.
-            let seconds = std.num.clamp(signed(read_u64(b, base + 16)), -9_000_000_000, 9_000_000_000)
-            let raw = Raw {
-                name: move name, dev: read_u32(b, base + 8), object: read_u32(b, base + 12)
-                modified: seconds * 1_000_000_000 + read_u64(b, base + 24).to_i64()
-                flags: read_u32(b, base + 32), inode: read_u64(b, base + 36)
-                bytes: if (file & 0x200) != 0 { read_u64(b, base + 44) } else { 0 }
-            }
-            at += size
-            if !raw.name.is_empty() && !each(move raw) { return false }
-        }
+        if !bulk_batch(buffer.data.view_of(), count, each) { return false }
     }
+}
+
+// Only records returned by this call are valid. Missing attributes change the
+// offsets of later fields, so stop before reading any of them.
+priv fn bulk_batch(b: [u8], count: i32, each: |move Raw| -> bool) -> bool {
+    let at: u64 = 0
+    for _ in 0..count {
+        if at + 4 > b.len() { return false }
+        let size = read_u32(b, at).to_u64()
+        if size < 68 || at + size > b.len() { return false }
+        if (read_u32(b, at + 4) & BULK_COMMON) != BULK_COMMON { return false }
+        let file = read_u32(b, at + 16)
+        if (file & 0x200) != 0 && size < 76 { return false }
+        let base = at + 24
+        let start = base + read_u32(b, base).to_u64()
+        let length = read_u32(b, base + 4).to_u64()
+        if length < 2 || start + length > at + size { at += size; continue }
+        let name = std.text.from_utf8_slice(b[start..start + length - 1]) ?? ""
+        // A damaged disk can hold dates too far away to count in nanoseconds.
+        let seconds = std.num.clamp(signed(read_u64(b, base + 16)), -9_000_000_000, 9_000_000_000)
+        let raw = Raw {
+            name: move name, dev: read_u32(b, base + 8), object: read_u32(b, base + 12)
+            modified: seconds * 1_000_000_000 + read_u64(b, base + 24).to_i64()
+            flags: read_u32(b, base + 32), inode: read_u64(b, base + 36)
+            bytes: if (file & 0x200) != 0 { read_u64(b, base + 44) } else { 0 }
+        }
+        at += size
+        if !raw.name.is_empty() && !each(move raw) { return false }
+    }
+    true
 }
 
 /// Whether macOS wants a disk shown to people. System disks such as Recovery say no.

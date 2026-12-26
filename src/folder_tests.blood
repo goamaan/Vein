@@ -84,3 +84,40 @@ test "bulk names survive later batches, cancellation and an empty listing" {
         for i in 0..1300 { assert names.contains("$prefix-$i") }
     }
 }
+
+test "interrupted, deleted and incomplete folders leave the next bulk listing intact" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-refresh")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let gone = "$root/gone"
+        let stable = "$root/stable"
+        std.sys.Fs.make_dir_all(gone)?
+        std.sys.Fs.make_dir_all(stable)?
+        for i in 0..12 { append_to("$gone/$i", "data")? }
+        append_to("$stable/keep", "kept")?
+        let buffer = DirectoryBuffer {}
+        let visits: u64 = 0
+        let finished = bulk_while(gone, mut buffer) { move raw =>
+            let _ = raw
+            visits += 1
+            visits < 6
+        }
+        assert !finished && visits == 6
+        let removed = false
+        // The open directory may still deliver entries already read by the kernel.
+        let _ = bulk(gone, mut buffer) { move raw =>
+            let _ = raw
+            if !removed { removed = (try std.sys.Fs.remove_tree(gone)).is_ok() }
+        }
+        assert removed && !std.sys.Fs.exists(gone)?
+        assert !bulk(gone, mut buffer, |move _| ())
+        assert scan_buffered(stable, false, mut buffer)?.len() == 1
+        // Leave the old name and metadata in place, but remove the returned
+        // attribute bits as on a filesystem without complete bulk support.
+        buffer.data[4] = 0
+        assert !bulk_batch(buffer.data.view_of(), 1, |move _| { assert false; true })
+        let fresh = scan_buffered(stable, false, mut buffer)?
+        assert fresh.len() == 1 && fresh[0].name == "keep" && fresh[0].bytes == 4
+    }
+}

@@ -1,4 +1,4 @@
-.PHONY: verify preflight host-check budgets rules app check run smoke release e2e replay driver
+.PHONY: verify ci-language host-check budgets rules app check run smoke release e2e replay driver
 
 # macOS ties permissions such as Full Disk Access to the signature. "-" changes with every build, so
 # they have to be granted again. To keep them: make app SIGN="Apple Development"
@@ -14,16 +14,9 @@ app:
 	codesign --force --sign "$(SIGN)" dist/Vein.app
 	codesign --verify --strict dist/Vein.app
 
-# Local worktrees share a queue. CI and clean release archives run directly.
-# Keep all goals in one make process so the signed app is built exactly once.
-verify:
-	@echo "Queueing full checks across local Vein worktrees"
-	@common=$$(git rev-parse --git-common-dir) && \
-		exec /usr/bin/lockf -k "$$common/vein-verify.lock" $(MAKE) -j1 check smoke app
+check: ci-language e2e budgets host-check
 
-check: preflight e2e budgets host-check
-
-preflight: rules
+ci-language: rules
 	blood lint src/*.blood
 	blood check
 	blood test
@@ -66,3 +59,10 @@ host-check:
 .PHONY: release-plan release-prepare release-stage release-publish release-dry-run
 release-plan release-prepare release-stage release-publish release-dry-run:
 	python3 scripts/ship.py $(@:release-%=%)
+
+# Local worktrees share a queue. CI and clean release archives run directly.
+# Keep all goals in one make process so the signed app is built exactly once.
+verify:
+	@echo "Queueing full checks across local Vein worktrees"
+	@common=$$(git rev-parse --git-common-dir) && \
+		exec /usr/bin/lockf -k "$$common/vein-verify.lock" $(MAKE) -j1 check smoke app

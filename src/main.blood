@@ -767,8 +767,13 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     if s.menu && s.menu_aim != target(s) { s.menu = false; s.refocus = true }
     inspect(mut s)
     keep_fitted(mut s)
-    // A click on a button takes the keyboard. What would go back to the list belongs to a name still being typed.
-    if s.refocus && s.renaming { s.edit_focus = true }
+    // A click on a button takes the keyboard. What would go back to the list belongs to a name still being typed. Where the
+    // arrows had moved to is lost by then, so nothing is selected, and typing never replaces the name.
+    if s.refocus && s.renaming && !s.edit_focus {
+        let end = s.edit.selection.end()
+        s.edit.select(end, end)
+        s.edit_focus = true
+    }
     // A late folder listing can start a rename under an open sheet.
     // Keep the request pending until the overlay gives the keyboard back.
     if resume_rename(s) {

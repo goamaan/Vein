@@ -331,6 +331,8 @@ priv enum Msg {
     Hover(u64), Wheel(f32), ScrollTo(f32), Grab(f32), Move { by: i64, extend: bool }, Edge { end: bool, extend: bool }
     SelectAll, Type { text: str, at: u64 }, Open, Preview, Rename, Edit(ui.FieldChange), CommitEdit, NewFolder, Trash
     Copy, Cut, Paste(bool), Duplicate, Undo, Redo, CopyPath, CopyAs(PathStyle), Reveal, Terminal
+    /// The sidebar or Details by a shortcut while a name is typed. Unlike a click, that leaves the keyboard where it is.
+    Beside(bool)
     OpenWith, UseApp(str), Chosen(u64), CloseWindow, Finder, GoTo, Ask(str), AskMove(i64), AskPick(str), AskClick { row: str, slot: u64, room: u64 }, Escape, CloseMenu, MenuPick { name: str, aim: i64 }
     TabNew, TabClose(u64), TabPick(u64), TabStep(i64), Eject(str), Dismiss(u64)
     Settle(str), SettleAll(bool), Stop, PutBack, Delete, DeleteGo, EmptyTrash, Privacy, OpenTrash
@@ -1388,6 +1390,7 @@ priv fn change(mut s: State, move msg: Msg) {
             s.hover = UNKNOWN
             if s.view == "Veins" && s.twigs.len() == 0 && !s.loading { count_folders(mut s) } }
         .Details => { s.details = !s.details; s.refocus = true; s.save = true }
+        .Beside(rail) => { change(mut s, if rail { .Rail } else { .Details }); s.refocus = false }
         .Arrange => { s.arranging = !s.arranging; s.refocus = true }
         .Reorder { path, up } => reorder(mut s, path, up)
         .Pin => {

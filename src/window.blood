@@ -793,7 +793,7 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>, width: f32) {
     v.key(.Char(']'), cmd, .Forward)
     v.key(.Up, cmd, .Up)
     v.key(.Char('r'), cmd, .Refresh)
-    v.key(.Char('b'), cmd, .Rail)
+    v.key(.Char('b'), cmd, if s.renaming { Msg.Beside(true) } else { Msg.Rail })
     v.key(.Char('t'), cmd, .TabNew)
     v.key(.Char('t'), ui.Mods { cmd: true, ctrl: true }, .Pin)
     v.key(.Char('w'), cmd, .TabClose(s.tab))
@@ -803,7 +803,7 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>, width: f32) {
     v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .TabStep(-1))
     for n in 1..10u64 { v.key(.Char((48 + n).to_u32()), cmd, .TabPick(n - 1)) }
     for n in 0..4u64 { v.key(.Char((49 + n).to_u32()), ui.Mods { cmd: true, opt: true }, .View(["List", "Grid", "Sizes", "Veins"][n].clone())) }
-    v.key(.Char('i'), cmd, .Details)
+    v.key(.Char('i'), cmd, if s.renaming { Msg.Beside(false) } else { Msg.Details })
     v.key(.Char('h'), more, .Go(s.home.clone()))
     v.key(.Char('d'), more, .Go(std.path.join(s.home, "Desktop")))
     v.key(.Char('o'), more, .Go(std.path.join(s.home, "Documents")))

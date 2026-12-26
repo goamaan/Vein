@@ -19,5 +19,11 @@ frames 3
 refuse Empty
 key Enter
 settle
-expect error
+expect refused
+expect path Empty
+key r c
+settle
+expect refused again
+key [ c
+settle
 expect path .

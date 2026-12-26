@@ -1,0 +1,191 @@
+namespace vein
+
+/// Indexed results are navigation suggestions. They never enter the mutation
+/// path until their actual containing folder has been listed and selected.
+priv struct Indexed {
+    serial: u64 = 0
+    active: bool = false
+    folder: str = ""
+    waiting: bool = false
+    submitted: bool = false
+    note: str = ""
+    paths: Vec<str> = []
+}
+
+priv fn start_indexed(mut s: State, documents: bool) {
+    s.indexed = Indexed { active: true, serial: s.indexed.serial + 1, folder: if documents { s.path.clone() } else { "" } }
+    s.finder = true
+    s.ask_at = 0
+    s.ask = ""
+}
+
+priv fn reset_indexed(mut s: State) {
+    let serial = s.indexed.serial + 1
+    if s.indexed.waiting { s.outbox.push(.Index { serial, folder: "", query: "", hidden: false }) }
+    s.indexed = Indexed { serial }
+}
+
+priv fn valid_index_text(q: str) -> bool {
+    if q.len() > 256 { return false }
+    let count: u64 = 0
+    // Keep syntax, wildcard and escape characters out of the quoted value.
+    for c in q.chars() {
+        count += 1
+        if c < 32 || c == 127 || c == '"' || c == '\\' || c == '*' || c == '?' { return false }
+    }
+    count >= 2
+}
+
+priv fn indexed_choices(s: State) -> Vec<Choice> {
+    let list: Vec<Choice> = []
+    if !s.indexed.submitted && valid_index_text(s.ask.trim()) {
+        let label = "Search for “${display_name(s.ask.trim())}”"
+        list.push(Choice { title: label, note: "Return", icon: "magnifyingglass", msg: .RunIndex })
+    }
+    for path in s.indexed.paths {
+        list.push(Choice { title: "${leaf(path)}  ·  ${short_path(s, folder_of(path))}", note: "Show", icon: "doc", msg: .Locate(path.clone()) })
+    }
+    move list
+}
+
+priv fn index_pick(mut s: State, i: u64) {
+    if s.indexed.waiting { return }
+    if !s.indexed.submitted {
+        let q = s.ask.trim()
+        if !valid_index_text(q) { return }
+        s.indexed.waiting = true
+        s.indexed.submitted = true
+        s.indexed.serial += 1
+        s.outbox.push(.Index { serial: s.indexed.serial, folder: s.indexed.folder.clone(), query: q, hidden: s.hidden })
+        return
+    }
+    if i >= s.indexed.paths.len() { return }
+    let path = s.indexed.paths[i].clone()
+    reset_indexed(mut s)
+    s.finder = false
+    s.refocus = true
+    let dir = folder_of(path)
+    if s.path == dir && !s.loading { change(mut s, .Show(leaf(path))) }
+    else { go(mut s, dir); s.want = [leaf(path)] }
+}
+
+priv fn allowed_result(path: str, folder: str, hidden: bool) -> bool {
+    if !path.starts_with("/") || path == "/" || std.path.normalize(path) != path { return false }
+    let scoped = !folder.is_empty() && folder != "/"
+    if scoped && !path.starts_with("$folder/") { return false }
+    if !hidden && path[if scoped { folder.len() } else { 0 }..].contains("/.") { return false }
+    if folder.is_empty() { return true }
+    let ext = std.text.lower(std.path.extension(path) ?? "")
+    has_ext(["pdf","doc","docx","ppt","pptx","xls","xlsx"], ext)
+}
+
+priv fn index_command(folder: str, query: str) -> std.sys.Command {
+    let cmd = std.sys.command("/usr/bin/mdfind")
+    cmd.args = ["-0"]
+    if !folder.is_empty() { cmd.args.push("-onlyin"); cmd.args.push(folder.clone()) }
+    cmd.args.push("-literal")
+    if folder.is_empty() { cmd.args.push("kMDItemFSName == \"*$query*\"cd") }
+    else {
+        let types: Vec<str> = []
+        for ext in ["pdf","doc","docx","ppt","pptx","xls","xlsx"] { types.push("kMDItemFSName == \"*.$ext\"cd") }
+        let allowed = std.text.join(types, " || ")
+        cmd.args.push("($allowed) && kMDItemTextContent == \"*$query*\"cd")
+    }
+    cmd.timeout_ns = 5_000_000_000
+    cmd
+}
+
+priv const INDEX_LIMIT: u64 = 100
+
+/// Read complete NUL-delimited paths in bounded chunks so names may contain
+/// newlines and a common query cannot fill memory. Superseded searches stop.
+priv fn indexed_results(folder: str, query: str, hidden: bool, going: || -> bool) -> Indexed needs { std.sys.Process } {
+    let failed = Indexed { note: "Spotlight couldn’t complete the search. Try a different term." }
+    if !valid_index_text(query) { return failed }
+    let result = collect_indexed(index_command(folder, query), folder, hidden, going)
+    if result.paths.is_empty() && going() {
+        let status = std.sys.command("/usr/bin/mdutil")
+        status.args = ["-s", if folder.is_empty() { "/" } else { folder.clone() }]
+        status.timeout_ns = 500_000_000
+        status.env = .Some(["LC_ALL=C"])
+        if (try std.sys.Process.run_status(status)) is .Ok(out) && indexing_disabled(out.stdout) {
+            result.note = if folder.is_empty() { "Spotlight indexing is off on the startup disk." } else { "Spotlight indexing is off on this disk." }
+        }
+    }
+    move result
+}
+
+priv fn indexing_disabled(output: str) -> bool {
+    for line in output.lines() {
+        if line.trim() == "Indexing disabled." || line.trim() == "Indexing and searching disabled." { return true }
+    }
+    false
+}
+
+priv fn collect_indexed(cmd: std.sys.Command, folder: str, hidden: bool, going: || -> bool) -> Indexed needs { std.sys.Process } {
+    let failed = Indexed { note: "Spotlight couldn’t complete the search. Try a different term." }
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let .Ok(child) = try std.sys.spawn_io(cmd, opts) else { return failed }
+    let buffer = std.bytes.Bytes.new()
+    let result = Indexed {}
+    let tail = std.bytes.Bytes.new()
+    let scanned: u64 = 0
+    let began = std.perf.now_ns()
+    loop {
+        if !going() { child.abort(); return failed }
+        if std.perf.now_ns() - began >= 5_000_000_000 {
+            child.abort()
+            result.note = if result.paths.is_empty() { "The search timed out. Try a more specific term." } else { "Search timed out. Showing partial results." }
+            return result
+        }
+        buffer.clear()
+        match try child.read_stdout_within(mut buffer, 50_000_000) {
+            .Err(e) => { if e.kind is .TimedOut { continue }; child.abort(); return failed }
+            .Ok(0) => {
+                let .Ok(.Code { code: 0 }) = try child.close_exit() else { return failed }
+                return result
+            }
+            .Ok(_) => {}
+        }
+        let bytes = buffer.view_of()
+        scanned += buffer.len()
+        for j in 0..buffer.len() {
+            if bytes[j] != 0 {
+                if tail.len() >= 4096 { child.abort(); return failed }
+                tail.push_byte(bytes[j])
+                continue
+            }
+            let path = tail.to_str() ?? ""
+            tail.clear()
+            if allowed_result(path, folder, hidden) { result.paths.push(move path) }
+            if result.paths.len() >= INDEX_LIMIT { break }
+        }
+        if result.paths.len() >= INDEX_LIMIT || scanned >= 2_097_152 {
+            child.abort()
+            result.note = if result.paths.is_empty() { "Too many matches. Narrow your search." } else { "Showing partial results. Narrow your search." }
+            return result
+        }
+    }
+}
+
+priv fn index_worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) needs { std.sys.Process } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { break }
+        if job is .Index { serial, folder, query, hidden } {
+            if query.is_empty() || jobs.len() > 0 { continue }
+            let result = indexed_results(folder, query, hidden, || jobs.len() == 0 && !jobs.is_closed())
+            let _ = replies.send(.Indexed { serial, paths: result.paths.clone(), note: result.note.clone() })
+        }
+    }
+}
+
+priv fn index_message(s: State) -> str {
+    if s.indexed.waiting { return "Searching Spotlight…" }
+    if !s.indexed.note.is_empty() { return s.indexed.note.clone() }
+    if s.indexed.submitted { return "No indexed matches. Some folders may be excluded." }
+    if s.ask.trim().is_empty() { return "" }
+    let count: u64 = 0
+    for _ in s.ask.trim().chars() { count += 1 }
+    if count < 2 { return "Enter at least two characters." }
+    "Use a short phrase without wildcards, quotes or backslashes."
+}

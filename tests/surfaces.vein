@@ -83,6 +83,42 @@ settle
 expect shows Nothing matches
 key Esc
 settle
+# Partial filters give a hint. A finished but invalid one explains the error.
+key f c
+type kind:p
+settle
+expect shows Try kind:image, kind:pdf or kind:folder
+type fd
+settle
+expect shows Unknown kind “pfd”. Try kind:pdf.
+expect shows Use name: to search for literal text.
+key Esc
+settle
+# Filter presets and the saved-search commands have their own labels and symbols.
+key k c
+type Find PDFs
+settle
+expect shows kind:pdf
+key Enter
+settle
+expect shows No matches
+expect shows bookmark
+key k c
+type Save Search
+settle
+expect shows Save Search
+key Enter
+settle
+expect shows bookmark.fill
+key Esc
+settle
+key k c
+type Saved Search
+settle
+expect shows Saved Search · kind:pdf · ~/Work
+expect shows Remove Saved Search · kind:pdf · ~/Work
+key Esc
+settle
 key f c
 type zzz
 settle

@@ -1,0 +1,56 @@
+# Replace is pressed for one file, and Return answers for it before the mouse is let go. The next file, now shown in
+# the same place, must not be replaced.
+dir Target
+file Target/one.txt old-one
+file Target/two.txt old-two
+file one.txt new-one-longer
+file two.txt new-two-longer
+settle
+key a c
+key c c
+key Home
+key Enter
+settle
+expect path Target
+key v c
+settle
+expect clash
+hold replace
+key Enter
+let-go
+settle
+expect file Target/one.txt old-one
+expect file Target/two.txt old-two
+# Return answered for the first, and the second is still asked about.
+expect clash
+key Enter
+settle
+expect file Target/two.txt old-two
+expect file Target/one%202.txt new-one-longer
+expect file Target/two%202.txt new-two-longer
+key z c
+settle
+# An ordinary click still answers, and then Return answers for the next.
+key v c
+settle
+expect clash
+hold replace
+let-go
+expect clash
+key Enter
+settle
+expect file Target/one.txt new-one-longer
+expect file Target/two.txt old-two
+expect file Target/two%202.txt new-two-longer
+key z c
+settle
+# So does one for all of them.
+key v c
+settle
+hold all
+let-go
+hold replace
+let-go
+settle
+expect file Target/one.txt new-one-longer
+expect file Target/two.txt new-two-longer

@@ -4,7 +4,7 @@ namespace vein
 /// but only while its `mark` shows nobody has changed it. A `pair` is the copy half of a move
 /// between disks: it may only go once the original, the next step, is back.
 @derive(std.Json)
-priv struct Step { from: str, to: str, identity: str, made: bool = false, mark: str = "", pair: bool = false, tags: Option<TagChange> = .None }
+priv struct Step { from: str, to: str, identity: str, made: bool = false, mark: str = "", pair: bool = false, tags: Option<TagChange> = .None, permissions: Option<ModeChange> = .None }
 /// The steps of a `together` deed depend on each other, so undo finishes all of them or none.
 /// `beyond` counts items in another disk's Trash, which undo can't bring back. A step to nowhere is an emptied folder.
 @derive(std.Json)
@@ -15,6 +15,7 @@ priv struct History { done: Vec<Deed> = [], undone: Vec<Deed> = [] }
 /// `ids` say which files were meant when the person chose them. A different file that has since
 /// taken the same path is left alone. An empty list means the paths came from another app.
 priv enum Op {
+    Permissions { path: str, id: str, edit: ModeChange }
     Tags { path: str, id: str, before: Vec<u8>, names: Vec<str> }
     Rename { path: str, id: str, name: str }
     MakeFolder { dir: str }
@@ -302,6 +303,7 @@ priv fn record(mut h: History, move deed: Deed, store: str, mut out: Outcome) ne
 
 priv fn run_op(move op: Op, mut h: History, home: str, store: str, meter: u64) -> Outcome needs { Darwin, std.sys.Fs, std.sys.Process } {
     match move op {
+        .Permissions { path, id, edit } => change_permissions(path, id, edit, mut h, store)
         .Tags { path, id, before, names } => change_tags(path, id, before, names, mut h, store)
         .Rename { path, id, name } => {
             if !valid_name(name) { return failed("That name can’t be used.") }
@@ -773,7 +775,7 @@ priv fn note_binned(h: History, more: Vec<Binned>, home: str, store: str) needs 
     if store.is_empty() { return }
     let bin = "${trash_dir(home)}/"
     let fresh = more.clone()
-    if h.done.len() > 0 { for s in h.done[h.done.len() - 1].steps { if s.to.starts_with(bin) && !s.from.is_empty() { fresh.push(Binned { at: s.to.clone(), home: s.from.clone(), identity: s.identity.clone() }) } } }
+    if h.done.len() > 0 { for s in h.done[h.done.len() - 1].steps { if s.to.starts_with(bin) && !s.from.is_empty() && s.to != s.from { fresh.push(Binned { at: s.to.clone(), home: s.from.clone(), identity: s.identity.clone() }) } } }
     if h.undone.len() > 0 { for s in h.undone[h.undone.len() - 1].steps { if s.made && s.from.starts_with(bin) { fresh.push(Binned { at: s.from.clone(), home: s.to.clone(), identity: s.identity.clone() }) } } }
     if fresh.is_empty() { return }
     let seen: Set<str> = Set.new()
@@ -841,6 +843,25 @@ priv fn rewind(mut h: History, home: str, store: str, undo: bool) -> Outcome nee
     let word = if undo { "Undid" } else { "Redid" }
     let verb = if undo { "undo" } else { "redo" }
     let out = Outcome {}
+    // Permission edits are always a single in-place step. Reject mixed
+    // history records before any other step could act on a path.
+    for step in deed.steps {
+        if step.permissions is .Some(edit) {
+            let valid = deed.steps.len() == 1 && !deed.together && deed.beyond == 0 && !step.made && !step.pair &&
+                step.from == step.to && step.tags.is_none() && step.mark.is_empty()
+            let why = if valid { write_mode(step.from, step.identity, edit, undo) } else { "Invalid permission history." }
+            if why.is_empty() {
+                out.select = [step.from.clone()]
+                out.notice = "$word Permissions"
+                if undo { h.undone.push(deed.clone()) } else { h.done.push(deed.clone()) }
+            } else { out = failed("Couldn’t $verb permissions. $why") }
+            if !save_history(store, mut h) {
+                out.problem = true
+                out.notice.push(" History couldn’t be saved.")
+            }
+            return move out
+        }
+    }
     if undo { deed.steps.reverse() }
     let total = deed.steps.len()
     let turned: Vec<Step> = []
@@ -1048,5 +1069,45 @@ priv fn change_tags(path: str, id: str, before: Vec<u8>, names: Vec<str>, mut h:
         else { for value in old { if !names.contains(value) { break "Removed “${display_name(tag_name(value))}”" } } else { "Updated tags" } }
     let out = Outcome { notice: move change, select: [path.clone()] }
     record(mut h, Deed { title: "Tags", steps: [move step] }, store, mut out)
+    move out
+}
+
+@derive(std.Json)
+priv struct ModeChange { before: Access, after: u64 }
+
+/// The descriptor pins the object, not the mode. macOS has no conditional
+/// fchmod. Recheck immediately before, then verify without blind rollback.
+priv fn write_mode(path: str, id: str, edit: ModeChange, undo: bool) -> str needs { Darwin } {
+    let old = edit.before
+    if !safe_bits(old.bits, old.folder) || !safe_bits(edit.after, old.folder) || old.bits == edit.after {
+        return "These permissions can’t be applied safely."
+    }
+    let .Some(fd) = permission_fd(path) else { return "The item moved or can’t be opened safely." }
+    defer { let _ = Darwin.close_only(fd) }
+    let expect = if undo { edit.after } else { old.bits }
+    let desired = if undo { old.bits } else { edit.after }
+    let now = access_on(fd, id)
+    if !now.problem.is_empty() { return now.problem.clone() }
+    if !matches_access(old, now.access, expect) { return "Access changed. Check permissions again." }
+    let ok = (try Darwin.set_mode(fd, desired.to_u16())).is_ok()
+    if !ok { return "macOS didn’t allow this change." }
+    let result = access_on(fd, id)
+    if !result.problem.is_empty() || !matches_access(old, result.access, desired) {
+        return "Couldn’t verify the new permissions. Check Get Info."
+    }
+    ""
+}
+
+priv fn matches_access(expected: Access, current: Access, bits: u64) -> bool {
+    expected.birth == current.birth && expected.owner == current.owner && expected.group == current.group &&
+        expected.folder == current.folder && current.bits == bits
+}
+
+priv fn change_permissions(path: str, id: str, edit: ModeChange, mut h: History, store: str) -> Outcome needs { Darwin, std.sys.Fs } {
+    let why = write_mode(path, id, edit, false)
+    if !why.is_empty() { return failed(why) }
+    let step = Step { from: path.clone(), to: path.clone(), identity: id.clone(), permissions: .Some(edit.clone()) }
+    let out = Outcome { notice: "Changed permissions to ${mode_number(edit.after)}", select: [path.clone()] }
+    record(mut h, Deed { title: "Permissions", steps: [move step] }, store, mut out)
     move out
 }

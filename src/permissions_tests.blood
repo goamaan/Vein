@@ -1,0 +1,134 @@
+namespace vein
+
+test "permissions inspect only the selected local item" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-access")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let path = "$root/test"
+        std.sys.write_text(path, "one")?
+        let state = read_access(path, identity_of(path))
+        if !state.problem.is_empty() { std.sys.Stdio.eprintln(state.problem) }
+        assert state.problem.is_empty() && !state.access.folder
+        assert state.access.bits == (read_mode(path, "") & 0x1ff)
+        assert !read_access(path, "bad").problem.is_empty()
+    }
+}
+
+priv fn fixture_mode(path: str, bits: u64) needs { Darwin } {
+    let .Some(fd) = permission_fd(path) else { assert false; return }
+    defer { let _ = Darwin.close_only(fd) }
+    assert (try Darwin.set_mode(fd, bits.to_u16())).is_ok()
+}
+
+test "permissions change one file or folder and undo and redo after restart" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-permissions")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let file = "${b.root}/A/note"
+        std.sys.write_text(file, "unchanged")?
+        for path in [file.clone(), "${b.root}/A"] {
+            let folder = path != file
+            let bits: u64 = if folder { 0x1c0 } else { 0x180 }
+            fixture_mode(path, bits)
+            let id = identity_of(path)
+            let start = read_access(path, id)
+            assert start.problem.is_empty() && start.access.bits == bits
+            let edit = ModeChange { before: start.access.clone(), after: bits ^ 0x80 }
+            let h = History {}
+            let out = perform(.Permissions { path: path.clone(), id: id.clone(), edit: edit.clone() }, mut h, b.root, b.store)
+            assert out.did && !out.problem && out.undo == "Permissions"
+            assert read_access(path, id).access.bits == edit.after
+            assert std.sys.Fs.read_text(file)? == "unchanged"
+            if folder { assert (read_mode(file, "") & 0x1ff) == 0x180 }
+            let a = load_history(b.store)
+            assert !perform(.Undo, mut a, b.root, b.store).problem && read_access(path, id).access.bits == bits
+            let r = load_history(b.store)
+            assert !perform(.Redo, mut r, b.root, b.store).problem && read_access(path, id).access.bits == edit.after
+            assert !perform(.Undo, mut r, b.root, b.store).problem
+        }
+    }
+}
+
+test "permissions fail closed on a stale mode, owner, group, path or unsafe history" {
+    provide { std.sys.Host, Darwin, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-conflict")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let path = "${b.root}/A/file"
+        std.sys.write_text(path, "original")?
+        fixture_mode(path, 0x180)
+        let id = identity_of(path)
+        let before = read_access(path, id).access
+        let edit = ModeChange { before: before.clone(), after: 0x1c0 }
+        for mode in [0u64, 0x180, 0x380, 0x981, UNKNOWN] {
+            assert !write_mode(path, id, ModeChange { before: before.clone(), after: mode }, false).is_empty()
+        }
+        let other = edit.clone()
+        other.before.group ^= 1
+        assert !write_mode(path, id, other, false).is_empty()
+        assert !permission_owner(0, 0, 0) && !permission_owner(1, 2, 1) && !permission_owner(2, 1, 1)
+        std.sys.Fs.symlink(path, "${b.root}/link")?
+        std.sys.Fs.symlink("${b.root}/A", "${b.root}/alias")?
+        for link in ["${b.root}/link", "${b.root}/alias/file"] { assert !write_mode(link, id, edit, false).is_empty() }
+        assert read_access(path, id).access.bits == 0x180
+        let h = History {}
+        let op = Op.Permissions { path: path.clone(), id: id.clone(), edit: edit.clone() }
+        fixture_mode(path, 0x1a0)
+        assert perform(op.clone(), mut h, b.root, b.store).problem && h.done.is_empty()
+        fixture_mode(path, 0x180)
+        assert perform(op.clone(), mut h, b.root, b.store).did
+        fixture_mode(path, 0x1a4)
+        assert perform(.Undo, mut h, b.root, b.store).problem && h.undone.is_empty()
+        assert (read_mode(path, id) & 0xfff) == 0x1a4
+        fixture_mode(path, 0x180)
+        assert perform(op.clone(), mut h, b.root, b.store).did
+        assert !perform(.Undo, mut h, b.root, b.store).problem
+        std.os.link(path, "${b.root}/hard")?
+        assert perform(.Redo, mut h, b.root, b.store).problem && h.done.is_empty()
+        assert (read_mode(path, id) & 0xfff) == 0x180
+        assert !relocate(path, "${b.root}/kept", id).is_empty()
+        std.sys.write_text(path, "replacement")?
+        fixture_mode(path, 0x180)
+        assert perform(move op, mut h, b.root, b.store).problem
+        assert (read_mode(path, "") & 0xfff) == 0x180
+    }
+}
+
+test "permissions require plain owner access and a local disk that enforces ownership" {
+    assert !safe_bits(0x100, true) && !safe_bits(0x80, false)
+    let disk = Vec.filled(128, 0u8)
+    disk[72] = 97; disk[73] = 112; disk[74] = 102; disk[75] = 115
+    assert !mode_volume(disk)
+    disk[65] = 16
+    assert mode_volume(disk)
+    disk[64] = 1
+    assert !mode_volume(disk)
+    disk[64] = 0; disk[66] = 32
+    assert !mode_volume(disk)
+    disk[66] = 0; disk[76] = 120
+    assert !mode_volume(disk)
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-access-limits")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let path = "${b.root}/A/note"
+        std.sys.write_text(path, "data")?
+        let id = identity_of(path)
+        fixture_mode(path, 0x380)
+        assert read_access(path, id).problem.contains("special")
+        fixture_mode(path, 0x180)
+        let before = read_access(path, id).access
+        let op = Op.Permissions { path: path.clone(), id: id.clone(), edit: ModeChange { before, after: 0x1c0 } }
+        let h = History {}
+        let out = perform(move op, mut h, b.root, "")
+        assert out.did && out.problem && out.notice.contains("history")
+        let cmd = std.sys.command("/bin/chmod")
+        cmd.args = ["+a", "everyone allow readattr", path.clone()]
+        let _ = std.sys.Process.run(cmd)?
+        assert read_access(path, id).problem.contains("access control")
+        assert perform(.Undo, mut h, b.root, b.store).problem
+        assert (read_mode(path, id) & 0xfff) == 0x1c0
+    }
+}

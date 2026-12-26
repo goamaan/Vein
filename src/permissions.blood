@@ -87,3 +87,82 @@ priv fn permission_rows(s: State, mut v: ui.View<Msg>) {
     let note = if (mode & 0xf000) == 0xa000 { "These permissions describe the link." } else { "Access lists and macOS can change access." }
     v.text_box("note", note, .Fill, .Fixed(14.0), ink(mut v, SOFT, CAPTION, ui.FACE_REGULAR))
 }
+
+/// Capture the principals as well as the bits. A changed group would give
+/// access to a different set of people even if the mode stayed the same.
+@derive(std.Json)
+priv struct Access {
+    birth: str = ""
+    owner: u32 = 0
+    group: u32 = 0
+    folder: bool = false
+    bits: u64 = 0
+}
+
+priv struct AccessRead { access: Access = Access {}, problem: str = "" }
+
+priv fn safe_bits(bits: u64, folder: bool) -> bool {
+    bits <= 0x1ff && (bits & 0x100) != 0 && (!folder || (bits & 0x40) != 0)
+}
+
+priv fn mode_volume(disk: [u8]) -> bool {
+    if disk.len() < 77 || !supports_details(disk) { return false }
+    // f_flags: require MNT_LOCAL, reject MNT_RDONLY and MNT_IGNORE_OWNERSHIP.
+    let flags = read_u32(disk, 64)
+    (flags & 0x201001) == 0x1000 && (if disk[72] == 97 { disk[76] == 0 } else { disk[75] == 0 })
+}
+
+priv fn permission_fd(path: str) -> Option<i32> needs { Darwin } {
+    if !path.starts_with("/") || path == "/" || std.path.normalize(path) != path { return .None }
+    provide { std.mem.Arena } {
+        let .Ok(p) = try std.ffi.CStr.from_str(path) else { return .None }
+        // O_NOFOLLOW_ANY includes parent directories. Never block on a
+        // substituted FIFO or let a helper inherit the descriptor.
+        let .Ok(fd) = try Darwin.open_only(p, 0x21000004) else { return .None }
+        .Some(fd)
+    }
+}
+
+priv fn permission_owner(owner: u32, real: u32, effective: u32) -> bool {
+    effective != 0 && real == effective && effective == owner
+}
+
+priv fn access_on(fd: i32, id: str) -> AccessRead needs { Darwin } {
+    let unknown = AccessRead { problem: "Vein couldn’t check this item’s permissions." }
+    let disk = Vec.filled(4096, 0u8)
+    if (try Darwin.fstatfs(fd, mut disk.items.slice_mut(0, 4096))).is_err() || !mode_volume(disk) {
+        return AccessRead { problem: "Permissions can’t be changed safely on this disk." }
+    }
+    let sec = Darwin.security()
+    if sec == 0 { return unknown }
+    defer Darwin.free_security(sec)
+    let raw = std.sys.zero_stat()
+    if (try Darwin.security_stat(fd, mut raw, sec)).is_err() { return unknown }
+    let st = std.sys.stat_meta(raw)
+    if st.inode == 0 || id.ends_with(":empty") || identity("${st.dev}", st.inode) != id || !(st.kind is .File || st.kind is .Dir) {
+        return AccessRead { problem: "The item changed. Select it again." }
+    }
+    // Refuse locked, append-only and cloud-only items.
+    if (std.sys.stat_flags(raw) & 0x40060006) != 0 { return AccessRead { problem: "This item is locked or unavailable locally." } }
+    let .Some(born) = std.sys.stat_birth(raw) else { return unknown }
+    let owner = std.sys.stat_uid(raw)
+    if !permission_owner(owner, Darwin.real_user(), Darwin.effective_user()) {
+        return AccessRead { problem: "Only the owner can change permissions here." }
+    }
+    if st.kind is .File && st.nlink != 1 { return AccessRead { problem: "This file has other hard links." } }
+    let acl = -1i32
+    // FILESEC_ACL. Only a confirmed absence is safe to edit here.
+    if (try Darwin.has_property(sec, 5, mut acl)).is_err() { return unknown }
+    if acl != 0 { return AccessRead { problem: "This item has an access control list. Use Finder to edit it." } }
+    let bits = st.mode.to_u64() & 0xfff
+    let folder = st.kind is .Dir
+    if bits > 0x1ff { return AccessRead { problem: "This item has special permissions. Vein leaves them intact." } }
+    if !safe_bits(bits, folder) { return AccessRead { problem: "Vein needs owner access to undo a change." } }
+    AccessRead { access: Access { birth: "${born.sec}:${born.nsec}", owner, group: std.sys.stat_gid(raw), folder, bits } }
+}
+
+priv fn read_access(path: str, id: str) -> AccessRead needs { Darwin } {
+    let .Some(fd) = permission_fd(path) else { return AccessRead { problem: "Vein couldn’t open this item safely." } }
+    defer { let _ = Darwin.close_only(fd) }
+    access_on(fd, id)
+}

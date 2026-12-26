@@ -281,3 +281,28 @@ settle
 key 2 co
 expect view Grid
 expect in-view
+# At the end of a list that has just grown, a click lands on the file that is drawn there, and the wheel starts from
+# what is on screen.
+key 1 co
+settle
+size 1120 360
+frames 80
+key End
+size 1120 720
+down 400 200
+up 400 200
+expect selected p203.png
+key Home
+key End
+settle
+down 400 200
+up 400 200
+expect selected p203.png
+size 1120 360
+frames 80
+key End
+size 1120 720
+wheel 400 200 -140
+down 400 200
+up 400 200
+expect selected p198.png

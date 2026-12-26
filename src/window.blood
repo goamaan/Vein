@@ -386,7 +386,7 @@ priv fn table(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
     } }
     let n = s.rows.len()
     let most = std.num.max(tall(s, width) - page, 0.0)
-    let top = std.num.clamp(s.top, 0.0, most)
+    let top = top_in(s, width, page)
     let into = s.dropping && s.over.is_empty() && drop_target(s) == s.path
     v.stack("files", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, border: if into { .Some(rgb(RED)) } else { .None }, border_w: if into { 1.0 } else { 0.0 }, radius: if into { 8.0 } else { 0.0 } }) }) { mut v =>
         if !(s.unread is .None) { unreadable(s, mut v, width, page) }

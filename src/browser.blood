@@ -418,6 +418,8 @@ priv fn lines(n: u64, across: u64) -> u64 { (n + across - 1) / across }
 /// Whether this view is a picture of the folder that doesn’t scroll.
 priv fn mapped(view: str) -> bool { view == "Sizes" || view == "Veins" }
 priv fn tall(s: State, wide: f32) -> f32 { if mapped(s.view) { 0.0 } else { lines(s.rows.len(), lanes(s.view, wide)).to_f32() * line_h(s.view) + 8.0 } }
+/// How far down a list of this size is on screen. It may have grown since it was last scrolled.
+priv fn top_in(s: State, wide: f32, page: f32) -> f32 { std.num.clamp(s.top, 0.0, std.num.max(tall(s, wide) - page, 0.0)) }
 priv fn limit(s: State) -> f32 { std.num.max(tall(s, s.wide) - s.page, 0.0) }
 priv fn scroll(mut s: State, top: f32) { measure(mut s); if top == top { s.top = std.num.clamp(top, 0.0, limit(s)) } }
 
@@ -448,12 +450,13 @@ priv fn row_at(s: State, x: f32, y: f32, w: f32, h: f32) -> u64 {
     }
     if s.view == "Veins" { return if node_at(s, x, y, w, h) is .Some(n) { n.row } else { UNKNOWN } }
     let across = lanes(s.view, w)
-    let line = ((s.top + y) / line_h(s.view)).to_u64()
+    let top = top_in(s, w, h)
+    let line = ((top + y) / line_h(s.view)).to_u64()
     let at: u64 = line
     if s.view == "Grid" {
         let lane = (std.num.max(x - EDGE, 0.0) / cell_w(w)).to_u64()
         let in_x = x - EDGE - lane.to_f32() * cell_w(w)
-        let in_y = s.top + y - line.to_f32() * CELL_H
+        let in_y = top + y - line.to_f32() * CELL_H
         if lane >= across || in_x < 4.0 || in_x > cell_w(w) - 4.0 || in_y < 4.0 || in_y > CELL_H - 4.0 { return UNKNOWN }
         at = line * across + lane
     }
@@ -1197,7 +1200,7 @@ priv fn change(mut s: State, move msg: Msg) {
         .SwitchPane => { let _ = switch_pane(mut s) }
         .OtherSort(key) => { if switch_pane(mut s) { change(mut s, .Sort(move key)) } }
         .Across(copy) => send_across(mut s, copy)
-        .OtherWheel { dy, height } => { s.other.top = std.num.clamp(s.other.top + dy, 0.0, std.num.max(s.other.rows.len().to_f32() * ROW + 8.0 - height, 0.0)) }
+        .OtherWheel { dy, height } => { let most = std.num.max(s.other.rows.len().to_f32() * ROW + 8.0 - height, 0.0); s.other.top = std.num.clamp(std.num.min(s.other.top, most) + dy, 0.0, most) }
         .OtherPress { row, toggle, range, menu, x, y } => {
             if switch_pane(mut s) && row < s.rows.len() {
                 if !menu || !s.picked[s.rows[row]] { pick(mut s, row, toggle, range) }

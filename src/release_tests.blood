@@ -25,3 +25,28 @@ test "release rehearsal refuses changed bytes, wrong refs, skipped checks and mi
         for c in cases { assert result.stdout.contains("refused ${c.0} ${c.1}") }
     }
 }
+
+test "the download verifier rejects AppleDouble files even when the checksum matches" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-zip")?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        for item in ["Vein.app/Contents/._Info.plist", "__MACOSX/metadata"] {
+            let file = "$root/$item"
+            let archive = "$root/archive-${leaf(item)}.zip"
+            std.sys.Fs.make_dir_all(folder_of(file))?
+            std.sys.write_text(file, "synthetic")?
+            let zip = std.sys.command("/usr/bin/zip")
+            zip.cwd = root.clone()
+            zip.args = ["-q", archive.clone(), item.clone()]
+            let _ = std.sys.Process.run(zip)?
+            let hash = std.sys.command("/usr/bin/shasum")
+            hash.args = ["-a", "256", archive.clone()]
+            let digest = std.sys.Process.run(hash)?.stdout.split(" ")[0].clone()
+            let verify = std.sys.command("/bin/bash")
+            verify.args = ["scripts/verify-download.sh", archive.clone(), digest]
+            let result = std.sys.Process.run_status(verify)?
+            assert result.status is .Code { code: 1 } && result.stderr.contains("AppleDouble metadata")
+        }
+    }
+}

@@ -589,9 +589,12 @@ priv fn largest(s: State, count: u64, branches: bool) -> Vec<(u64, u64)> {
     move big
 }
 
+/// How many of the largest items Sizes draws.
+priv const TILES: u64 = 40
+
 /// Lays the largest items out as areas in proportion to their size, keeping each close to square.
 priv fn tiles(s: State, w: f32, h: f32) -> Vec<Tile> {
-    let big = largest(s, 40, false)
+    let big = largest(s, TILES, false)
     let out: Vec<Tile> = []
     let left: f64 = 0.0
     for b in big { left += b.1.to_f64() }
@@ -1630,7 +1633,7 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .Trash => { if under_trash(s) { change(mut s, .Delete) } else if s.picks > 0 { let paths = selected(s); let ids = selected_ids(s); act(mut s, .Trash { paths: move paths, ids: move ids }) } }
         .Copy => { if s.picks > 0 { s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = false; say(mut s, "Copied ${count_of(s.picks)}", false, false) } }
-        .Cut => { if s.picks > 0 { s.cut_ids = Set.new(); for id in selected_ids(s) { let _ = s.cut_ids.insert(id.clone()) }; s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = true; say(mut s, "Cut ${count_of(s.picks)}. Paste where you want it.", false, false) } }
+        .Cut => { if s.picks > 0 { s.cut_ids = Set.new(); for id in selected_ids(s) { let _ = s.cut_ids.insert(id.clone()) }; s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = true; say(mut s, "Cut ${count_of(s.picks)}. Paste where you want ${if s.picks == 1 { "it" } else { "them" }}.", false, false) } }
         .CopyPath => copy_paths(mut s, .Absolute)
         .CopyAs(style) => copy_paths(mut s, style)
         .Duplicate => {

@@ -46,7 +46,8 @@ move 500 200
 settle
 key 3 co
 settle
-expect shows Largest first. Double-click a folder to look inside.
+# Three of the seven are empty folders, which take no space to draw
+expect shows 4 of 7 shown, largest first. Double-click a folder to look inside.
 move 300 130
 settle
 move 847 329

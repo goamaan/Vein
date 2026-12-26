@@ -1455,3 +1455,104 @@ test "the menu over something inside a branch of Veins is only about that" {
         assert s.going.path == folder_of(n.path) && s.want == [leaf(n.path)]
     }
 }
+
+test "Sizes and Veins say how much of the folder they draw, and the status bar counts everything selected" {
+    let s = garden()
+    // Five more than Sizes draws, two of them empty.
+    for n in 40..45u64 {
+        s.items.push(Entry { name: "g$n", search: "g$n", identity: "1:$n", kind: "File", bytes: if n < 42 { 0 } else { 900_000 } })
+        s.rows.push(n)
+        s.picked.push(false)
+    }
+    change(mut s, .SelectAll)
+    for view in ["Veins", "Sizes"] {
+        s.view = view.clone()
+        for (w, h) in [(1500.0f32, 900.0f32), (1120.0, 720.0), (480.0, 320.0)] {
+            s.wide = w
+            let text = words(drawn(s, w, h))
+            assert text.contains("45 of 45 selected")
+            assert text.contains(if view == "Veins" { "14 of 45 shown" } else { " of 45 shown" })
+        }
+    }
+    // What it says is what is there, also when the smallest are left out as specks.
+    let f = frame_of(s, 1500.0, 900.0)
+    assert words(drawn(s, 1500.0, 900.0)).contains("${tiles(s, f.width, f.page).len()} of 45 shown, largest first.")
+    // Nothing to add when all of it is in the picture.
+    let few = sample(0)
+    let items: Vec<Entry> = []
+    for n in [600u64, 300, 100] { items.push(Entry { name: "f$n", search: "f$n", bytes: n, identity: "1:$n" }) }
+    arrive(mut few, "/demo/Sizes", move items, 1)
+    few.view = "Sizes"
+    assert words(drawn(few, 1120.0, 720.0)).contains("Largest first. Double-click a folder to look inside.\n")
+}
+
+test "whatever is selected in Veins has its name in the picture" {
+    let s = garden()
+    let all = limbs(s)
+    for k in 0..all.len() {
+        pick(mut s, all[k].row, false, false)
+        let name = s.items[s.rows[all[k].row]].name.clone()
+        assert words(drawn(s, 640.0, 480.0)).contains("$name\n")
+        // With one on the other side as well, both come before larger ones that aren't selected.
+        let other = all[(k + 7) % all.len()].row
+        pick(mut s, other, true, false)
+        let text = words(drawn(s, 700.0, 520.0))
+        assert text.contains("$name\n") && text.contains("${s.items[s.rows[other]].name}\n")
+    }
+}
+
+test "Details for the open folder describe the folder, also while a search shows something else" {
+    let s = sample(3)
+    s.details = true
+    let facts = "Folders\n1\nFiles\n3\nSize\n3 B\n"
+    assert words(drawn(s, 700.0, 520.0)).contains(facts)
+    change(mut s, .Query("rep"))
+    hear(mut s, .Found { gen: s.seek, items: [Entry { name: "Archive/report.txt", search: "report.txt", found: true, bytes: 5_000_000, identity: "1:9" }] })
+    // The best match is selected at once. A click on empty space lets it go.
+    clear_picks(mut s)
+    let text = words(drawn(s, 1120.0, 720.0))
+    assert text.contains("1 match") && text.contains(facts)
+}
+
+test "several cut items are them, and an empty Trash takes no space" {
+    let s = sample(3)
+    pick(mut s, 0, false, false)
+    change(mut s, .Cut)
+    assert s.toast == "Cut 1 item. Paste where you want it."
+    change(mut s, .SelectAll)
+    change(mut s, .Cut)
+    assert s.toast == "Cut 4 items. Paste where you want them."
+    let bin = State { home: "/demo", path: "/demo/.Trash" }
+    assert !words(drawn(bin, 1120.0, 720.0)).contains("take up space")
+    bin.items = [Entry { name: "a", search: "a", identity: "1:1" }]
+    bin.rows = [0]
+    bin.picked = [false]
+    assert words(drawn(bin, 1120.0, 720.0)).contains("take up space")
+}
+
+test "Search This Mac draws no empty results before anything is typed" {
+    let s = sample(3)
+    s.finder = true
+    s.indexed.active = true
+    let results = ui.key("vein").child("finder").child("frame").child("card").child("results")
+    let scene = drawn(s, 1120.0, 720.0)
+    assert scene.rect_of(ask_id()).is_some() && scene.rect_of(results).is_none()
+    s.ask = "a"
+    assert drawn(s, 1120.0, 720.0).rect_of(results).is_some()
+}
+
+test "the right-click menu is as wide as its longest title, and stays in the window" {
+    let s = sample(3)
+    s.menu_rows = menu_items(s)
+    s.menu = true
+    s.menu_x = 5000.0
+    let card = ui.key("vein").child("menu").child("frame").child("card")
+    let scene = drawn(s, 1120.0, 720.0)
+    assert words(scene).contains("Add This Folder to Sidebar\n")
+    let .Some(r) = scene.rect_of(card) else { assert false; return }
+    assert r.x + r.w == 1112.0
+    // A name that could be any length is still cut, rather than filling the window.
+    s.menu_rows[0].title = "Copy to a folder with a very long name that goes on and on and on"
+    let .Some(r) = drawn(s, 1120.0, 720.0).rect_of(card) else { assert false; return }
+    assert r.w == 320.0 && r.x + r.w == 1112.0
+}

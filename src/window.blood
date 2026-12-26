@@ -378,13 +378,28 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
     }
 }
 
+/// How to read Sizes and Veins, in as many words as fit, starting with how much of the folder is in the picture.
+priv fn about_map(s: State, mut v: ui.View<Msg>, drawn: u64, room: f32) {
+    let sizes = s.view == "Sizes"
+    let part = if drawn > 0 && drawn < s.rows.len() { "${grouped(drawn)} of ${grouped(s.rows.len())} shown" } else { "" }
+    let how = if sizes { "Largest first." } else { "The thicker the vein, the more space it takes." }
+    let lead = if part.is_empty() { how } else if sizes { "$part, largest first." } else { "$part. $how" }
+    let font = ui.Font.sized(CAPTION, ui.FACE_MEDIUM)
+    let text = "$lead Double-click a folder to ${if sizes { "look inside" } else { "follow it" }}."
+    if v.measure_text(text, font) > room { text = lead.clone() }
+    if v.measure_text(text, font) > room { text = if !part.is_empty() { part.clone() } else { "Thicker takes more space" } }
+    v.text("about", text, ink(mut v, FAINT, CAPTION, ui.FACE_MEDIUM))
+}
+
 priv fn table(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
     let cols = columns(width)
     if split(s) { pane_header(s, mut v, width, true) }
+    // Both draw only the largest, and say so, since Select All takes the rest too.
+    let areas: Vec<Tile> = if s.view == "Sizes" { tiles(s, width, page) } else { [] }
+    let branches: Vec<Limb> = if s.view == "Veins" { limbs(s) } else { [] }
     if s.view != "List" {
         v.row("headings", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 16.0, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
-            if s.view == "Sizes" { v.text("about", "Largest first. Double-click a folder to look inside.", ink(mut v, FAINT, CAPTION, ui.FACE_MEDIUM)) }
-            else if s.view == "Veins" { v.text("about", "The thicker the vein, the more space it takes. Double-click a folder to follow it.", ink(mut v, FAINT, CAPTION, ui.FACE_MEDIUM)) }
+            if mapped(s.view) { about_map(s, mut v, areas.len() + branches.len(), width - 40.0) }
             else if width < 300.0 { heading(s, mut v, s.sort, .Hug, false) }
             else { for key in ["Name", "Date Modified", "Size", "Kind"] { heading(s, mut v, key, .Hug, false) } }
         }
@@ -401,8 +416,8 @@ priv fn table(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
     v.stack("files", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, border: if into { .Some(rgb(RED)) } else { .None }, border_w: if into { 1.0 } else { 0.0 }, radius: if into { 8.0 } else { 0.0 } }) }) { mut v =>
         if !(s.unread is .None) { unreadable(s, mut v, width, page) }
         else if n == 0 && !s.loading && !s.seeking { nothing(s, mut v) }
-        else if s.view == "Veins" { veins_view(s, mut v, width, page) }
-        else if s.view == "Sizes" { size_map(s, mut v, width, page) }
+        else if s.view == "Veins" { veins_view(s, mut v, move branches, width, page) }
+        else if s.view == "Sizes" { size_map(s, mut v, areas, width, page) }
         else if s.view == "Grid" { grid(s, mut v, width, page, top) }
         else { rows(s, mut v, width, page, top, cols) }
         if s.band {
@@ -597,7 +612,11 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
     let items = s.menu_rows
     let vp = v.vp()
     let tall = items.len().to_f32() * 28.0 + 12.0
-    let x = std.num.max(std.num.min(s.menu_x, vp.w - 232.0), 8.0)
+    // As wide as its longest title, within reason, like any Mac menu.
+    let room: f32 = 131.0
+    for c in items { room = std.num.clamp(v.measure_text(c.title, ui.Font.sized(BODY, ui.FACE_REGULAR)) + 1.0, room, 227.0) }
+    let wide = room + 93.0
+    let x = std.num.max(std.num.min(s.menu_x, vp.w - wide - 8.0), 8.0)
     let y = std.num.max(std.num.min(s.menu_y, vp.h - tall - 8.0), 8.0)
     v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
         v.rect("shade", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
@@ -608,7 +627,7 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
                 overlay: true, bg: .Some(rgb(0x272223)), border: .Some(rgb(0x433a3b)), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(5.0)
                 shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.45, fade_enter: true, transition: .Curve(ui.motion.LEAD.enter)
             })
-            v.scroll("card", ui.Box { w: .Fixed(224.0), h: .Fixed(std.num.min(tall, vp.h - 16.0)), style }) { mut v =>
+            v.scroll("card", ui.Box { w: .Fixed(wide), h: .Fixed(std.num.min(tall, vp.h - 16.0)), style }) { mut v =>
                 v.key(.Escape, ui.Mods {}, .Escape)
                 menu_keys(mut v)
                 let hover = v.style(ui.Style { radius: 5.0, hover_bg: .Some(rgb(PICKED)) })
@@ -616,7 +635,7 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
                     v.row(row_id(s, items[i]), ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: hover }) { mut v =>
                         v.on_click(.MenuPick { name: row_id(s, items[i]), aim: s.menu_aim })
                         symbol(mut v, "icon", items[i].icon, 12.0, SOFT)
-                        v.text_box("title", fit(mut v, items[i].title, 131.0, ui.Font.sized(BODY, ui.FACE_REGULAR)), .Fill, .Fixed(17.0), ink(mut v, INK, BODY, ui.FACE_REGULAR))
+                        v.text_box("title", fit(mut v, items[i].title, room, ui.Font.sized(BODY, ui.FACE_REGULAR)), .Fill, .Fixed(17.0), ink(mut v, INK, BODY, ui.FACE_REGULAR))
                         v.text("key", items[i].note, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
                     }
                 }
@@ -721,6 +740,8 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                     })
                     v.field("ask", if tagging { "Find or create a tag" } else if apps { "Filter applications" } else if indexed { "Type a search and press Return" } else if s.going_to { "Type a folder’s name, or a path like ~/Downloads" } else { "Find a command, file, folder or path" }, s.ask, ui.FieldSpec { h: .Fixed(28.0), style: field }, |move q| .Ask(move q))
                 }
+                // Nothing to list or say until a search is typed.
+                if indexed && list.is_empty() && index_message(s).is_empty() { return }
                 rule(mut v, "line")
                 v.col("results", ui.Box { pad: ui.Insets.all(6.0) }) { mut v =>
                     if list.is_empty() {

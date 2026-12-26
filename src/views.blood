@@ -99,8 +99,7 @@ priv fn edit_box(mut v: ui.View<Msg>) -> ui.StyleId {
 }
 
 /// Everything in the folder drawn by how much room it takes. The largest is the brightest red.
-priv fn size_map(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
-    let all = tiles(s, width, page)
+priv fn size_map(s: State, mut v: ui.View<Msg>, all: Vec<Tile>, width: f32, page: f32) {
     // Opening a folder zooms into it, and going up zooms back out.
     let grown = if reduced(s) { 1.0 } else { v.spring("zoom-${s.path}", if s.blooming { 0.0 } else { 1.0 }, ui.motion.REFLOW) }
     if all.is_empty() { uncounted(s, mut v); return }
@@ -186,12 +185,14 @@ priv fn details(s: State, mut v: ui.View<Msg>) {
         }
         let total: u64 = 0
         let folders: u64 = 0
-        for i in s.rows {
-            if s.picks > 0 && !s.picked[i] { continue }
+        let n: u64 = 0
+        // With nothing selected this is about the whole folder, also while a search shows part of it, or things below it.
+        for i in 0..s.items.len() {
+            if if s.picks > 0 { !s.picked[i] } else { s.items[i].found } { continue }
+            n += 1
             if s.items[i].folder { folders += 1 }
             if s.items[i].bytes != UNKNOWN { total += s.items[i].bytes }
         }
-        let n = if s.picks > 0 { s.picks } else { s.rows.len() }
         v.col("picture", ui.Box { h: .Fixed(120.0), align: .Center, justify: .Center }) { mut v => v.system_symbol("icon", if s.picks > 0 { "square.on.square" } else { "folder.fill" }, 64.0, 52.0, 1, .Color { color: rgb(if s.picks > 0 { FILE } else { RED }) }) }
         v.text_box("title", if s.picks > 0 { "${grouped(n)} selected" } else { fit(mut v, display_name(title_of(s, s.path)), INFO - 32.0, title) }, .Fill, .Fixed(20.0), ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
         v.spacer("gap2", .Fixed(1.0), .Fixed(4.0))

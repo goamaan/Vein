@@ -102,7 +102,7 @@ priv fn trash_strip(s: State, mut v: ui.View<Msg>, width: f32) {
         let text = if s.locked {
             if width > 800.0 { "Showing what Vein put here. macOS hides the rest until Vein has Full Disk Access." }
             else if width >= 500.0 { "Showing what Vein put here." } else { "Partial Trash" }
-        } else if width >= 560.0 { "Things here still take up space until you delete them." } else { "Items still use disk space." }
+        } else if s.items.is_empty() { "" } else if width >= 560.0 { "Things here still take up space until you delete them." } else { "Items still use disk space." }
         v.text("text", text, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
         v.space()
         if s.locked {

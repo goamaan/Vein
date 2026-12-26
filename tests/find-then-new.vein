@@ -1,0 +1,22 @@
+dir Archive
+file Archive/Invoice.pdf inv
+settle
+key Home
+key Enter
+settle
+expect path Archive
+stall Archive
+key n cs
+frames 20
+key k c
+type Search This Mac
+key Enter
+frames 3
+type invoice
+key Enter
+frames 20
+key Enter
+frames 3
+release Archive
+settle
+expect selected Invoice.pdf

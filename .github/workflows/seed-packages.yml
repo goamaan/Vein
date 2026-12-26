@@ -1,0 +1,36 @@
+name: Seed Blood packages
+
+on:
+  push:
+    branches: [main]
+    paths: [package.lock, .github/actions/blood/action.yml, .github/workflows/seed-packages.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  seed:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/blood
+      - run: blood pkg fetch
+      - run: git diff --exit-code -- package.lock
+      - name: Keep only package sources and verification records
+        run: |
+          rm -rf "${BLOOD_PKG_CACHE:?}/git" "$BLOOD_PKG_CACHE/ffi-symbols"
+          # Prove a fresh checkout can use the saved data without the mirror.
+          mkdir "$RUNNER_TEMP/verify"
+          cp package.blood package.lock "$RUNNER_TEMP/verify/"
+          (cd "$RUNNER_TEMP/verify" && blood pkg fetch --offline)
+          cmp package.lock "$RUNNER_TEMP/verify/package.lock"
+          rm -rf "$BLOOD_PKG_CACHE/ffi-symbols"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/blood-pkgs
+          key: blood-src-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.lock', '.github/actions/blood/action.yml') }}

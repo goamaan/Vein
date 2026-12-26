@@ -1,0 +1,22 @@
+name: Set up Blood
+description: Install the pinned compiler and restore verified package sources on PRs
+runs:
+  using: composite
+  steps:
+    - name: Install pinned Blood
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        archive=blood-0.0.22-macos-arm64.tar.gz
+        curl -fLsS --retry 3 "https://github.com/anomalyco/blood/releases/download/v0.0.22/$archive" -o "$archive"
+        echo "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4  $archive" | shasum -a 256 -c -
+        mkdir toolchain
+        tar -xzf "$archive" -C toolchain
+        echo "$PWD/toolchain" >> "$GITHUB_PATH"
+        echo "BLOOD_PKG_CACHE=$RUNNER_TEMP/blood-pkgs" >> "$GITHUB_ENV"
+    - name: Restore package sources
+      if: github.event_name == 'pull_request'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/blood-pkgs
+        key: blood-src-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.lock', '.github/actions/blood/action.yml') }}

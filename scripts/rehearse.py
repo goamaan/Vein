@@ -135,7 +135,7 @@ def rehearse(flow, scenarios):
         flow.ship(host, "1", "0.1.0")
         flow.ship(host, "1", "0.1.0")
         sha = hashlib.sha256(host.assets[flow.ZIP]).hexdigest()
-        os.environ.update(OWNER_GO=f"v0.1.0@{sha}", COUNCIL="clear", MANUAL="fresh-account")
+        os.environ.update(LEAD_GO=f"v0.1.0@{sha}", COUNCIL="clear", MANUAL="fresh-account")
         for case in scenarios:
             exercise(flow, host, case)
 
@@ -149,7 +149,9 @@ def exercise(flow, host, case):
     if case == "owner":
         os.environ["MANUAL"] = "owner"
     if case == "approval":
-        os.environ["OWNER_GO"] = "v0.1.0@wrong"
+        os.environ["LEAD_GO"] = "v0.1.0@wrong"
+    if case == "no-lead":
+        os.environ["OWNER_GO"] = os.environ.pop("LEAD_GO")
     if case == "manual":
         os.environ["MANUAL"] = "pending"
     if case == "council":
@@ -199,5 +201,6 @@ def exercise(flow, host, case):
         print("refused", case, str(error))
     finally:
         provenance.write_bytes(record)
+        os.environ.pop("OWNER_GO", None)
         os.environ.update(approval)
         Path("untracked").unlink(missing_ok=True)

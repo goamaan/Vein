@@ -9,7 +9,7 @@ test "release rehearsal refuses changed bytes, wrong refs, skipped checks and mi
         let cases = [
             ("draft", "release identity"), ("provenance", "local build provenance"),
             ("untracked-build", "missing local build"), ("unprotected", "main is unprotected"),
-            ("approval", "owner approval"), ("manual", "complete the council"), ("council", "complete the council"),
+            ("approval", "lead approval"), ("no-lead", "lead approval"), ("manual", "complete the council"), ("council", "complete the council"),
             ("commit", "release metadata"), ("version", "release identity"), ("off-main", "release commit"),
             ("tag", "remote tag"), ("open", "expected merged"), ("dirty", "dirty working tree"),
             ("asset", "draft bytes"), ("checksum", "checksum file"), ("replace", "verified release"),

@@ -1,6 +1,6 @@
 # Cut a Vein release
 
-Start here when the owner asks to cut a release. Work locally in a clean checkout of the current `origin/main`. Never push to main, bypass branch protection, publish on a schedule, or put the signing identity in CI. A request to cut a release authorizes preparation through the verified draft. Publication needs a separate, explicit owner decision.
+The lead decides when to release on the owner's behalf. The owner can call for or stop a release at any time. If the owner stops a release, do not proceed on an earlier approval. Work locally in a clean checkout of the current `origin/main`. Never push to main, bypass branch protection, publish on a schedule, or put the signing identity in CI. A request to cut a release authorizes preparation through the verified draft. Publication needs a separate, explicit decision from the lead.
 
 ## Rehearse
 
@@ -9,7 +9,7 @@ Run `make release-dry-run` anywhere in a checkout. It creates a disposable repos
 ## Prepare the version PR
 
 1. Use an Apple Silicon Mac with Xcode, Git, Python 3.9+, the pinned Blood toolchain and authenticated GitHub CLI with write access to goamaan/Vein. Keep one Developer ID Application identity and a local notarytool profile named `Vein` (or set `NOTARY_PROFILE`). Use `xcrun notarytool store-credentials Vein` interactively if needed. Never put credentials in a shell argument, file in Git, logs or chat.
-2. Run `make release-plan`. It checks the working tree and the latest main push CI run. It proposes the manifest version for the first release, then the next patch unless the manifest is already ahead. Tell the owner the proposed version. Use a requested higher version when appropriate.
+2. Run `make release-plan`. It checks the working tree and the latest main push CI run. It proposes the manifest version for the first release, then the next patch unless the manifest is already ahead. Tell the lead the proposed version. Use a requested higher version when appropriate.
 3. Run `make release-prepare VERSION=X.Y.Z` with the selected numeric version. It creates a local `release/vX.Y.Z` branch and a commit updating the manifest, plist, build number and `releases/vX.Y.Z.md`. Edit the notes into short plain English. Use the included first-parent merged PR titles as leads, verify claims and remove internal changes. Commit edits on the release branch.
 4. Open or resume the version PR using T3's `pull_request_create` with that branch as head and `main` as base. Include the notes, version, build number and council results. Keep the PR current with main. Check for intervening user-facing changes before merge. Require all three reviewers and a successful, non-skipped `check` for the latest ready head. Have the lead merge through the protected PR. Never merge or push directly to main.
 
@@ -21,7 +21,7 @@ Rerun the same command to resume. If a push run was cancelled, rerun CI on that 
 
 ## Owner checks and approval
 
-Run a release council against the pinned commit and exact artifact. Send the owner the draft link, downloaded ZIP path, version, full commit, SHA-256 and scores. Use a fresh macOS user account (`fresh-account`) or the owner's manual checks (`owner`). Record which was used and the results for this version and checksum in the version PR description. Use synthetic data only. Do not replace or drive the owner's installed Vein.
+Run a release council against the pinned commit and exact artifact. Send the lead the draft link, downloaded ZIP path, version, full commit, SHA-256 and scores. Use a fresh macOS user account (`fresh-account`) or the owner's manual checks (`owner`). Record which was used and the results for this version and checksum in the version PR description. Use synthetic data only. Do not replace or drive the owner's installed Vein.
 
 1. Download the ZIP in Safari, extract it, and open the new copy in Finder. A normal downloaded-app confirmation is fine. Stop for unidentified-developer or damaged-app warnings.
 2. Browse synthetic items in Desktop, Documents and Downloads. Check access prompts and refused-folder recovery when possible.
@@ -29,12 +29,12 @@ Run a release council against the pinned commit and exact artifact. Send the own
 4. Verify Show in Finder, Open in Terminal and Option-Space Quick Look.
 5. Copy and cancel a large synthetic folder, then check Trash and undo. Record any checks the environment prevents.
 
-## Publish only after the owner's separate go
+## Publish only after the lead's separate go
 
-Require the owner's explicit approval of **this version and this full SHA-256**, all three council clearances and completed manual checks. Never infer approval from a green build or a request to stage. Supply the actual check method, replacing `owner` with `fresh-account` if applicable.
+Require the lead's explicit approval of **this version and this full SHA-256**, all three council clearances and completed manual checks. Never infer approval from a green build or a request to stage. Supply the actual check method, replacing `owner` with `fresh-account` if applicable.
 
 ```sh
-make release-publish VERSION=X.Y.Z PR=N OWNER_GO=vX.Y.Z@SHA256 COUNCIL=clear MANUAL=owner
+make release-publish VERSION=X.Y.Z PR=N LEAD_GO=vX.Y.Z@SHA256 COUNCIL=clear MANUAL=owner
 ```
 
 The command checks the pinned PR again, downloads and verifies the draft again, records the method and artifact identity in `approval.json`, then publishes that draft only. It verifies the public tag and both public assets. If post-publication verification fails, report it immediately. Repeating the same command checks the existing public release without creating another. Finally update the README download link through a separate PR.

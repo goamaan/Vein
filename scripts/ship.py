@@ -279,7 +279,7 @@ def ship(host, pr, v, action="stage"):
         require(receipt.is_file(), "stage and verify this draft first")
         saved = json.loads(receipt.read_text())
         require(saved["sha256"] == sha, "local build changed")
-        require(os.environ.get("OWNER_GO") == f"{tag}@{sha}", "owner approval does not match version and checksum")
+        require(os.environ.get("LEAD_GO") == f"{tag}@{sha}", "lead approval does not match version and checksum")
         manual = os.getenv("MANUAL")
         require(os.environ.get("COUNCIL") == "clear" and manual in ("fresh-account", "owner"),
                 "complete the council and manual checks")
@@ -295,7 +295,7 @@ def ship(host, pr, v, action="stage"):
             if action == "confirm":
                 print("Verified prepublication checks. No publication requested.")
                 return
-            approval = dict(pr=pr, manual=manual, council="clear", **checked)
+            approval = dict(pr=pr, approved_by="lead", manual=manual, council="clear", **checked)
             save_record(location / "approval.json", approval)
             host.api(f"releases/{release['id']}", "PATCH", {**spec, "draft": False})
         public = host.api(f"releases/{release['id']}")

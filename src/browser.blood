@@ -222,7 +222,6 @@ priv struct State {
     held: bool = false
     held_x: f32 = 0.0
     held_y: f32 = 0.0
-    held_row: u64 = UNKNOWN
     held_name: str = ""
     held_id: str = ""
     /// A click on one of several selected items narrows the selection only if it wasn't a drag.
@@ -1246,6 +1245,9 @@ priv fn change(mut s: State, move msg: Msg) {
         .Across(copy) => send_across(mut s, copy)
         .OtherWheel { dy, height } => { s.other.top = std.num.clamp(s.other.top + dy, 0.0, std.num.max(s.other.rows.len().to_f32() * ROW + 8.0 - height, 0.0)) }
         .OtherPress { row, toggle, range, menu, x, y } => {
+            // Nothing is left of an earlier press.
+            s.held = false
+            s.band = false
             s.narrow = false
             if switch_pane(mut s) {
                 if row >= s.rows.len() { if !toggle && !range { clear_picks(mut s) } }
@@ -1311,7 +1313,6 @@ priv fn change(mut s: State, move msg: Msg) {
             s.held = !menu
             s.held_x = x
             s.held_y = y
-            s.held_row = row
             s.held_name = if row < s.rows.len() { s.items[s.rows[row]].name.clone() } else { "" }
             s.held_id = if row < s.rows.len() { s.items[s.rows[row]].identity.clone() } else { "" }
             s.narrow = false

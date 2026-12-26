@@ -555,6 +555,7 @@ test "a press inside a branch of Veins, or on the other side, leaves nothing of 
         assert s.narrow && s.held
         if other { s.loading = true; s.again = false; change(mut s, .OtherPress { row: 2, toggle: false, range: false, menu: false, x: 5.0, y: 50.0 }) }
         else { change(mut s, .TwigPress { path: "/demo/Work/Archive/x", folder: false, keep: true, right: false, x: 5.0, y: 50.0 }) }
+        assert !s.held && !s.narrow && !s.band
         let before = selected(s)
         assert before.len() == 3
         change(mut s, .Release)

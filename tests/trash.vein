@@ -1,0 +1,120 @@
+# Only the folder that was put in the Trash can be deleted, not something inside it
+dir Bin
+file Bin/report.txt old
+file keep.txt new
+settle
+key Home
+choose Move to Trash
+settle
+choose Trash
+settle
+choose Find
+type report
+settle
+expect rows 1
+key Down
+settle
+expect dimmed Delete Forever…
+expect dimmed Put Back
+# A click gives the list the keyboard, where ⌘⌫ would delete
+down 400 120
+up 400 120
+key Back c
+settle
+expect says This is inside a folder in the Trash. Delete or put back the folder instead.
+key Esc
+settle
+# The folder itself can. A new name would lose where it came from, so there is none to give.
+key Home
+expect selected Bin
+expect dimmed Rename
+expect dimmed Duplicate
+expect dimmed Compress
+key F2
+settle
+expect says Things in the Trash can’t be changed. Put them back first.
+key d c
+settle
+expect rows 1
+choose Delete Forever…
+settle
+key Tab
+settle
+key Esc
+settle
+choose Put Back
+settle
+choose Back
+settle
+expect file Bin/report.txt old
+# In a folder inside the Trash, everything is already in the Trash
+key Home
+choose Move to Trash
+settle
+choose Trash
+settle
+key Home
+key Enter
+settle
+expect rows 1
+key Home
+settle
+expect selected report.txt
+expect dimmed New Folder
+expect dimmed Move to Trash
+key Back c
+settle
+expect says This is inside a folder in the Trash. Delete or put back the folder instead.
+expect rows 1
+key n cs
+settle
+expect rows 1
+# Text found in a file directly in the Trash is not inside anything, so the file can be put back
+choose Back
+settle
+choose Back
+settle
+expect path .
+key Home
+expect selected keep.txt
+choose Move to Trash
+settle
+choose Trash
+settle
+choose Find
+type new
+settle
+expect rows 1
+key Down
+settle
+expect selected keep.txt
+choose Put Back
+settle
+expect file keep.txt new
+# A second look at the Trash that is slow to come has nothing to empty yet, and never counts a search result twice
+key Esc
+settle
+choose Back
+settle
+key Home
+expect selected keep.txt
+choose Move to Trash
+settle
+choose Trash
+settle
+choose Find
+type new
+settle
+expect rows 1
+stall ../.Trash
+choose New Tab
+frames 60
+expect dimmed Empty Trash…
+release ../.Trash
+settle
+choose Empty Trash…
+settle
+expect shows Delete 2 items forever?
+key Esc
+settle
+expect rows 2

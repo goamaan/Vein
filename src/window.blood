@@ -164,7 +164,7 @@ priv fn toolbar(s: State, mut v: ui.View<Msg>, width: f32, rail: bool) {
             v.spacer("c", .Fixed(6.0), .Fixed(1.0))
         }
         split_button(s, mut v)
-        tool(mut v, "New Folder", "folder.badge.plus", true, .NewFolder)
+        tool(mut v, "New Folder", "folder.badge.plus", can_make_folder(s), .NewFolder)
         if !split(s) || width >= 745.0 { tool(mut v, if s.details { "Hide Details" } else { "Show Details" }, "sidebar.right", true, .Details) }
         v.spacer("b", .Fixed(6.0), .Fixed(1.0))
         let empty = s.query.is_empty()
@@ -456,7 +456,7 @@ priv fn nothing(s: State, mut v: ui.View<Msg>) {
         v.system_symbol("drop", if searched { "magnifyingglass" } else { "drop" }, 40.0, 28.0, 1, .Color { color: rgb(0xb83a4c) })
         v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
         v.text("title", if searched { "Nothing named “${display_name(s.query.trim())}”" } else { if in_trash(s) && !s.locked { "The Trash is empty" } else if s.locked { "Nothing to show" } else { "This folder is empty" } }, ink(mut v, INK, TITLE, ui.FACE_MEDIUM))
-        v.text("hint", if searched { "Press Esc to clear the search." } else { if s.locked { "Vein hasn’t put anything here yet." } else if in_trash(s) { "" } else { "Paste files here with ⌘V, or press ⇧⌘N for a new folder." } }, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+        v.text("hint", if searched { "Press Esc to clear the search." } else { if s.locked { "Vein hasn’t put anything here yet." } else if under_trash(s) { "" } else { "Paste files here with ⌘V, or press ⇧⌘N for a new folder." } }, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
     }
 }
 
@@ -576,6 +576,7 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
             })
             v.scroll("card", ui.Box { w: .Fixed(224.0), h: .Fixed(std.num.min(tall, vp.h - 16.0)), style }) { mut v =>
                 v.key(.Escape, ui.Mods {}, .Escape)
+                menu_keys(mut v)
                 let hover = v.style(ui.Style { radius: 5.0, hover_bg: .Some(rgb(PICKED)) })
                 for i in 0..items.len() {
                     v.row_ix(i, ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: hover }) { mut v =>
@@ -624,12 +625,12 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                         bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), caret_ink: .Some(rgb(RED))
                         font: ui.Font.sized(TITLE, ui.FACE_REGULAR), color: .Some(rgb(if s.ask.is_empty() { FAINT } else { INK }))
                     })
-                    v.field("ask", if apps { "Filter applications" } else { "Find a command, file, folder or path" }, s.ask, ui.FieldSpec { h: .Fixed(28.0), style: field }, |move q| .Ask(move q))
+                    v.field("ask", if apps { "Filter applications" } else if s.going_to { "Type a folder’s name, or a path like ~/Downloads" } else { "Find a command, file, folder or path" }, s.ask, ui.FieldSpec { h: .Fixed(28.0), style: field }, |move q| .Ask(move q))
                 }
                 rule(mut v, "line")
                 v.col("results", ui.Box { pad: ui.Insets.all(6.0) }) { mut v =>
                     if list.is_empty() {
-                        v.row("none", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", if apps && s.picker.waiting { "Finding applications…" } else if apps && s.picker.apps.paths.is_empty() { "No registered app opens the selection" } else { "Nothing matches" }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
+                        v.row("none", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", if apps && s.picker.waiting { "Finding applications…" } else if apps && s.picker.apps.paths.is_empty() { "No registered app opens the selection" } else if s.going_to { "No folder by that name here, in the sidebar or among recent ones" } else { "Nothing matches" }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
                     }
                     for i in first..std.num.min(first + room, list.len()) {
                         let on = i == s.ask_at
@@ -684,8 +685,8 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
     if !split(s) { v.key(.F { n: 5 }, none, .Refresh) }
     v.key(.Char('\\'), cmd, .Split)
     v.key(.Char('f'), cmd, .Find)
-    v.key(.Char('l'), cmd, .Finder)
-    v.key(.Char('g'), more, .Finder)
+    v.key(.Char('l'), cmd, .GoTo)
+    v.key(.Char('g'), more, .GoTo)
     v.key(.Char('['), cmd, .Back)
     v.key(.Char(']'), cmd, .Forward)
     v.key(.Up, cmd, .Up)
@@ -694,6 +695,8 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
     v.key(.Char('t'), cmd, .TabNew)
     v.key(.Char('t'), ui.Mods { cmd: true, ctrl: true }, .Pin)
     v.key(.Char('w'), cmd, .TabClose(s.tab))
+    v.key(.Char('w'), more, .CloseWindow)
+    menu_keys(mut v)
     v.key(.Tab, ui.Mods { ctrl: true }, .TabStep(1))
     v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .TabStep(-1))
     for n in 1..10u64 { v.key(.Char((48 + n).to_u32()), cmd, .TabPick(n - 1)) }

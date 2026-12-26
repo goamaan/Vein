@@ -64,8 +64,20 @@ priv fn press(words: Vec<str>) -> ui.Input {
     .Key { key, mods: ui.Mods { cmd: mods.contains("c"), opt: mods.contains("o"), shift: mods.contains("s") } }
 }
 
-priv fn event(line: str, p: Vec<str>) -> ui.Input {
+/// The code the menu bar sends for an item that can be chosen now.
+priv fn menu_code(s: State, title: str) -> u32 {
+    let f = facts_of(s)
+    let file = file_menu(s, f)
+    for i in 0..file.len() { if file[i].title == title { assert file[i].on && file[i].shown; return KEY_MENU + i.to_u32() } }
+    let go = go_menu(s, f)
+    for i in 0..go.len() { if go[i].title == title { assert go[i].on && go[i].shown; return KEY_MENU + (GO + i).to_u32() } }
+    assert false
+    0
+}
+
+priv fn event(s: State, line: str, p: Vec<str>) -> ui.Input {
     if p[0] == "key" { return press(p) }
+    if p[0] == "choose" { return .Key { key: .Char(menu_code(s, line[7..])), mods: ui.Mods { cmd: true } } }
     if p[0] == "type" { return .Commit { text: line[5..].clone() } }
     if p[0] == "button" { return .Activate { id: ui.key("vein").child("clash").child("frame").child("card").child("foot").child(p[1]) } }
     let x = std.num.parse_f32(p[1]) ?? -1.0
@@ -149,7 +161,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "path" => assert s.path == target
                 "selected" => assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == p[2]
                 "loading" => assert s.loading
-                "error" => assert s.toast_bad
+                "error" => assert s.toast_bad && !s.toast.is_empty()
                 "refused" => assert s.unread is .Private && s.rows.is_empty() && s.still == (p.len() > 2)
                 "opening" => assert s.slow
                 "other-opening" => assert split(s) && s.other.slow && s.other.loading
@@ -164,6 +176,13 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "quit" => assert scene.quit
                 "view" => assert s.view == p[2]
                 "hovering" => assert s.hover != UNKNOWN
+                "dimmed" => {
+                    let f = facts_of(s)
+                    let seen = false
+                    for item in file_menu(s, f) { if item.title == line[14..] { assert !item.on; seen = true } }
+                    for item in go_menu(s, f) { if item.title == line[14..] { assert !item.on; seen = true } }
+                    assert seen
+                }
                 "cut" => assert s.cut && s.picks == (std.num.parse_u64(p[2]) ?? UNKNOWN)
                 "shows" => stop_at(shows(scene, line[13..]))
                 "rows" => assert "${s.rows.len()}" == p[2]
@@ -211,7 +230,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
         let frames = if settle { 240u64 } else if op == "frames" { std.num.parse_u64(p[1]) ?? 0 } else { 1 }
         assert frames > 0
         if !settle && op != "frames" {
-            scene.input_with(mut s, event(line, p), draw, |mut state, move msg, move cmds| {
+            scene.input_with(mut s, event(s, line, p), draw, |mut state, move msg, move cmds| {
                 provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { update(mut state, move msg, mut cmds, on) }
                 move cmds
             })

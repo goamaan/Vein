@@ -343,8 +343,8 @@ priv fn hear(mut s: State, move reply: Reply) {
             s.undo = out.undo.clone()
             s.redo = out.redo.clone()
             if !out.notice.is_empty() { say(mut s, out.notice, out.problem, out.did) }
-            // An older message must not offer to undo this newer change.
-            else if out.did { s.toast = ""; s.toast_undo = false }
+            // An older message must not offer to undo this newer change. One about something that failed stays its time.
+            else if out.did { if !s.toast_bad { s.toast = "" }; s.toast_undo = false }
             cut_again(mut s, out.left, out.left_ids)
             // What just arrived glows for a moment.
             s.fresh = Set.new()
@@ -529,11 +529,15 @@ priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
 }
 
 priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) needs { std.sys.Clock, Mac, Darwin, ui.WindowHost } {
+    let old_toast = s.toast_n
+    let msg = if msg is .Chosen(code) {
+        // Settled here rather than sent on, so nothing can come between the check and the action.
+        if answer_choice(mut s, code, if s.host != 0 { chosen_aim() } else { s.aim }) is .Some(next) { move next } else { Msg.Chosen(code) }
+    } else { move msg }
     // Until the new picture arrives, only allow stepping, closing and housekeeping.
     if s.holding && !during_handoff(msg) { return }
     // Draw, the progress delay and the rate calculation share one monotonic sample.
     if s.acting > 0 && (msg is .Tick || msg is .Poll) { s.flow_now = std.sys.Clock.now() }
-    let old_toast = s.toast_n
     let old_stir = s.stir
     let old_gen = s.gen
     let old_other = s.other_gen
@@ -543,6 +547,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     let old_scope = s.finder
     let find = msg is .Find
     let number = msg is .ManyNumber(_)
+    let quiet = passes_by(msg)
     match move msg {
         .Start => {
             clock(mut s)
@@ -566,8 +571,10 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
                 let _ = on.looks.try_send(move path)
             }
         }
-        .Find => {}
+        .Find => { s.peek = false; commit_edit(mut s) }
         .TabClose(i) => if s.tabs.len() > 1 { change(mut s, .TabClose(i)) } else if close_window(mut s) { cmds.quit() }
+        .CloseWindow => if close_window(mut s) { cmds.quit() }
+        .Chosen(_) => {}
         .Stop => gauge_set(s.meter, GAUGE_STOP, 1)
         .Paste(move_here) => { read_clipboard(mut s); change(mut s, .Paste(move_here)) }
         .Drop { copy } => {
@@ -585,10 +592,10 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
                 // the browser first would swallow the next filter keystrokes.
                 choose_app(mut s)
                 cmds.focus(ask_id())
-            } else {
+            } else if i < list.len() {
                 s.finder = false
                 s.refocus = true
-                if i < list.len() { cmds.send(list[i].msg.clone()) }
+                cmds.send(list[i].msg.clone())
             }
         }
         other => {
@@ -596,7 +603,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             change(mut s, move other)
         }
     }
-    if s.closing && s.acting == 0 && s.tabs.len() < 2 { s.closing = false; cmds.quit() }
+    if s.closing && s.acting == 0 { s.closing = false; cmds.quit() }
     if s.other.loading && s.other_gen != old_other { cmds.after(std.time.millis(SLOW_MS), .OtherLoading(s.other_gen)) }
     if s.loading && s.gen != old_gen { cmds.after(std.time.millis(SLOW_MS), .Slow(s.gen)) }
     if copying && s.host != 0 { s.clip_seen = board_put(CLIPBOARD, s.clip) }
@@ -605,6 +612,12 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     if s.peek && s.picks != 1 { s.peek = false }
     inspect(mut s)
     want_pictures(mut s)
+    if !quiet {
+        let now = facts_of(s)
+        if now != s.menus { s.menus = now; if s.host != 0 { sync_menus(file_menu(s, now), go_menu(s, now)) } }
+        let aim = target(s)
+        if aim != s.aim { s.aim = aim; if s.host != 0 { sync_aim(aim) } }
+    }
     gauge_set(s.meter, GAUGE_GROW, s.gen)
     if s.blooming { cmds.after(std.time.millis(1), .Bloomed) }
     if s.stir != old_stir && s.view == "Veins" { cmds.after(std.time.millis(5000), .Rested(s.stir)) }

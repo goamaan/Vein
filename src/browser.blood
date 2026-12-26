@@ -79,6 +79,10 @@ priv struct State {
     rows: Vec<u64> = []
     picked: Vec<bool> = []
     picks: u64 = 0
+    pick_folders: u64 = 0
+    /// How many of them were found inside folders below this one.
+    pick_deep: u64 = 0
+    pick_sum: u64 = 0
     cursor: u64 = 0
     anchor: u64 = 0
     top: f32 = 0.0
@@ -161,6 +165,8 @@ priv struct State {
     cut: bool = false
     picker: AppPicker = AppPicker {}
     finder: bool = false
+    /// ⇧⌘G lists places only, so a name that matches nothing can't run a command on the selected files.
+    going_to: bool = false
     ask: str = ""
     ask_at: u64 = 0
     menu: bool = false
@@ -177,6 +183,9 @@ priv struct State {
     seeking: bool = false
     /// The window, for sending pictures to the graphics card. Zero in tests.
     host: u64 = 0
+    menus: Facts = Facts {}
+    /// What the menus would act on, as they last showed it.
+    aim: i64 = 0
     pics: Map<str, Pic> = Map.new()
     pic_order: Vec<str> = []
     asked: Set<str> = Set.new()
@@ -280,7 +289,7 @@ priv enum Msg {
     Hover(u64), Wheel(f32), ScrollTo(f32), Grab(f32), Move { by: i64, extend: bool }, Edge { end: bool, extend: bool }
     SelectAll, Type { text: str, at: u64 }, Open, Preview, Rename, Edit(ui.FieldChange), CommitEdit, NewFolder, Trash
     Copy, Cut, Paste(bool), Duplicate, Undo, Redo, CopyPath, CopyAs(PathStyle), Reveal, Terminal
-    OpenWith, UseApp(str), Finder, Ask(str), AskMove(i64), AskPick(u64), Escape, CloseMenu
+    OpenWith, UseApp(str), Chosen(u64), CloseWindow, Finder, GoTo, Ask(str), AskMove(i64), AskPick(u64), Escape, CloseMenu
     TabNew, TabClose(u64), TabPick(u64), TabStep(i64), Eject(str), Dismiss(u64)
     Settle(str), SettleAll(bool), Stop, PutBack, Delete, DeleteGo, EmptyTrash, Privacy, OpenTrash
     Slow(u64), StopOpening, ClearSearch
@@ -355,14 +364,28 @@ priv fn subject(s: State) -> Vec<str> {
 priv fn clear_picks(mut s: State) {
     if s.wish.len() > 0 { s.wish = Set.new() }
     if s.picks > 0 { for p in mut s.picked { p = false } }
-    s.picks = 0
+    forget_picks(mut s)
+}
+
+priv fn forget_picks(mut s: State) { s.picks = 0; s.pick_folders = 0; s.pick_deep = 0; s.pick_sum = 0 }
+
+/// Two names can share one file, so its identity alone isn’t enough.
+priv fn pick_hash(e: Entry) -> u64 { std.hash.mix64(e.identity.hash() ^ std.hash.mix64(e.name.hash())) }
+
+/// A search finds things in folders below. It also finds text in files right here, which are not inside anything.
+priv fn inside(e: Entry) -> bool { e.name.contains("/") }
+
+/// Adds one item to the selection or takes it out. The sum tells one selection from another without reading the list.
+priv fn mark(mut s: State, i: u64, on: bool) {
+    if s.picked[i] == on { return }
+    s.picked[i] = on
+    s.pick_sum = s.pick_sum ^ pick_hash(s.items[i])
+    if on { s.picks += 1; if s.items[i].folder { s.pick_folders += 1 }; if inside(s.items[i]) { s.pick_deep += 1 } }
+    else { s.picks -= 1; if s.items[i].folder { s.pick_folders -= 1 }; if inside(s.items[i]) { s.pick_deep -= 1 } }
 }
 
 priv fn set_pick(mut s: State, row: u64, on: bool) {
-    let i = s.rows[row]
-    if s.picked[i] == on { return }
-    s.picked[i] = on
-    if on { s.picks += 1 } else { s.picks -= 1 }
+    mark(mut s, s.rows[row], on)
 }
 
 /// Selects like any list: plain replaces, `toggle` adds or removes one, `range` extends from the anchor.
@@ -520,7 +543,7 @@ priv fn filter(mut s: State) {
     let rows: Vec<u64> = Vec.with_capacity<u64>(s.items.len())
     for i in 0..s.items.len() {
         if s.items[i].found || q.is_empty() || s.items[i].search.contains(q) { rows.push(i) }
-        else if s.picked[i] { s.picked[i] = false; s.picks -= 1 }
+        else { mark(mut s, i, false) }
     }
     s.rows = move rows
     s.cursor = 0
@@ -553,7 +576,8 @@ priv fn drop_found(mut s: State) {
 /// Searches below this folder too. Asking again stops the search before it.
 priv fn look_deeper(mut s: State) {
     let q = std.text.lower(s.query.trim())
-    let wanted = q.len() > 1 && s.unread is .None
+    // Before the first folder opens there is nowhere to look. Its arrival starts the search.
+    let wanted = q.len() > 1 && s.unread is .None && !s.path.is_empty()
     if !wanted && !s.seeking { return }
     s.seek += 1
     s.seeking = wanted
@@ -565,9 +589,9 @@ priv fn add_found(mut s: State, move items: Vec<Entry>) {
     for e in items {
         let again = s.wish.len() > 0 && !e.identity.is_empty() && s.wish.contains("${e.identity}/${e.name}")
         s.rows.push(s.items.len())
-        s.picked.push(again)
-        if again { s.picks += 1; if s.picks == 1 { s.cursor = s.rows.len() - 1; s.anchor = s.cursor } }
+        s.picked.push(false)
         s.items.push(e.clone())
+        if again { mark(mut s, s.items.len() - 1, true); if s.picks == 1 { s.cursor = s.rows.len() - 1; s.anchor = s.cursor } }
     }
     if s.renaming && s.edit_row == UNKNOWN { for r in 0..s.rows.len() { if is_edited(s, r) { keep_editing(mut s); break } } }
     if s.want_top > s.top && s.keep_top { let top = s.want_top; scroll(mut s, top) }
@@ -603,7 +627,7 @@ priv fn choose_names(mut s: State, names: Vec<str>) {
     let wanted: Set<str> = Set.new()
     for n in names { let _ = wanted.insert(n.clone()) }
     s.picked = Vec.filled(s.items.len(), false)
-    s.picks = 0
+    forget_picks(mut s)
     filter(mut s)
     let first = UNKNOWN
     for row in 0..s.rows.len() {
@@ -790,8 +814,15 @@ priv fn arrive(mut s: State, path: str, move items: Vec<Entry>, stamp: i64) {
     if !s.naming.is_empty() {
         let new = std.mem.replace(mut s.naming, "")
         let row = for r in 0..s.rows.len() { if full(s, s.rows[r]) == new { break r } } else { UNKNOWN }
-        if row != UNKNOWN { pick(mut s, row, false, false); begin_edit(mut s, row) }
+        if row != UNKNOWN {
+            // The maps have no name to type over.
+            if mapped(s.view) { change(mut s, .View("List")) }
+            pick(mut s, row, false, false)
+            begin_edit(mut s, row)
+        }
     }
+    // Something was already typed in the search field while the first folder opened.
+    if s.eager && s.picks == 0 && !s.rows.is_empty() { pick(mut s, 0, false, false) }
     look_deeper(mut s)
     if !same && s.dive.rising { aim_rise(mut s) }
     if !same && mapped(s.view) { s.blooming = true }
@@ -904,16 +935,32 @@ priv fn settle(mut s: State, how: str) {
     if t.op is .Transfer { paths, ids, dir, copy, cut, destination, .. } { act(mut s, .Transfer { destination: destination.clone(), paths: paths.clone(), ids: ids.clone(), dir: dir.clone(), copy, cut, ask: true, plan: t.plan.clone() }) }
 }
 
-priv fn can_empty(s: State) -> bool { in_trash(s) && !s.locked && !s.items.is_empty() && s.query.is_empty() }
+/// Not while a visit is under way: what is on screen may not be all there is.
+priv fn can_empty(s: State) -> bool { in_trash(s) && !s.locked && !(s.loading && !s.again) && !s.items.is_empty() && s.query.is_empty() }
 priv fn in_trash(s: State) -> bool { s.path == trash_dir(s.home) }
+/// The Trash, or a folder inside it.
+priv fn under_trash(s: State) -> bool { in_trash(s) || s.path.starts_with("${trash_dir(s.home)}/") }
+/// Only what is directly in the Trash can be put back or deleted. A search also finds things inside it.
+priv fn can_settle(s: State) -> bool { in_trash(s) && s.picks > 0 && s.pick_deep == 0 }
+/// What is in the Trash can be looked at, put back or deleted. A new name or a copy would have nowhere to be put back to.
+priv fn kept(mut s: State) -> bool {
+    if s.picks > 0 && under_trash(s) { s.finder = false; say(mut s, "Things in the Trash can’t be changed. Put them back first.", false, false) }
+    under_trash(s)
+}
+priv fn whole_trash(mut s: State) -> bool {
+    if s.picks > 0 && under_trash(s) && !can_settle(s) { s.finder = false; say(mut s, "This is inside a folder in the Trash. Delete or put back the folder instead.", false, false) }
+    can_settle(s)
+}
 
 priv fn act(mut s: State, move op: Op) {
     s.touched = false
-    if s.acting == 0 { s.doing = ""; s.began = 0 }
+    let first = s.acting == 0
+    if first { s.doing = ""; s.began = 0 }
     s.acting += 1
     s.refocus = true
-    // "Copied 4 items" from the clipboard would read as if this change had already finished.
-    if !s.toast_bad { s.toast = ""; s.toast_undo = false }
+    // "Copied 4 items" from the clipboard, or why the last change failed, would read as if this one had already
+    // finished. What goes wrong while others wait their turn stays.
+    if first || !s.toast_bad { s.toast = ""; s.toast_undo = false }
     s.outbox.push(.Act { op: move op })
 }
 
@@ -1166,7 +1213,8 @@ priv fn change(mut s: State, move msg: Msg) {
         .Reorder { path, up } => reorder(mut s, path, up)
         .Pin => {
             let path = favorite_target(s)
-            if path.is_empty() { return }
+            if path.is_empty() || s.renaming { return }
+            if !stays(s, path) { say(mut s, if under_trash(s) { "Folders in the Trash can’t be added to the sidebar." } else { "This folder is no longer there." }, false, false); return }
             let there = for p in sidebar_places(s) { if p.path == path { break true } } else { false }
             if !there {
                 say(mut s, "Added “${display_name(leaf(path))}” to the sidebar", false, false)
@@ -1231,8 +1279,8 @@ priv fn change(mut s: State, move msg: Msg) {
         .Twig { row, path } => { s.stir += 1; s.hover = row; s.twig = move path; s.over = ""; s.outside = false }
         .Settle(how) => settle(mut s, how)
         .SettleAll(on) => s.clash_all = on
-        .PutBack => { if in_trash(s) && s.picks > 0 { let paths = selected(s); let ids = selected_ids(s); act(mut s, .PutBack { paths: move paths, ids: move ids }) } }
-        .Delete => { if in_trash(s) && s.picks > 0 { s.finder = false; s.doomed = selected(s); s.doomed_ids = selected_ids(s) } }
+        .PutBack => { if whole_trash(mut s) { let paths = selected(s); let ids = selected_ids(s); act(mut s, .PutBack { paths: move paths, ids: move ids }) } }
+        .Delete => { if whole_trash(mut s) { s.finder = false; s.doomed = selected(s); s.doomed_ids = selected_ids(s) } }
         .EmptyTrash => {
             if !can_empty(s) { return }
             s.finder = false
@@ -1284,10 +1332,14 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .Open => { s.peek = false; open_picked(mut s) }
         .Rename => {
-            if s.picks > 1 { change(mut s, .Many); return }
+            if kept(mut s) { return }
             // Another folder is on its way, so this list is about to go.
-            if leaving(s) && s.slow && s.picks == 1 { say(mut s, "Can’t rename while “${display_name(title_of(s, s.going.path))}” is opening. Press Esc to stay here.", false, false) }
-            if s.renaming || s.picks != 1 || (s.loading && s.going.path != s.path) { return }
+            if leaving(s) && s.slow && s.picks > 0 { say(mut s, "Can’t rename while “${display_name(title_of(s, s.going.path))}” is opening. Press Esc to stay here.", false, false) }
+            if leaving(s) { return }
+            if s.picks > 1 { change(mut s, .Many); return }
+            if s.renaming || s.picks != 1 { return }
+            // The name is behind Peek. The maps have none.
+            if !mapped(s.view) { s.peek = false }
             begin_edit(mut s, chosen(s))
         }
         .Edit(change) => { if s.renaming { let _ = s.edit.apply_change(change) } }
@@ -1309,7 +1361,7 @@ priv fn change(mut s: State, move msg: Msg) {
             act(mut s, .RenameMany { paths: move paths, ids: move ids, names: move names })
             s.saving = s.acting
         }
-        .Compress => { if s.picks > 0 { let paths = selected(s); let ids = selected_ids(s); let dir = s.path.clone(); act(mut s, .Compress { paths: move paths, ids: move ids, dir: move dir }) } }
+        .Compress => { if s.picks > 0 && !kept(mut s) { let paths = selected(s); let ids = selected_ids(s); let dir = s.path.clone(); act(mut s, .Compress { paths: move paths, ids: move ids, dir: move dir }) } }
         .Enclose => {
             if s.picks == 0 { return }
             let path = full(s, s.rows[chosen(s)])
@@ -1317,14 +1369,25 @@ priv fn change(mut s: State, move msg: Msg) {
             s.want = [leaf(path)]
         }
         .Show(name) => { if !s.query.is_empty() { s.query = ""; drop_found(mut s); look_deeper(mut s) }; choose_names(mut s, [move name]); if s.picks > 0 { show_row(mut s, s.cursor) } }
-        .NewFolder => { let dir = s.path.clone(); act(mut s, .MakeFolder { dir: move dir }) }
-        .Trash => { if in_trash(s) { change(mut s, .Delete) } else if s.picks > 0 { let paths = selected(s); let ids = selected_ids(s); act(mut s, .Trash { paths: move paths, ids: move ids }) } }
+        .NewFolder => {
+            // It would be made in the folder on screen, which is about to go.
+            if leaving(s) && !under_trash(s) { say(mut s, "Can’t make a folder while “${display_name(title_of(s, s.going.path))}” is opening.", false, false); return }
+            if !can_make_folder(s) {
+                if under_trash(s) { say(mut s, "Folders can’t be made in the Trash.", false, false) }
+                else if !s.path.is_empty() { say(mut s, "A folder can’t be made here, because this one can’t be opened.", false, false) }
+                return
+            }
+            s.peek = false; commit_edit(mut s); if !s.query.is_empty() { clear_search(mut s) }
+            let dir = s.path.clone()
+            act(mut s, .MakeFolder { dir: move dir })
+        }
+        .Trash => { if under_trash(s) { change(mut s, .Delete) } else if s.picks > 0 { let paths = selected(s); let ids = selected_ids(s); act(mut s, .Trash { paths: move paths, ids: move ids }) } }
         .Copy => { if s.picks > 0 { s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = false; say(mut s, "Copied ${count_of(s.picks)}", false, false) } }
         .Cut => { if s.picks > 0 { s.cut_ids = Set.new(); for id in selected_ids(s) { let _ = s.cut_ids.insert(id.clone()) }; s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = true; say(mut s, "Cut ${count_of(s.picks)}. Paste where you want it.", false, false) } }
         .CopyPath => copy_paths(mut s, .Absolute)
         .CopyAs(style) => copy_paths(mut s, style)
         .Duplicate => {
-            if s.picks == 0 { return }
+            if s.picks == 0 || kept(mut s) { return }
             let paths = selected(s)
             let ids = selected_ids(s)
             let dir = s.path.clone()
@@ -1360,7 +1423,8 @@ priv fn change(mut s: State, move msg: Msg) {
         .Terminal => { let dir = terminal_folder(s); s.outbox.push(.Launch { paths: [move dir], app: TERMINAL }) }
         .OpenWith => choose_app(mut s)
         .UseApp(p) => use_app(mut s, p)
-        .Finder => { s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
+        .Finder => { s.going_to = false; s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
+        .GoTo => { s.finder = false; change(mut s, .Finder); s.going_to = true }
         .Ask(q) => { s.ask = move q; s.ask_at = 0 }
         .AskMove(by) => {
             let n = suggestions(s).len()
@@ -1379,7 +1443,7 @@ priv fn change(mut s: State, move msg: Msg) {
             else if opening_other(s) { cancel_other(mut s) }
             else if s.arranging { s.arranging = false }
             else if !s.query.is_empty() { clear_search(mut s) }
-            else if s.cut { s.cut = false; s.clip = [] }
+            else if s.cut { s.cut = false; s.clip = []; if !s.toast_bad && !s.toast_undo { s.toast = "" } }
             else { clear_picks(mut s) }
         }
         .CloseMenu => s.refocus = true
@@ -1416,10 +1480,9 @@ priv struct Choice { title: str, note: str, icon: str, msg: Msg }
 
 priv fn commands(s: State) -> Vec<Choice> {
     let any = s.picks > 0
-    let list: Vec<Choice> = [
-        Choice { title: "New Folder", note: "⇧⌘N", icon: "folder.badge.plus", msg: .NewFolder }
-        Choice { title: "New Tab", note: "⌘T", icon: "plus.square", msg: .TabNew }
-    ]
+    let list: Vec<Choice> = []
+    if can_make_folder(s) { list.push(Choice { title: "New Folder", note: "⇧⌘N", icon: "folder.badge.plus", msg: .NewFolder }) }
+    list.push(Choice { title: "New Tab", note: "⌘T", icon: "plus.square", msg: .TabNew })
     list.push(Choice { title: if split(s) { "Close Split View" } else { "Split View" }, note: "⌘\\", icon: "rectangle.split.2x1", msg: .Split })
     if split(s) {
         list.push(Choice { title: "Switch Pane", note: "Tab", icon: "arrow.left.arrow.right", msg: .SwitchPane })
@@ -1436,15 +1499,16 @@ priv fn commands(s: State) -> Vec<Choice> {
         list.push(Choice { title: "Quick Look", note: "⌥Space", icon: "play.rectangle", msg: .Preview })
         let one = s.items[s.rows[chosen(s)]].found
         if one { list.push(Choice { title: "Show in Its Folder", note: "", icon: "folder", msg: .Enclose }) }
-        list.push(Choice { title: if s.picks == 1 { "Rename" } else { "Rename ${count_of(s.picks)}…" }, note: "F2", icon: "pencil", msg: .Rename })
-        list.push(Choice { title: "Duplicate", note: "⌘D", icon: "plus.square.on.square", msg: .Duplicate })
+        let alive = !under_trash(s)
+        if alive && can_rename(s) { list.push(Choice { title: if s.picks == 1 { "Rename" } else { "Rename ${count_of(s.picks)}…" }, note: "F2", icon: "pencil", msg: .Rename }) }
+        if alive { list.push(Choice { title: "Duplicate", note: "⌘D", icon: "plus.square.on.square", msg: .Duplicate }) }
         list.push(Choice { title: "Copy", note: "⌘C", icon: "doc.on.doc", msg: .Copy })
         list.push(Choice { title: "Cut", note: "⌘X", icon: "scissors", msg: .Cut })
-        list.push(Choice { title: "Compress", note: "", icon: "doc.zipper", msg: .Compress })
-        if in_trash(s) {
+        if alive { list.push(Choice { title: "Compress", note: "", icon: "doc.zipper", msg: .Compress }) }
+        if can_settle(s) {
             list.push(Choice { title: "Put Back", note: "", icon: "arrow.uturn.backward", msg: .PutBack })
             list.push(Choice { title: "Delete Forever…", note: "⌘⌫", icon: "trash.slash", msg: .Delete })
-        } else { list.push(Choice { title: "Move to Trash", note: "⌘⌫", icon: "trash", msg: .Trash }) }
+        } else if alive { list.push(Choice { title: "Move to Trash", note: "⌘⌫", icon: "trash", msg: .Trash }) }
     }
     if can_empty(s) { list.push(Choice { title: "Empty Trash…", note: "", icon: "trash.slash", msg: .EmptyTrash }) }
     if !s.clip.is_empty() { list.push(Choice { title: "Paste ${count_of(s.clip.len())}", note: "⌘V", icon: "doc.on.clipboard", msg: .Paste(false) }) }
@@ -1485,7 +1549,14 @@ priv fn resolve(s: State, text: str) -> str {
     let p = text.trim()
     if p == "~" { return s.home.clone() }
     let path = if p.starts_with("~/") { std.path.join(s.home, p[2..p.len()].clone()) } else if p.starts_with("/") { p.clone() } else { return "" }
-    std.path.normalize(path)
+    let path = std.path.normalize(path)
+    // The disk doesn't mind how the Trash is spelled, but what can be done there hangs on knowing it is the Trash.
+    let bin = trash_dir(s.home)
+    let start = "${s.home}/"
+    if !path.starts_with(start) { return path }
+    let rest = path[start.len()..path.len()].clone()
+    let low = std.text.lower(rest)
+    if low == ".trash" || low.starts_with(".trash/") { "$bin${rest[6..rest.len()]}" } else { path }
 }
 
 priv fn suggestions(s: State) -> Vec<Choice> {
@@ -1494,16 +1565,18 @@ priv fn suggestions(s: State) -> Vec<Choice> {
     let typed = resolve(s, s.ask)
     if !typed.is_empty() { return [Choice { title: "Go to ${s.ask.trim()}", note: "Folder", icon: "arrow.right", msg: .Go(move typed) }] }
     let ranked: Vec<(u64, Choice)> = []
-    for c in commands(s) { if q.is_empty() || score(c.title, q) > 0 { ranked.push((if q.is_empty() { 1 } else { score(c.title, q) }, c.clone())) } }
+    if !s.going_to { for c in commands(s) { if q.is_empty() || score(c.title, q) > 0 { ranked.push((if q.is_empty() { 1 } else { score(c.title, q) }, c.clone())) } } }
+    if !q.is_empty() || s.going_to {
+        for p in sidebar_places(s) { if q.is_empty() || score(p.title, q) > 0 { ranked.push((if q.is_empty() { 1 } else { score(p.title, q) + 50 }, Choice { title: p.title.clone(), note: "Sidebar", icon: p.icon.clone(), msg: .Go(p.path.clone()) })) } }
+    }
     if !q.is_empty() {
-        for p in sidebar_places(s) { if score(p.title, q) > 0 { ranked.push((score(p.title, q) + 50, Choice { title: p.title.clone(), note: "Sidebar", icon: p.icon.clone(), msg: .Go(p.path.clone()) })) } }
         let seen: Set<str> = Set.new()
         for b in s.back {
             if seen.insert(b.path.clone()) && score(leaf(b.path), q) > 0 { ranked.push((score(leaf(b.path), q) + 20, Choice { title: leaf(b.path), note: "Recent", icon: "clock", msg: .Go(b.path.clone()) })) }
         }
         let n: u64 = 0
         for e in s.items {
-            if e.search.contains(q) && !e.found {
+            if e.search.contains(q) && !e.found && (e.folder || !s.going_to) {
                 ranked.push((score(e.name, q), Choice { title: e.name.clone(), note: e.kind.clone(), icon: icon_of(e.kind), msg: if e.folder { .Go(std.path.join(s.path, e.name)) } else { .Show(e.name.clone()) } }))
                 n += 1
             }

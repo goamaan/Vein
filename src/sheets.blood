@@ -107,7 +107,7 @@ priv fn trash_strip(s: State, mut v: ui.View<Msg>, width: f32) {
             button(mut v, "finder", "Open in Finder", false, true, .OpenTrash)
             button(mut v, "allow", "Allow…", false, true, .Privacy)
         } else { button(mut v, "empty", "Empty Trash…", false, can_empty(s), .EmptyTrash) }
-        if s.picks > 0 { button(mut v, "back", "Put Back", true, true, .PutBack) }
+        if can_settle(s) { button(mut v, "back", "Put Back", true, true, .PutBack) }
     }
 }
 priv const TRASH_H: f32 = 44.0
@@ -218,7 +218,7 @@ priv fn peek_key(dir: str, e: Entry) -> str { "P${e.identity}:${e.modified}:${st
 
 priv fn during_handoff(msg: Msg) -> bool {
     match msg {
-        .Slow(_) | .TabClose(_) | .Move { .. } | .Edge { .. } | .Peek | .Escape | .Tick | .Poll | .Area { .. } | .Dismiss(_) | .Rested(_) | .Faded | .Splashed(_) | .Bloomed | .DragEnd | .DragOut => true
+        .Slow(_) | .TabClose(_) | .CloseWindow | .Chosen(_) | .Move { .. } | .Edge { .. } | .Peek | .Escape | .Tick | .Poll | .Area { .. } | .Dismiss(_) | .Rested(_) | .Faded | .Splashed(_) | .Bloomed | .DragEnd | .DragOut => true
         _ => false
     }
 }
@@ -279,7 +279,7 @@ priv fn peek(s: State, mut v: ui.View<Msg>, left: f32, top: f32) {
             v.decorative()
         }
         v.col("frame", pinned(x, y)) { mut v =>
-            let card = v.style(ui.Style { overlay: true, bg: .Some(rgb(0x1c1819)), radius: 6.0 + 4.0 * ease, border: .Some(rgb(0x433a3b)), border_w: 1.0, clip_children: true, opacity: std.num.min(open * 3.0, 1.0), shadow_blur: 50.0, shadow_dy: 18.0, shadow_alpha: 0.6 * ease })
+            let card = v.style(ui.Style { overlay: true, blocks_input: s.peek, bg: .Some(rgb(0x1c1819)), radius: 6.0 + 4.0 * ease, border: .Some(rgb(0x433a3b)), border_w: 1.0, clip_children: true, opacity: std.num.min(open * 3.0, 1.0), shadow_blur: 50.0, shadow_dy: 18.0, shadow_alpha: 0.6 * ease })
             v.col("card", ui.Box { w: .Fixed(pw), h: .Fixed(ph), align: .Center, justify: .Center, style: card }) { mut v =>
                 if pic is .Some(p) {
                     if p.image != 0 { let k = std.num.min(pw / p.w, ph / p.h) * (if faceless(e) { 0.62 } else { 1.0 }); v.image_styled("image", ui.Size { w: p.w * k, h: p.h * k }, ui.ImageId { raw: p.image }, v.style(ui.Style { overlay: true })); return }
@@ -302,7 +302,7 @@ priv fn peek(s: State, mut v: ui.View<Msg>, left: f32, top: f32) {
         }
         if ease > 0.7 {
             v.col("about", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: to_y + h + 12.0 } }) { mut v =>
-                let bar = v.style(ui.Style { overlay: true, corners: .Capsule, bg: .Some(rgb(0x231e1f)), border: .Some(rgb(0x433a3b)), border_w: 1.0, opacity: (ease - 0.7) / 0.3 })
+                let bar = v.style(ui.Style { overlay: true, blocks_input: s.peek, corners: .Capsule, bg: .Some(rgb(0x231e1f)), border: .Some(rgb(0x433a3b)), border_w: 1.0, opacity: (ease - 0.7) / 0.3 })
                 v.row("bar", ui.Box { w: .Hug, h: .Fixed(38.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 16.0, right: if s.holding { 16.0 } else { 5.0 } }, style: bar }) { mut v =>
                     if s.holding {
                         v.text("loading", "Loading preview…", ink(mut v, SOFT, BODY, ui.FACE_MEDIUM))

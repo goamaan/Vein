@@ -69,6 +69,37 @@ priv shareable extern service Mac {
     @objc("iconForFile:") fn icon(w: Obj, path: Obj) -> Obj
     @objc("beginDraggingSessionWithItems:event:source:") fn begin(v: Obj, items: Obj, event: Obj, source: Obj) -> Option<Obj>
 
+    fn make_class(over: Obj, name: std.ffi.CStr, extra: u64) -> Option<Obj> = "objc_allocateClassPair"
+    fn keep_class(c: Obj) = "objc_registerClassPair"
+    @c_symbol("vein_menu_pick") fn pick_cb() -> std.ffi.CFn<fn(Obj, Obj, Option<Obj>) -> ()>
+    @c_symbol("vein_menu_keys") fn keys_cb() -> std.ffi.CFn<fn(Obj, Obj, Option<Obj>) -> u64>
+    @objc_class("NSMenu") fn menu_class() -> Obj
+    @objc_class("NSMenuItem") fn entry_class() -> Obj
+    @objc("mainMenu") fn bar(a: Obj) -> Option<Obj>
+    @objc("initWithTitle:") fn titled(m: Obj, title: Obj) -> Obj
+    @objc("initWithTitle:action:keyEquivalent:") fn entry(i: Obj, title: Obj, action: Obj, key: Obj) -> Obj
+    @objc("separatorItem") fn line(c: Obj) -> Obj
+    @objc("insertItem:atIndex:") fn insert(m: Obj, i: Obj, at: i64)
+    @objc("removeItem:") fn remove(m: Obj, i: Obj)
+    @objc("numberOfItems") fn length(m: Obj) -> i64
+    @objc("itemAtIndex:") fn entry_at(m: Obj, i: i64) -> Obj
+    @objc("submenu") fn submenu(i: Obj) -> Option<Obj>
+    @objc("setSubmenu:") fn set_submenu(i: Obj, m: Obj)
+    @objc("setAutoenablesItems:") fn set_auto(m: Obj, on: u8)
+    @objc("setTag:") fn set_tag(i: Obj, tag: i64)
+    @objc("tag") fn tag(i: Obj) -> i64
+    @objc("action") fn action(i: Obj) -> u64
+    @objc("setTarget:") fn set_target(i: Obj, to: Obj)
+    @objc("title") fn title(i: Obj) -> Obj
+    @objc("setTitle:") fn set_title(i: Obj, t: Obj)
+    @objc("setEnabled:") fn set_on(i: Obj, on: u8)
+    @objc("setHidden:") fn set_hidden(i: Obj, on: u8)
+    @objc("setKeyEquivalent:") fn set_key(i: Obj, key: Obj)
+    @objc("setKeyEquivalentModifierMask:") fn set_mods(i: Obj, mods: u64)
+    @objc("window") fn window(v: Obj) -> Option<Obj>
+    @objc("isKeyWindow") fn is_key(w: Obj) -> u8
+    @objc("makeKeyAndOrderFront:") fn bring(w: Obj, sender: Option<Obj>)
+
     fn post(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
     fn url(alloc: u64, path: std.ffi.CStr, len: i64, dir: u8) -> Option<Obj> = "CFURLCreateFromFileSystemRepresentation"
     fn thumb(alloc: u64, url: Obj, move size: Dot, opts: u64) -> Option<Obj> = "QLThumbnailImageCreate"
@@ -195,6 +226,8 @@ priv fn connect(host: u64) -> bool needs { Mac } {
     if ns(FILES) is .Some(k) { Mac.add(kinds, k) }
     if ns("public.file-url") is .Some(k) { Mac.add(kinds, k) }
     Mac.accept(view, kinds)
+    let _ = Mac.add_event(cls, Mac.sel(c"veinPick:"), Mac.pick_cb(), c"v@:@")
+    if Mac.bar(Mac.app(Mac.app_class())) is .Some(bar) { add_menus(bar, view) }
     true
 }
 
@@ -331,4 +364,128 @@ priv fn registered_apps(path: str) -> Applications needs { Mac } {
         if !p.is_empty() && !apps.paths.contains(p) { apps.paths.push(move p) }
     }
     move apps
+}
+
+/// An item was chosen. The code goes to the window with Command held, so a text field never types it.
+@c_fn("vein_menu_pick") pub fn menu_pick(view: Obj, cmd: Obj, item: Option<Obj>) {
+    let _ = cmd
+    provide { Mac } {
+        let .Some(i) = item else { return }
+        let .Some(w) = Mac.window(view) else { return }
+        // A minimized window would act on files nobody can see, so it comes back first. Going somewhere is safe.
+        let there = Mac.is_key(w) != 0
+        if !there { Mac.bring(w, .None) }
+        if !there && Mac.tag(i) < GO.to_i64() { return }
+        if Mac.bar(Mac.app(Mac.app_class())) is .Some(bar) { note_choice(bar) }
+        let _ = Mac.post(Mac.host(view), 7, 1, KEY_MENU.to_i64() + Mac.tag(i), 0)
+    }
+}
+/// The menu bar is offered every Command key before the window. Vein's menus always decline, so ⌘⌫ still deletes
+/// text while a name is being typed.
+@c_fn("vein_menu_keys") pub fn menu_declines(menu: Obj, cmd: Obj, event: Option<Obj>) -> u64 {
+    let _ = menu
+    let _ = cmd
+    let _ = event
+    0
+}
+
+/// An NSMenu that shows shortcuts and never answers them.
+priv fn quiet_menu() -> Option<Obj> needs { Mac } {
+    if Mac.find_class(c"VeinMenu") is .Some(c) { return .Some(c) }
+    let .Some(c) = Mac.make_class(Mac.menu_class(), c"VeinMenu", 0) else { return .None }
+    let _ = Mac.add_answer(c, Mac.sel(c"performKeyEquivalent:"), Mac.keys_cb(), c"B@:@")
+    Mac.keep_class(c)
+    .Some(c)
+}
+
+/// Puts File after the app's own menu and Go before Window, as in Finder.
+priv fn add_menus(bar: Obj, view: Obj) needs { Mac } {
+    if own_menu(bar, 0).is_some() { return }
+    let s = State { home: "" }
+    let file = file_menu(s, Facts {})
+    let go = go_menu(s, Facts {})
+    add_menu(bar, view, "File", 1, file, 0)
+    add_menu(bar, view, "Go", Mac.length(bar) - 1, go, GO)
+    // File closes tabs and windows, and waits for a name that is still being saved. The toolkit's own item doesn't.
+    if Mac.submenu(Mac.entry_at(bar, Mac.length(bar) - 1)) is .Some(window) {
+        let close = Mac.sel(c"performClose:")
+        for i in 0..Mac.length(window) { if Mac.action(Mac.entry_at(window, i)) == close.raw { Mac.remove(window, Mac.entry_at(window, i)); break } }
+    }
+}
+
+priv fn add_menu(bar: Obj, view: Obj, title: str, at: i64, items: Vec<Item>, first: u64) needs { Mac } {
+    let .Some(cls) = quiet_menu() else { return }
+    let .Some(name) = ns(title) else { return }
+    let .Some(none) = ns("") else { return }
+    let menu = Mac.later(Mac.titled(Mac.alloc(cls), name))
+    // Otherwise AppKit decides for itself which items are dimmed.
+    Mac.set_auto(menu, 0)
+    let pick = Mac.sel(c"veinPick:")
+    for i in 0..items.len() {
+        if items[i].title.is_empty() { Mac.insert(menu, Mac.line(Mac.entry_class()), i.to_i64()); continue }
+        let entry = Mac.later(Mac.entry(Mac.alloc(Mac.entry_class()), none, pick, none))
+        Mac.set_target(entry, view)
+        Mac.set_tag(entry, (first + i).to_i64())
+        Mac.insert(menu, entry, i.to_i64())
+    }
+    let top = Mac.later(Mac.entry(Mac.alloc(Mac.entry_class()), name, pick, none))
+    // Without a target, AppKit asks the window in front, and a minimized one isn't: both menus would be dimmed.
+    Mac.set_target(top, view)
+    Mac.set_submenu(top, menu)
+    Mac.insert(bar, top, at)
+    fill_menu(menu, items)
+}
+
+// A key can't carry what a choice was aimed at, so the bar does. File's title is tagged with what the menus would act
+// on now, and Go's with what they would have acted on at the last choice.
+priv fn sync_aim(aim: i64) needs { Mac } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    if Mac.bar(Mac.app(Mac.app_class())) is .Some(bar) { set_aim(bar, aim) }
+}
+priv fn set_aim(bar: Obj, aim: i64) needs { Mac } { if own_title(bar, 0) is .Some(file) { Mac.set_tag(file, aim) } }
+priv fn note_choice(bar: Obj) needs { Mac } {
+    if own_title(bar, 0) is .Some(file) { if own_title(bar, 1) is .Some(go) { Mac.set_tag(go, Mac.tag(file)) } }
+}
+priv fn chosen_aim() -> i64 needs { Mac } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    if Mac.bar(Mac.app(Mac.app_class())) is .Some(bar) { noted_aim(bar) } else { 0 }
+}
+priv fn noted_aim(bar: Obj) -> i64 needs { Mac } { if own_title(bar, 1) is .Some(go) { Mac.tag(go) } else { 0 } }
+
+/// Vein's menus in the bar, in order, and their titles.
+priv fn own_menu(bar: Obj, which: u64) -> Option<Obj> needs { Mac } { if own_title(bar, which) is .Some(i) { Mac.submenu(i) } else { .None } }
+priv fn own_title(bar: Obj, which: u64) -> Option<Obj> needs { Mac } {
+    let .Some(cls) = Mac.find_class(c"VeinMenu") else { return .None }
+    let seen: u64 = 0
+    for i in 0..Mac.length(bar) {
+        let title = Mac.entry_at(bar, i)
+        let .Some(menu) = Mac.submenu(title) else { continue }
+        if Mac.is_a(menu, cls) == 0 { continue }
+        if seen == which { return .Some(title) }
+        seen += 1
+    }
+    .None
+}
+
+priv fn fill_menu(menu: Obj, items: Vec<Item>) needs { Mac } {
+    for i in 0..items.len() {
+        let item = items[i]
+        if item.title.is_empty() { continue }
+        let entry = Mac.entry_at(menu, i.to_i64())
+        if ns(item.title) is .Some(t) { Mac.set_title(entry, t) }
+        if ns(item.key) is .Some(k) { Mac.set_key(entry, k) }
+        Mac.set_mods(entry, item.mods)
+        Mac.set_on(entry, if item.on { 1 } else { 0 })
+        Mac.set_hidden(entry, if item.shown { 0 } else { 1 })
+    }
+}
+
+priv fn sync_menus(file: Vec<Item>, go: Vec<Item>) needs { Mac } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let .Some(bar) = Mac.bar(Mac.app(Mac.app_class())) else { return }
+    if own_menu(bar, 0) is .Some(menu) { fill_menu(menu, file) }
+    if own_menu(bar, 1) is .Some(menu) { fill_menu(menu, go) }
 }

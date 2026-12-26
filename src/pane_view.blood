@@ -9,14 +9,14 @@ priv fn pane_title(s: State, path: str) -> str {
 priv fn pane_header(s: State, mut v: ui.View<Msg>, width: f32, active: bool) {
     let path = if active { s.path.clone() } else { s.other.path.clone() }
     let query = if active { s.query.clone() } else { s.other.query.clone() }
-    let loading = !active && s.other.slow
+    let loading = !active && s.other.slow && !opening_other(s)
     let font = ui.Font.sized(BODY, ui.FACE_MEDIUM)
     let text = pane_title(s, path)
     if !query.is_empty() { text.push("  ·  ${display_name(query)}") }
     let style = v.style(ui.Style { bg: .Some(rgb(if active { CANVAS } else { SIDE })), hover_bg: if active { .None } else { .Some(rgb(RAISED)) } })
     v.row("pane-title", ui.Box { h: .Fixed(HEAD - 2.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(14.0, 0.0), style }) { mut v =>
         symbol(mut v, "folder", if query.is_empty() { "folder.fill" } else { "magnifyingglass" }, 13.0, if active { RED_TEXT } else { SOFT })
-        let suffix = if loading { "Loading…" } else if !active && s.other.failed { "Retry" } else if active { "" } else { "Tab" }
+        let suffix = if loading { "Loading…" } else if active || opening_other(s) { "" } else { "Tab" }
         v.text_box("title", fit(mut v, text, width - 64.0 - v.measure_text(suffix, font), font), .Fill, .Fixed(18.0), ink(mut v, if active { INK } else { SOFT }, BODY, ui.FACE_MEDIUM))
         if !suffix.is_empty() { v.text("switch", suffix, ink(mut v, SOFT, CAPTION, ui.FACE_MEDIUM)) }
     }
@@ -47,16 +47,36 @@ priv fn inactive(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
             }
         }
         v.stack("contents", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, border: if target { .Some(rgb(RED)) } else { .None }, border_w: if target { 1.0 } else { 0.0 } }) }) { mut v =>
+            if s.other.slow && opening_other(s) {
+                v.col("waiting", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+                    let name = fit(mut v, pane_title(s, s.other.path), width - 112.0, ui.Font.sized(BODY, ui.FACE_REGULAR))
+                    v.text("message", "Opening “$name”…", ink(mut v, SOFT, BODY, ui.FACE_REGULAR))
+                    button(mut v, "cancel", "Cancel", false, true, .CancelOther)
+                }
+                return
+            }
             if s.other.failed || n == 0 {
                 v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
                     if s.other.failed {
                         let name = fit(mut v, pane_title(s, s.other.path), width - 132.0, ui.Font.sized(BODY, ui.FACE_MEDIUM))
-                        v.text("issue", "Vein can’t read “$name”", ink(mut v, INK, BODY, ui.FACE_MEDIUM))
-                        button(mut v, "retry", "Try Again", false, !s.other.loading, .SwitchPane)
-                    } else if !s.other.loading {
+                        v.text("issue", if s.other.still { "Still can’t open “$name”" } else { "Vein can’t open “$name”" }, ink(mut v, INK, BODY, ui.FACE_MEDIUM))
+                        let why = match s.other.unread {
+                            .Private => "macOS hasn’t given Vein access."
+                            .Denied => "Your account doesn’t have permission."
+                            .Gone => "The folder may have moved or its disk disconnected."
+                            _ => "Check that the disk is connected."
+                        }
+                        v.text_box("why", why, .Fixed(width - 32.0), .Hug, v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(rgb(SOFT)), text_align: .Some(.Center) }))
+                        v.row("ways", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
+                            let private = s.other.unread is .Private
+                            button(mut v, "retry", "Try Again", !private, !s.other.loading, .RetryOther)
+                            if private { button(mut v, "allow", if width < 330.0 { "Allow…" } else { "Open Privacy & Security" }, true, true, .OtherPrivacy) }
+                        }
+                    } else if !opening_other(s) {
                         v.text("title", if !s.other.query.is_empty() { "No matches" } else { "Empty folder" }, ink(mut v, SOFT, BODY, ui.FACE_MEDIUM))
                     }
                 }
+                if s.other.failed && !s.other.loading { v.on_click(.SwitchPane) }
                 return
             }
             let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * ROW - top, sticky: .None, count: n }
@@ -83,7 +103,7 @@ priv fn inactive(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
             match e.kind {
                 .Wheel { dy, .. } => .Send(.OtherWheel { dy, height: page })
                 .Down { button, .. } => {
-                    if s.other.failed { return .Pass }
+                    if s.other.failed || opening_other(s) { return .Pass }
                     let row = ((e.y + top) / ROW).to_u64()
                     .Send(.OtherPress { row, toggle: e.mods.cmd, range: e.mods.shift, menu: button is .Right || e.mods.ctrl, x: e.x + e.rect.x, y: e.y + e.rect.y })
                 }
@@ -115,7 +135,7 @@ priv fn split_footer(s: State, mut v: ui.View<Msg>, width: f32) {
     let room = if width >= 640.0 { (width - 470.0) / 2.0 } else if limited_tags(s) { (width - 355.0) / 2.0 } else { (width - 260.0) / 2.0 }
     let destination = fit(mut v, pane_title(s, s.other.path), std.num.min(room, 200.0), ui.Font.sized(DETAIL, ui.FACE_MEDIUM))
     let count = if s.picks == 0 { count_of(s.rows.len()) } else { "${grouped(s.picks)} selected" }
-    let hint = if limited_tags(s) { tag_limit_text(width) } else if s.other.failed { "Other folder unavailable" } else if same { "Open a different folder" } else if s.seeking { "Searching…" } else { count.clone() }
+    let hint = if !(s.unread is .None) { unread_status(s.unread) } else if limited_tags(s) { tag_limit_text(width) } else if s.other.failed { "Other folder unavailable" } else if same { "Open a different folder" } else if s.seeking { "Searching…" } else { count.clone() }
     v.row("status", ui.Box { h: .Fixed(FOOT), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
         if width >= 640.0 || limited_tags(s) { v.text("count", hint, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR)) }
         v.space()

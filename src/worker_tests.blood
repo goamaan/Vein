@@ -1,0 +1,177 @@
+namespace vein
+
+priv fn deliver(on: Lines, move reply: Reply) {
+    assert on.replies.try_send(move reply).is_ok()
+}
+
+priv fn dispatch(mut s: State, on: Lines, move msg: Msg) needs { Darwin, Mac, std.sys.Clock, ui.WindowHost } {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, move msg, mut cmds, on)
+}
+
+test "late listings and size batches cannot replace the newest folder or its counts" {
+    provide { Darwin, Mac, ui.WindowHost, std.sys.Clock.Fixed } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(1)
+        dispatch(mut s, on, .Go("/demo/Old"))
+        let old = s.gen
+        dispatch(mut s, on, .Go("/demo/New"))
+        let gen = s.gen
+        assert old != gen && on.read.len() == 2
+        deliver(on, .Listed { gen, path: "/demo/New", items: [Entry { name: "Shared", folder: true, bytes: UNKNOWN }], ok: true, stamp: 8, locked: false, took: 1 })
+        deliver(on, .Listed { gen: old, path: "/demo/Old", items: [], ok: true, stamp: 9, locked: true, took: 2 })
+        deliver(on, .Counted { gen: old })
+        dispatch(mut s, on, .Poll)
+        assert s.path == "/demo/New" && s.stamp == 8 && !s.locked && !s.loading && s.sizing
+        // Split one batch at the real 64-reply drain limit. Stale values have the same name.
+        deliver(on, .Sized { gen, name: "Shared", bytes: 42 })
+        for _ in 0..63 { deliver(on, .Sized { gen: old, name: "Shared", bytes: 99 }) }
+        deliver(on, .Counted { gen })
+        dispatch(mut s, on, .Poll)
+        assert on.replies.len() == 1 && s.sizing && s.items[0].bytes == 42
+        deliver(on, .Grown { gen: old, twig: Twig { name: "Shared", bytes: 888 } })
+        dispatch(mut s, on, .Poll)
+        assert !s.sizing && s.items[0].bytes == 42 && s.twigs.is_empty()
+    }
+}
+
+test "a superseded search can neither finish the next search nor resurrect cleared results" {
+    provide { Darwin, Mac, ui.WindowHost, std.sys.Clock.Fixed } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(1)
+        dispatch(mut s, on, .Query("first"))
+        let old = s.seek
+        dispatch(mut s, on, .Query("second"))
+        let gen = s.seek
+        assert gen != old && on.find.len() == 2
+        deliver(on, .Found { gen, items: [found("Archive/second.txt")] })
+        deliver(on, .Found { gen: old, items: [found("Archive/first.txt")] })
+        deliver(on, .Sought { gen: old })
+        dispatch(mut s, on, .Poll)
+        assert s.seeking && s.rows.len() == 1 && s.items[s.rows[0]].name == "Archive/second.txt"
+        dispatch(mut s, on, .Query(""))
+        deliver(on, .Found { gen, items: [found("Archive/second-late.txt")] })
+        deliver(on, .Sought { gen })
+        dispatch(mut s, on, .Poll)
+        assert !s.seeking && s.rows.len() == 2 && s.items.len() == 2
+    }
+}
+
+test "reordered thumbnails free their own slots and Peek skips superseded selections" {
+    provide { Darwin, Mac, ui.WindowHost, std.sys.Clock.Fixed } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(3)
+        for e in mut s.items { if !e.folder { e.kind = "Image" } }
+        s.view = "Grid"
+        pick(mut s, 1, false, false)
+        dispatch(mut s, on, .Peek)
+        let first = peek_key(s.path, s.items[1])
+        let last = peek_key(s.path, s.items[3])
+        let small = picture_key(s.path, s.items[3], false)
+        let old = picture_key(s.path, s.items[1], false)
+        assert on.paint.len() == 3 && on.enlarge.try_recv() is .Ok(.Thumb { key, .. }) && key == first
+        for _ in 0..3 { assert on.paint.try_recv() is .Ok(.Thumb { .. }) }
+        dispatch(mut s, on, .Move { by: 1, extend: false })
+        dispatch(mut s, on, .Move { by: 1, extend: false })
+        assert on.enlarge.len() == 0 && s.enlarging
+        deliver(on, .Drawn { key: small.clone(), pic: Painted { w: 20 } })
+        deliver(on, .Drawn { key: old.clone(), pic: Painted { w: 10 } })
+        dispatch(mut s, on, .Poll)
+        assert on.paint.len() == 0
+        assert s.asked.len() == 1 && s.asked.contains(picture_key(s.path, s.items[2], false))
+        assert s.pics.lookup(small) is .Some(p) && p.w == 20.0 && s.enlarging
+        // A headless shell can't create a native image. Give the selected thumbnail a handle.
+        s.pics.insert(small.clone(), Pic { image: 1, w: 20.0, h: 10.0 })
+        deliver(on, .Drawn { key: first.clone(), pic: Painted {} })
+        dispatch(mut s, on, .Poll)
+        assert s.displayed == small && s.pics.contains(first) && s.enlarging
+        assert on.enlarge.len() == 1 && on.enlarge.try_recv() is .Ok(.Thumb { key, .. }) && key == last
+        deliver(on, .Drawn { key: last, pic: Painted {} })
+        dispatch(mut s, on, .Poll)
+        assert s.displayed == small && !s.enlarging && on.enlarge.len() == 0
+    }
+}
+
+test "a long copy shows progress after 350 ms, keeps its high water mark and stops on Cancel" {
+    provide { Darwin, Mac, ui.WindowHost, std.sys.Clock.Test } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(1)
+        let meter = Darwin.blank(8, 8)
+        defer Darwin.give_up(meter)
+        s.meter = meter
+        act(mut s, haul(["/demo/source"], s.path, true, []))
+        std.sys.Clock.Test.advance(std.time.millis(1))
+        deliver(on, .Began { title: "Copying" })
+        dispatch(mut s, on, .Poll)
+        assert !flowing(s) && s.flow.total == 0
+        gauge_set(meter, GAUGE_TOTAL, 10000)
+        gauge_set(meter, GAUGE_LIVE, 1000)
+        std.sys.Clock.Test.advance(std.time.millis(350))
+        dispatch(mut s, on, .Poll)
+        assert !flowing(s) && s.flow.done == 1000
+        std.sys.Clock.Test.advance(std.time.nanos(1))
+        dispatch(mut s, on, .Poll)
+        assert flowing(s) && s.flow.total == 10000
+        // copy_step clears the live counter just before it credits the finished file.
+        gauge_set(meter, GAUGE_LIVE, 0)
+        dispatch(mut s, on, .Poll)
+        assert s.flow.done == 1000
+        gauge_set(meter, GAUGE_DONE, 1000)
+        gauge_set(meter, GAUGE_ITEMS, 1)
+        gauge_set(meter, GAUGE_LIVE, 1000)
+        std.sys.Clock.Test.advance(std.time.millis(150))
+        dispatch(mut s, on, .Poll)
+        assert s.flow.done == 2000 && s.flow.items == 1 && s.flow.rate == 4000
+        assert pace(s.flow).ends_with("2 seconds left")
+        let scene = ui.Scene.new<Msg>(1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let stop = ui.key("vein").child("progress").child("vial").child("words").child("stop")
+        assert scene.rect_of(stop).is_some() && !stopped(meter)
+        scene.input_with(mut s, .Activate { id: stop }, draw, |mut state, move msg, move cmds| {
+            provide { Darwin, Mac, ui.WindowHost, std.sys.Clock.Fixed } { update(mut state, move msg, mut cmds, on) }
+            move cmds
+        })
+        assert stopped(meter) && s.acting == 1 && flowing(s)
+        deliver(on, .Acted { out: Outcome { notice: "Stopped" } })
+        dispatch(mut s, on, .Poll)
+        assert s.acting == 0 && !flowing(s) && s.toast == "Stopped"
+    }
+}
+
+priv extern service CopyProbe {
+    @c_symbol("vein_cancel_after_child") fn callback() -> std.ffi.CFn<fn(i32, i32, u64, Option<std.ffi.CStr>, Option<std.ffi.CStr>, u64) -> i32>
+}
+
+// Signal Cancel during the real recursive copy, on completion of its first child.
+@c_fn("vein_cancel_after_child") pub fn cancel_after_child(what: i32, stage: i32, state: u64, from: Option<std.ffi.CStr>, to: Option<std.ffi.CStr>, meter: u64) -> i32 {
+    if what == 1 && stage == 2 { provide { Darwin } { gauge_set(meter, GAUGE_STOP, 1) } }
+    copy_step(what, stage, state, from, to, meter)
+}
+
+test "cancelling a staged replacement after one child leaves both originals intact" {
+    provide { std.sys.Host, Darwin, CopyProbe } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-cancel")?
+        defer tmp.close_quiet()
+        let r = std.sys.Fs.resolve(tmp.path())?
+        let _ = bed(r)?
+        std.sys.Fs.make_dir_all("$r/A/Folder")?
+        std.sys.Fs.make_dir_all("$r/B/Folder")?
+        for n in 0..4u64 { append_to("$r/A/Folder/$n", "new")? }
+        append_to("$r/B/Folder/keep", "original")?
+        let meter = Darwin.blank(8, 8)
+        defer Darwin.give_up(meter)
+        let w = Haul { copy: true, home: r.clone(), dir: "$r/B", disk: identity_of("$r/B").split(":")[0].clone(), meter, step: CopyProbe.callback(), deed: Deed { title: "Copy" } }
+        let old = identity_of("$r/B/Folder")
+        assert place(mut w, "$r/A/Folder", identity_of("$r/A/Folder"), "$r/B", "", old).is_empty()
+        assert stopped(meter) && gauge(meter, GAUGE_ITEMS) == 1 && gauge(meter, GAUGE_DONE) == 3
+        assert w.stage.is_empty() && w.deed.steps.is_empty()
+        assert std.sys.Fs.list("$r/B")?.len() == 1 && std.sys.Fs.list("$r/.Trash")?.is_empty()
+        assert identity_of("$r/B/Folder") == old && std.sys.Fs.read_text("$r/B/Folder/keep")? == "original"
+        for n in 0..4u64 { assert std.sys.Fs.read_text("$r/A/Folder/$n")? == "new" }
+    }
+}

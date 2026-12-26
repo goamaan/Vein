@@ -1,0 +1,54 @@
+dir Far
+dir Shut
+dir Workbench
+file Workbench/original.txt data
+settle
+key Home
+stall Far
+key \ c
+frames 22
+expect other-opening
+key Esc
+frames 3
+expect single
+expect path .
+# A second request for the same stalled path must not occupy another reader.
+key \ c
+frames 22
+expect other-opening
+release Far
+settle
+key Tab
+expect path Far
+key Tab
+expect path .
+key \ c
+key Down
+expect selected Shut
+refuse Shut
+key \ c
+settle
+expect other-refused
+expect path .
+key Tab
+settle
+expect path Shut
+expect refused
+key Tab
+expect path .
+key \ c
+key Down
+expect selected Workbench
+key \ c
+settle
+key Tab
+expect path Workbench
+key Down
+key F2
+settle
+key a c
+type renamed.txt
+key w c
+frames 10
+expect file Workbench/renamed.txt data
+expect quit

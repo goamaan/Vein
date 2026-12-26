@@ -66,11 +66,12 @@ priv fn mark_of(path: str) -> str needs { Darwin, std.sys.Fs } {
     let count: u64 = 0
     // Every item adds its own number, so the order macOS lists them in doesn't matter.
     let sum: u64 = 0
+    let buffer = DirectoryBuffer {}
     loop {
         let .Ok(below) = try stack.pop() else { return "$count:$sum" }
         let inside: Vec<Raw> = []
         let names: Set<str> = Set.new()
-        let read = bulk(std.path.normalize("$path/$below")) { move raw => let _ = names.insert(raw.name.clone()); inside.push(move raw) }
+        let read = bulk(std.path.normalize("$path/$below"), mut buffer) { move raw => let _ = names.insert(raw.name.clone()); inside.push(move raw) }
         for raw in inside {
             // On USB sticks macOS keeps extra details about "x" in "._x". Alone, such a name is somebody's file.
             let extra = raw.name.starts_with("._") && names.contains(raw.name[2..raw.name.len()].clone())

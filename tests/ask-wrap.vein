@@ -1,0 +1,23 @@
+# The other result leaves ⌘K, so Down goes round to Move to Trash instead. Return asks once more.
+file alpha.txt a
+file move-2026-report.txt m
+settle
+key End
+stall .
+key Delete c
+frames 20
+expect absent move-2026-report.txt
+key Home
+expect selected alpha.txt
+key k c
+type move
+frames 20
+expect shows move-2026-report.txt
+expect shows Move to Trash
+release .
+frames 3
+key Down
+key Enter
+settle
+expect file alpha.txt a
+expect says The list changed just then. Press Return again to do this.

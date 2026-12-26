@@ -127,19 +127,24 @@ priv fn signed(v: u64) -> i64 { if v < 0x8000_0000_0000_0000 { v.to_i64() } else
 
 priv struct Raw { name: str, dev: u32, object: u32, modified: i64, flags: u32, inode: u64, bytes: u64 }
 
+// One lazy kernel buffer per walk. Raw records own their names, so the next
+// directory can overwrite the buffer as soon as enumeration returns.
+priv const BULK_COMMON: u32 = 0x8000_0000 | 0x1 | 0x2 | 0x8 | 0x400 | 0x40000 | 0x2000000
+priv const BULK_BYTES: u64 = 262144
+priv struct DirectoryBuffer { data: Vec<u8> = [] }
+
 /// Calls `each` for every item in `dir`. False means macOS could not list it in bulk.
-priv fn bulk(dir: str, each: |move Raw| -> ()) -> bool needs { Darwin } {
-    bulk_while(dir) { move raw => each(move raw); true }
+priv fn bulk(dir: str, mut buffer: DirectoryBuffer, each: |move Raw| -> ()) -> bool needs { Darwin } {
+    bulk_while(dir, mut buffer) { move raw => each(move raw); true }
 }
 
 /// A false callback stops immediately, even in the middle of a kernel batch.
-priv fn bulk_while(dir: str, each: |move Raw| -> bool) -> bool needs { Darwin } {
+priv fn bulk_while(dir: str, mut buffer: DirectoryBuffer, each: |move Raw| -> bool) -> bool needs { Darwin } {
     // struct attrlist: five attribute groups, then the common and file attributes wanted.
     let want = std.bytes.Bytes.new()
     want.push_u16_le(5)
     want.push_u16_le(0)
-    let common: u32 = 0x8000_0000 | 0x1 | 0x2 | 0x8 | 0x400 | 0x40000 | 0x2000000
-    want.push_u32_le(common)
+    want.push_u32_le(BULK_COMMON)
     want.push_u32_le(0)
     want.push_u32_le(0)
     want.push_u32_le(0x200)
@@ -149,37 +154,44 @@ priv fn bulk_while(dir: str, each: |move Raw| -> bool) -> bool needs { Darwin } 
         Darwin.opendir(path)
     }
     if handle == 0 { return false }
+    defer { let _ = Darwin.closedir(handle) }
     let fd = Darwin.dirfd(handle)
-    let into: Vec<u8> = Vec.filled(262144, 0u8)
-    let ok = loop {
-        let .Ok(count) = try Darwin.getattrlistbulk(fd, want.view_of(), mut into.items.slice_mut(0, 262144), 0) else { break false }
-        if count <= 0 { break true }
-        let b = into.view_of()
-        let at: u64 = 0
-        for _ in 0..count {
-            let size = read_u32(b, at).to_u64()
-            // Some disks leave details out, which moves everything after them. Use the slower way there.
-            if (read_u32(b, at + 4) & common) != common { let _ = Darwin.closedir(handle); return false }
-            let file = read_u32(b, at + 16)
-            let base = at + 24
-            let start = base + read_u32(b, base).to_u64()
-            let length = read_u32(b, base + 4).to_u64()
-            if length < 2 || start + length > at + size { at += size; continue }
-            let name = std.text.from_utf8_slice(b[start..start + length - 1]) ?? ""
-            // A damaged disk can hold dates too far away to count in nanoseconds.
-            let seconds = std.num.clamp(signed(read_u64(b, base + 16)), -9_000_000_000, 9_000_000_000)
-            let raw = Raw {
-                name: move name, dev: read_u32(b, base + 8), object: read_u32(b, base + 12)
-                modified: seconds * 1_000_000_000 + read_u64(b, base + 24).to_i64()
-                flags: read_u32(b, base + 32), inode: read_u64(b, base + 36)
-                bytes: if (file & 0x200) != 0 { read_u64(b, base + 44) } else { 0 }
-            }
-            at += size
-            if !raw.name.is_empty() && !each(move raw) { let _ = Darwin.closedir(handle); return false }
-        }
+    if buffer.data.is_empty() { buffer.data = Vec.filled(BULK_BYTES, 0u8) }
+    loop {
+        let .Ok(count) = try Darwin.getattrlistbulk(fd, want.view_of(), mut buffer.data.items.slice_mut(0, BULK_BYTES), 0) else { return false }
+        if count <= 0 { return true }
+        if !bulk_batch(buffer.data.view_of(), count, each) { return false }
     }
-    let _ = Darwin.closedir(handle)
-    ok
+}
+
+// Only records returned by this call are valid. Missing attributes change the
+// offsets of later fields, so stop before reading any of them.
+priv fn bulk_batch(b: [u8], count: i32, each: |move Raw| -> bool) -> bool {
+    let at: u64 = 0
+    for _ in 0..count {
+        if at + 4 > b.len() { return false }
+        let size = read_u32(b, at).to_u64()
+        if size < 68 || at + size > b.len() { return false }
+        if (read_u32(b, at + 4) & BULK_COMMON) != BULK_COMMON { return false }
+        let file = read_u32(b, at + 16)
+        if (file & 0x200) != 0 && size < 76 { return false }
+        let base = at + 24
+        let start = base + read_u32(b, base).to_u64()
+        let length = read_u32(b, base + 4).to_u64()
+        if length < 2 || start + length > at + size { at += size; continue }
+        let name = std.text.from_utf8_slice(b[start..start + length - 1]) ?? ""
+        // A damaged disk can hold dates too far away to count in nanoseconds.
+        let seconds = std.num.clamp(signed(read_u64(b, base + 16)), -9_000_000_000, 9_000_000_000)
+        let raw = Raw {
+            name: move name, dev: read_u32(b, base + 8), object: read_u32(b, base + 12)
+            modified: seconds * 1_000_000_000 + read_u64(b, base + 24).to_i64()
+            flags: read_u32(b, base + 32), inode: read_u64(b, base + 36)
+            bytes: if (file & 0x200) != 0 { read_u64(b, base + 44) } else { 0 }
+        }
+        at += size
+        if !raw.name.is_empty() && !each(move raw) { return false }
+    }
+    true
 }
 
 /// Whether macOS wants a disk shown to people. System disks such as Recovery say no.
@@ -197,15 +209,20 @@ priv fn object_kind(object: u32) -> std.sys.FileKind {
 }
 
 priv fn scan_fast(dir: str, hidden: bool) -> Vec<Entry> needs { Darwin, std.sys.Fs } fails { std.sys.IoError } {
+    let buffer = DirectoryBuffer {}
+    scan_buffered(dir, hidden, mut buffer)?
+}
+
+priv fn scan_buffered(dir: str, hidden: bool, mut buffer: DirectoryBuffer) -> Vec<Entry> needs { Darwin, std.sys.Fs } fails { std.sys.IoError } {
     let entries: Vec<Entry> = []
-    let ok = bulk(dir) { move raw =>
+    let ok = bulk(dir, mut buffer) { move raw =>
         if hidden || (!raw.name.starts_with(".") && (raw.flags & 0x8000) == 0) {
             let kind = object_kind(raw.object)
             let label = file_kind(raw.name, kind)
             entries.push(Entry {
                 search: std.text.lower(raw.name), folder: kind is .Dir && label == "Folder"
                 bytes: if kind is .Dir { UNKNOWN } else { raw.bytes }
-                modified: raw.modified, identity: identity("${raw.dev}", raw.inode), kind: move label, name: raw.name.clone()
+                modified: raw.modified, identity: identity("${raw.dev}", raw.inode), kind: move label, name: std.mem.replace(mut raw.name, "")
             })
         }
     }
@@ -250,10 +267,11 @@ priv fn folder_bytes(root: str, going: || -> bool) -> Option<u64> needs { Darwin
     let stack: Vec<str> = [root.clone()]
     let total: u64 = 0
     let disk: Option<u32> = .None
+    let buffer = DirectoryBuffer {}
     loop {
         let .Ok(dir) = try stack.pop() else { return .Some(total) }
         if !going() { return .None }
-        let _ = bulk(dir) { move raw =>
+        let _ = bulk(dir, mut buffer) { move raw =>
             if disk is .None { disk = .Some(raw.dev) }
             if disk is .Some(d) && d == raw.dev {
                 if raw.object == 2 { stack.push(std.path.join(dir, raw.name)) } else { total += raw.bytes }
@@ -304,10 +322,16 @@ priv fn compare(a: Entry, b: Entry, key: str, down: bool) -> Ordering {
         }
         "Date Modified" => a.modified.cmp(b.modified)
         "Kind" => std.text.cmp(a.kind, b.kind)
-        _ => natural(a.search, b.search)
+        _ => {
+            let names = natural(a.search, b.search)
+            if names is .Equal { return std.text.cmp(a.name, b.name) }
+            return if down { names.reverse() } else { names }
+        }
     }
-    let turned = if down { order.reverse() } else { order }
-    turned.then(natural(a.search, b.search)).then(std.text.cmp(a.name, b.name))
+    // Only the primary key follows the sort direction. Break ties in ascending order.
+    if !(order is .Equal) { return if down { order.reverse() } else { order } }
+    let names = natural(a.search, b.search)
+    if names is .Equal { std.text.cmp(a.name, b.name) } else { names }
 }
 
 priv const SEEK_LIMIT: u64 = 1000
@@ -343,11 +367,12 @@ priv fn seek_filtered(root: str, f: Filter, hidden: bool, home: str, going: || -
     let batch: Vec<Entry> = []
     let total: u64 = 0
     let next: u64 = 0
+    let buffer = DirectoryBuffer {}
     while next < dirs.len() {
         if !going() { return }
         let below = dirs[next].clone()
         next += 1
-        let .Ok(items) = try scan_fast(std.path.normalize(std.path.join(root, below)), hidden) else { continue }
+        let .Ok(items) = try scan_buffered(std.path.normalize(std.path.join(root, below)), hidden, mut buffer) else { continue }
         if f.dated { set_zones(mut items) }
         for e in items {
             if total >= SEEK_LIMIT { break }
@@ -381,6 +406,7 @@ priv fn seek_filtered(root: str, f: Filter, hidden: bool, home: str, going: || -
         if batch.len() > 0 && (batch.len() >= 32 || next % 64 == 0 || next == dirs.len()) { if !give(std.mem.replace(mut batch, [])) { return } }
         if total >= SEEK_LIMIT { break }
     }
+    buffer.data = []
     if batch.len() > 0 { if !give(std.mem.replace(mut batch, [])) { return } }
     for i in 0..texts.len() {
         if total >= SEEK_LIMIT || !going() { return }
@@ -415,6 +441,11 @@ priv fn offer_twig(mut kids: Vec<Twig>, move kid: Twig) {
 /// Adds up one folder with its largest contents, `deep` levels down. The gauges hear about
 /// every folder read. None when the view has moved on to something newer.
 priv fn grow_twig(path: str, name: str, deep: u64, disk: u32, meter: u64, gen: u64) -> Option<Twig> needs { Darwin } {
+    let buffer = DirectoryBuffer {}
+    grow_buffered(path, name, deep, disk, meter, gen, mut buffer)
+}
+
+priv fn grow_buffered(path: str, name: str, deep: u64, disk: u32, meter: u64, gen: u64, mut buffer: DirectoryBuffer) -> Option<Twig> needs { Darwin } {
     let twig = Twig { name: name.clone(), folder: true }
     let below: Vec<str> = []
     // The first item read says which disk this is, and counting stays on it.
@@ -425,7 +456,7 @@ priv fn grow_twig(path: str, name: str, deep: u64, disk: u32, meter: u64, gen: u
             let .Ok(dir) = try stack.pop() else { return .Some(move twig) }
             let bytes: u64 = 0
             let count: u64 = 0
-            let _ = bulk(dir) { move raw =>
+            let _ = bulk(dir, mut buffer) { move raw =>
                 if on == 0 { on = raw.dev }
                 if on == raw.dev {
                     count += 1
@@ -437,20 +468,20 @@ priv fn grow_twig(path: str, name: str, deep: u64, disk: u32, meter: u64, gen: u
             if !still_growing(meter, gen, count, bytes) { return .None }
         }
     }
-    let _ = bulk(path) { move raw =>
+    let _ = bulk(path, mut buffer) { move raw =>
         if on == 0 { on = raw.dev }
         if on == raw.dev {
             twig.count += 1
-            if raw.object == 2 { below.push(raw.name.clone()) }
+            if raw.object == 2 { below.push(std.mem.replace(mut raw.name, "")) }
             else {
                 twig.bytes += raw.bytes
-                offer_twig(mut twig.kids, Twig { name: raw.name.clone(), bytes: raw.bytes })
+                offer_twig(mut twig.kids, Twig { name: std.mem.replace(mut raw.name, ""), bytes: raw.bytes })
             }
         }
     }
     if !still_growing(meter, gen, twig.count, twig.bytes) { return .None }
     for b in below {
-        let .Some(kid) = grow_twig(std.path.join(path, b), b, deep - 1, on, meter, gen) else { return .None }
+        let .Some(kid) = grow_buffered(std.path.join(path, b), b, deep - 1, on, meter, gen, mut buffer) else { return .None }
         twig.bytes += kid.bytes
         twig.count += kid.count
         offer_twig(mut twig.kids, move kid)

@@ -326,3 +326,13 @@ frames 1
 readable
 settle
 motion full
+# This folder includes the copies made above. duplicates.vein checks the empty result.
+key Esc
+settle
+key k c
+type Find Duplicates
+key Enter
+settle
+expect shows Duplicates in “Work”
+key Esc
+settle

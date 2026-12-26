@@ -257,11 +257,19 @@ priv fn hear(mut s: State, move reply: Reply) {
                 s.inspection.tags = move tags
             }
         }
-        .Indexed { serial, paths, note } => {
+        .ScanProgress { serial, files, bytes } => {
+            if s.indexed.duplicates && s.indexed.waiting && s.indexed.serial == serial {
+                s.indexed.note = if bytes == 0 { "Scanning…   ${count_of(files)}   ·   Esc cancels" }
+                    else { "Comparing files…   ${size_text(bytes)} read   ·   Esc cancels" }
+            }
+        }
+        .Indexed { serial, paths, note, groups } => {
             if s.finder && s.indexed.waiting && s.indexed.serial == serial {
                 s.indexed.paths = move paths
                 s.indexed.note = move note
+                s.indexed.groups = move groups
                 s.indexed.waiting = false
+                if s.indexed.duplicates && !s.indexed.invalidated { s.previous_scan = s.indexed.clone() }
             }
         }
         .Handlers { serial, apps } => {
@@ -350,6 +358,8 @@ priv fn hear(mut s: State, move reply: Reply) {
         .Drawn { .. } => {}
         .Note { text } => { if !text.is_empty() { say(mut s, text, text.starts_with("Couldn"), false) } }
         .Acted { out } => {
+            s.previous_scan = Indexed {}
+            if s.indexed.duplicates && s.indexed.waiting { s.indexed.invalidated = true }
             acted(mut s)
             // Stay open to show what went wrong.
             if out.problem { s.closing = false }
@@ -600,6 +610,8 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
                 show_tags(mut s)
                 cmds.focus(ask_id())
             } else if s.indexed.active { index_pick(mut s, i) }
+            else if i < list.len() && list[i].msg is .ShowDuplicates { show_duplicates(mut s) }
+            else if i < list.len() && list[i].msg is .Duplicates { start_duplicates(mut s) }
             else if i < list.len() && (list[i].msg is .SearchMac || list[i].msg is .SearchDocs) {
                 start_indexed(mut s, list[i].msg is .SearchDocs)
                 cmds.focus(ask_id())
@@ -641,7 +653,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
         let _ = match job {
             .List { .. } => on.read.try_send(job.clone())
             .Size { .. } => on.count.try_send(job.clone())
-            .Index { .. } => on.index.try_send(job.clone())
+            .Duplicates { .. } | .Index { .. } => on.index.try_send(job.clone())
             .Seek { .. } => on.find.try_send(job.clone())
             .Thumb { key, .. } => if key.starts_with("P") { on.enlarge.try_send(job.clone()) } else { on.paint.try_send(job.clone()) }
             .Act { .. } => on.work.try_send(job.clone())
@@ -777,7 +789,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             let spare_c = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.read, on.replies, home, store, false) } }
             let sizes = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.count, on.replies, home, store, false) } }
             let two = fork { provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Live, Darwin } { mover(on.work, on.replies, home, store, meter, false) } }
-            let indexed = fork { provide { std.sys.SystemProcess } { index_worker(on.index, on.replies) } }
+            let indexed = fork { provide { std.sys.SystemProcess, Darwin, std.sys.SystemFs } { index_worker(on.index, on.replies) } }
             let three = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { seeker(on.find, on.replies, home, false) } }
             let five = fork { provide { Mac, std.sys.SystemProcess, std.sys.SystemFs } { helper(on.help, on.replies, store) } }
             let six = fork { provide { std.sys.SystemFs, Darwin } { watcher(on.watch, on.replies, home) } }

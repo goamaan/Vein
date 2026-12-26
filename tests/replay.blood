@@ -33,7 +33,13 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
     blank_thumbs(on.paint, on.replies)
     blank_thumbs(on.enlarge, on.replies)
     while on.index.len() > 0 {
-        if on.index.try_recv() is .Ok(.Index { serial, folder, query, .. }) && !query.is_empty() {
+        let .Ok(job) = on.index.try_recv() else { break }
+        if job is .Duplicates { serial, folder, home, hidden } {
+            assert folder.starts_with("${s.home}/") && home == s.home
+            let result = duplicate_files(folder, home, hidden, on.index, on.replies, serial)
+            assert on.replies.try_send(.Indexed { serial, paths: result.paths.clone(), groups: result.groups.clone(), note: result.note.clone() }).is_ok()
+        }
+        if job is .Index { serial, folder, query, .. } && !query.is_empty() {
             log.push("spotlight $query")
             let fixture = if folder.is_empty() { "${s.home}/Work/Archive/Invoice.pdf" } else { "$folder/Archive/Invoice.pdf" }
             assert on.replies.try_send(.Indexed { serial, paths: [fixture], note: "" }).is_ok()

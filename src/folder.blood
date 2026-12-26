@@ -129,6 +129,11 @@ priv struct Raw { name: str, dev: u32, object: u32, modified: i64, flags: u32, i
 
 /// Calls `each` for every item in `dir`. False means macOS could not list it in bulk.
 priv fn bulk(dir: str, each: |move Raw| -> ()) -> bool needs { Darwin } {
+    bulk_while(dir) { move raw => each(move raw); true }
+}
+
+/// A false callback stops immediately, even in the middle of a kernel batch.
+priv fn bulk_while(dir: str, each: |move Raw| -> bool) -> bool needs { Darwin } {
     // struct attrlist: five attribute groups, then the common and file attributes wanted.
     let want = std.bytes.Bytes.new()
     want.push_u16_le(5)
@@ -170,7 +175,7 @@ priv fn bulk(dir: str, each: |move Raw| -> ()) -> bool needs { Darwin } {
                 bytes: if (file & 0x200) != 0 { read_u64(b, base + 44) } else { 0 }
             }
             at += size
-            if !raw.name.is_empty() { each(move raw) }
+            if !raw.name.is_empty() && !each(move raw) { let _ = Darwin.closedir(handle); return false }
         }
     }
     let _ = Darwin.closedir(handle)
@@ -391,9 +396,20 @@ priv fn seek_filtered(root: str, f: Filter, hidden: bool, home: str, going: || -
 /// One part of a folder in the Veins view: its largest contents, two levels down.
 priv struct Twig { name: str, bytes: u64 = 0, count: u64 = 0, folder: bool = false, kids: Vec<Twig> = [] }
 
-priv fn keep_largest(mut kids: Vec<Twig>, most: u64) {
-    kids.sort_by(|a, b| b.bytes.cmp(a.bytes).then(std.text.cmp(a.name, b.name)))
-    while kids.len() > most { let _ = try kids.pop() }
+/// The visible branches fit in six slots. Keep those in order as the
+/// scan runs instead of repeatedly sorting and discarding large batches.
+priv fn offer_twig(mut kids: Vec<Twig>, move kid: Twig) {
+    let at = kids.len()
+    while at > 0 {
+        let prev = kids[at - 1]
+        if prev.bytes > kid.bytes || (prev.bytes == kid.bytes && !(std.text.cmp(kid.name, prev.name) is .Less)) { break }
+        at -= 1
+    }
+    if at == TWIGS { return }
+    if kids.len() == TWIGS { let _ = try kids.pop() }
+    kids.push(move kid)
+    let i = kids.len() - 1
+    while i > at { kids.swap(i, i - 1); i -= 1 }
 }
 
 /// Adds up one folder with its largest contents, `deep` levels down. The gauges hear about
@@ -428,9 +444,7 @@ priv fn grow_twig(path: str, name: str, deep: u64, disk: u32, meter: u64, gen: u
             if raw.object == 2 { below.push(raw.name.clone()) }
             else {
                 twig.bytes += raw.bytes
-                twig.kids.push(Twig { name: raw.name.clone(), bytes: raw.bytes })
-                // A folder of a million files needs only its largest few.
-                if twig.kids.len() > 256 { keep_largest(mut twig.kids, TWIGS) }
+                offer_twig(mut twig.kids, Twig { name: raw.name.clone(), bytes: raw.bytes })
             }
         }
     }
@@ -439,10 +453,8 @@ priv fn grow_twig(path: str, name: str, deep: u64, disk: u32, meter: u64, gen: u
         let .Some(kid) = grow_twig(std.path.join(path, b), b, deep - 1, on, meter, gen) else { return .None }
         twig.bytes += kid.bytes
         twig.count += kid.count
-        twig.kids.push(move kid)
-        if twig.kids.len() > 256 { keep_largest(mut twig.kids, TWIGS) }
+        offer_twig(mut twig.kids, move kid)
     }
-    keep_largest(mut twig.kids, TWIGS)
     .Some(move twig)
 }
 priv const TWIGS: u64 = 6

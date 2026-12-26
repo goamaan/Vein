@@ -1074,3 +1074,21 @@ test "Open With shows each application’s own icon, and a plain one in the same
         }
     }
 }
+
+test "the six largest Veins children keep earlier names on equal sizes" {
+    let kids: Vec<Twig> = []
+    for name in ["j","i","h","a","b","g","f","d","c","e"] {
+        offer_twig(mut kids, Twig { name: name.clone(), bytes: 4 })
+    }
+    offer_twig(mut kids, Twig { name: "folder", bytes: 6, kids: [Twig { name: "nested" }] })
+    assert kids.len() == 6 && kids[0].name == "folder" && kids[0].kids[0].name == "nested"
+    assert kids[1].name == "a" && kids[5].name == "e"
+}
+
+test "palette keeps the first nine equally ranked commands in stable order" {
+    let s = sample(3)
+    let items = commands(s)
+    let shown = suggestions(s)
+    assert shown.len() == 9
+    for i in 0..shown.len() { assert shown[i].title == items[i].title }
+}

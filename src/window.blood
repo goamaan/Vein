@@ -691,7 +691,7 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
+priv fn shortcuts(s: State, mut v: ui.View<Msg>, width: f32) {
     let none = ui.Mods {}
     let cmd = ui.Mods { cmd: true }
     let more = ui.Mods { cmd: true, shift: true }
@@ -707,7 +707,7 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
     if s.renaming { v.key(.Enter, none, .CommitEdit) }
     else {
         // The list handles these itself. They matter while the search field has focus.
-        let across = lanes(s.view, s.wide).to_i64()
+        let across = lanes(s.view, width).to_i64()
         v.key(.Down, none, .Move { by: across, extend: false })
         v.key(.Up, none, .Move { by: 0 - across, extend: false })
         v.key(.Enter, none, .Open)
@@ -761,7 +761,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
     let whole = if rail { v.width() - RAIL - 1.0 } else { v.width() }
     let foot = v.height() - FOOT - 1.0 - page
     v.stack("vein", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(CANVAS)) }) }) { mut v =>
-        shortcuts(s, mut v)
+        shortcuts(s, mut v, width)
         v.row("window", ui.Box { h: .Fill }) { mut v =>
             if rail { sidebar(s, mut v) }
             v.col("browser", ui.Box { h: .Fill }) { mut v =>

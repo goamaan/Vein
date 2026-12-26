@@ -143,6 +143,18 @@ key Down
 expect selected p113.png
 frames 70
 expect previews
+# From the search field too.
+size 1120 720
+frames 70
+key Home
+key f c
+size 2000 1200
+key Down
+expect selected p113.png
+key Up
+expect selected p100.png
+key Esc
+settle
 size 560 420
 key Down
 expect in-view

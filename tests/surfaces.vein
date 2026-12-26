@@ -326,3 +326,13 @@ frames 1
 readable
 settle
 motion full
+# Run on the small synthetic folder even when no copies are present.
+key Esc
+settle
+key k c
+type Find Duplicates
+key Enter
+settle
+expect shows Duplicates in “Work”
+key Esc
+settle

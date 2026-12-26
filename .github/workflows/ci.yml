@@ -1,24 +1,27 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full release commit on main
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  # A later merge must not cancel verification of a pinned release commit.
-  group: ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 jobs:
   check:
-    # A skipped draft must never report success under the protected job name.
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'draft' || 'check' }}
+    # Neither a skipped draft nor a manual run may report the protected name.
+    name: ${{ github.event_name == 'workflow_dispatch' && 'release-check' || github.event.pull_request.draft && 'draft' || 'check' }}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-15
     timeout-minutes: 30
@@ -26,6 +29,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the checked-out commit and tree
+        run: python3 scripts/ci_tree.py
       - name: Install pinned Blood
         working-directory: ${{ runner.temp }}
         run: |
@@ -38,3 +44,8 @@ jobs:
       - run: blood pkg fetch
       - run: git diff --exit-code -- package.lock
       - run: make check smoke
+      - name: Record the tested tree
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD --
+          echo "Tested $GITHUB_SHA tree $(git rev-parse HEAD^{tree})" >> "$GITHUB_STEP_SUMMARY"

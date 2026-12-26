@@ -250,10 +250,11 @@ priv fn acted(mut s: State) {
 
 priv fn hear(mut s: State, move reply: Reply) {
     match move reply {
-        .Inspected { serial, mode } => {
+        .Inspected { serial, mode, tags } => {
             if s.inspection.waiting && s.inspection.serial == serial {
                 s.inspection.waiting = false
                 s.inspection.mode = mode
+                s.inspection.tags = move tags
             }
         }
         .Indexed { serial, paths, note } => {
@@ -593,7 +594,12 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
         }
         .AskPick(i) => {
             let list = suggestions(s)
-            if s.indexed.active { index_pick(mut s, i) }
+            if !s.tag_path.is_empty() {
+                if i < list.len() && list[i].msg is .Tag(value) { toggle_tag(mut s, value) }
+            } else if i < list.len() && list[i].msg is .Tags {
+                show_tags(mut s)
+                cmds.focus(ask_id())
+            } else if s.indexed.active { index_pick(mut s, i) }
             else if i < list.len() && (list[i].msg is .SearchMac || list[i].msg is .SearchDocs) {
                 start_indexed(mut s, list[i].msg is .SearchDocs)
                 cmds.focus(ask_id())
@@ -615,6 +621,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             change(mut s, move other)
         }
     }
+    if !s.finder { s.tag_path = "" }
     if !s.finder && s.indexed.active { reset_indexed(mut s) }
     if s.closing && s.acting == 0 && s.tabs.len() < 2 { s.closing = false; cmds.quit() }
     if s.other.loading && s.other_gen != old_other { cmds.after(std.time.millis(SLOW_MS), .OtherLoading(s.other_gen)) }
@@ -776,7 +783,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             let six = fork { provide { std.sys.SystemFs, Darwin } { watcher(on.watch, on.replies, home) } }
             let four = fork { provide { Mac } { painter(on.paint, on.replies) } }
             let large = fork { provide { Mac } { painter(on.enlarge, on.replies) } }
-            let metadata = fork { provide { std.sys.SystemFs } { inspector(on.info, on.replies) } }
+            let metadata = fork { provide { std.sys.SystemFs, Darwin } { inspector(on.info, on.replies) } }
             let limb_a = fork { provide { Darwin } { grower(on.grow, on.replies, meter, false) } }
             let limb_b = fork { provide { Darwin } { grower(on.grow, on.replies, meter, false) } }
             let limb_c = fork { provide { Darwin } { grower(on.grow, on.replies, meter, false) } }

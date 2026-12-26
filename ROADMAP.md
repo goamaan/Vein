@@ -1,5 +1,7 @@
 # What comes next
 
+Use Tags in ⌘K or Get Info to add or remove a Finder tag on one item at a time. Select a tag in Get Info or search for `tag:Blue` or `tag:"Needs Review"` to find matching items. Tag changes support undo and redo. Editing requires a writable APFS or HFS volume and a regular file or folder with a stable identity. Vein leaves legacy Finder labels alone and refuses to remove a tag if its colour would remain as a legacy label.
+
 Search now accepts filters such as `kind:pdf`, `ext:csv`, `size:>5mb`, `modified:week`, `before:2026-01-01` and `after:2025-06-30`. Combine them with a name or phrase in ⌘F. The bookmark saves the folder and query. Type “Saved Search” or part of the query in ⌘K to run it again.
 
 In ⌘K, Search This Mac looks for names. Search Document Contents looks inside indexed PDFs and Office documents under the open folder. Both search the local Spotlight index on Return, so unindexed files won’t appear. Results are limited to 100 and reveal the item in its folder.
@@ -12,7 +14,7 @@ The order reflects how often we expect a feature to help, the time it saves and 
 
 | Priority | Work | Expected use | Benefit | Cost |
 | --- | --- | --- | --- | --- |
-| 1 | Read, filter and edit Finder tags, then edit permissions | Frequent for some workflows | Keep existing organization and access settings | Large, including undo and conflict handling |
+| 1 | Edit permissions | Frequent for some workflows | Keep existing organization and access settings | Large, including undo and conflict handling |
 | 2 | Reduced motion, light appearance and keyboard settings | Daily for people who need them | Make the window comfortable to use | Medium |
 | 3 | Rename presets and exact duplicate detection | Occasional | Save repetitive work and verify file contents | Medium to large |
 | 4 | Organize into folders with a preview of every move | Occasional | Sort a backlog in one pass | Large |

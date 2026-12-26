@@ -6,6 +6,10 @@ Package {
     src: "src"
     ffi: .Some { value: Ffi {
         symbols: [
+            "fstatfs", "fgetxattr", "fsetxattr", "fremovexattr", "CFDataCreate", "CFDataGetLength", "CFDataGetBytes",
+            "CFPropertyListCreateWithData", "CFPropertyListCreateData", "CFGetTypeID", "CFArrayGetTypeID", "CFStringGetTypeID",
+            "CFArrayGetCount", "CFArrayGetValueAtIndex", "CFStringGetLength", "CFStringGetCString",
+            "CFStringCreateWithBytes", "CFArrayCreateMutable", "CFArrayAppendValue",
             "renamex_np", "copyfile_state_alloc", "copyfile_state_free", "copyfile_state_set", "copyfile_state_get", "OSAtomicAdd64Barrier", "calloc", "free", "listxattr", "getxattr", "rmdir",
             "copyfile", "getattrlistbulk", "lchflags", "open", "close", "opendir", "dirfd", "closedir", "statfs", "CFRelease",
             "CFURLCreateFromFileSystemRepresentation", "CGBitmapContextCreate", "CGColorSpaceCreateDeviceRGB",

@@ -1,0 +1,73 @@
+file note.txt synthetic
+settle
+key Down
+key k c
+type Tags
+key Enter
+settle
+type Needs Review
+settle
+expect shows Add “Needs Review”
+key Enter
+settle
+key f c
+type tag:"Needs Review"
+settle
+expect rows 1
+expect selected note.txt
+key Esc
+key z c
+settle
+key f c
+type tag:"Needs Review"
+settle
+expect rows 0
+key Esc
+key z cs
+settle
+key f c
+type tag:"Needs Review"
+settle
+expect rows 1
+expect selected note.txt
+expect file note.txt synthetic
+key Esc
+settle
+key k c
+type Tags
+key Enter
+settle
+type Blueberry
+key Enter
+settle
+key k c
+type Tags
+key Enter
+settle
+type Blu
+settle
+expect shows Blue
+expect shows Blueberry
+expect shows ✓
+key Enter
+settle
+key f c
+type tag:Blue
+settle
+expect rows 1
+key Esc
+key f c
+type tag:Blueberry
+settle
+expect rows 1
+key Esc
+key k c
+type Tags
+key Enter
+settle
+key Enter
+settle
+key f c
+type tag:Blue
+settle
+expect rows 1

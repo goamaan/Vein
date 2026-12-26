@@ -55,7 +55,7 @@ priv enum Reply {
     Sized { gen: u64, name: str, bytes: u64 }
     Counted { gen: u64 }
     Acted { out: Outcome }
-    Inspected { serial: u64, mode: u64 }
+    Inspected { serial: u64, mode: u64, tags: Tags = Tags {} }
     Handlers { serial: u64, apps: Applications }
     Note { text: str }
     Indexed { serial: u64, paths: Vec<str>, note: str }
@@ -92,6 +92,9 @@ priv struct State {
     view: str = "List"
     details: bool = false
     inspection: Inspection = Inspection {}
+    tag_highlight: bool = false
+    tag_path: str = ""
+    tag_id: str = ""
     saved: Vec<SavedSearch> = []
     favorites: Vec<str> = []
     arranging: bool = false
@@ -274,7 +277,7 @@ priv struct State {
 
 priv enum Msg {
     Split, CancelOther, RetryOther, OtherPrivacy, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
-    SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
+    Tags, Tag(str), SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
     Drag { x: f32, y: f32 }, Release
@@ -523,7 +526,7 @@ priv fn filter(mut s: State) {
     let f = read_filter(s.query, s.today)
     let rows: Vec<u64> = Vec.with_capacity<u64>(s.items.len())
     for i in 0..s.items.len() {
-        if s.items[i].found || ((f.text.is_empty() || s.items[i].search.contains(f.text)) && attributes_match(f, s.items[i])) { rows.push(i) }
+        if s.items[i].found || (f.tag.is_empty() && (f.text.is_empty() || s.items[i].search.contains(f.text)) && attributes_match(f, s.items[i])) { rows.push(i) }
         else if s.picked[i] { s.picked[i] = false; s.picks -= 1 }
     }
     s.rows = move rows
@@ -1367,9 +1370,11 @@ priv fn change(mut s: State, move msg: Msg) {
         .Terminal => { let dir = terminal_folder(s); s.outbox.push(.Launch { paths: [move dir], app: TERMINAL }) }
         .OpenWith => choose_app(mut s)
         .UseApp(p) => use_app(mut s, p)
+        .Tags => show_tags(mut s)
+        .Tag(value) => toggle_tag(mut s, value)
         .SearchMac => start_indexed(mut s, false)
         .SearchDocs => start_indexed(mut s, true)
-        .Finder => { reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
+        .Finder => { s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
         .Ask(q) => {
             if s.indexed.active && s.indexed.submitted {
                 let folder = s.indexed.folder.clone()
@@ -1377,11 +1382,18 @@ priv fn change(mut s: State, move msg: Msg) {
                 s.indexed.active = true
                 s.indexed.folder = move folder
             }
+            if !s.tag_path.is_empty() { s.tag_highlight = !q.trim().is_empty() }
             s.ask = move q
             s.ask_at = 0
         }
         .AskMove(by) => {
             let n = suggestions(s).len()
+            if n > 0 && !s.tag_path.is_empty() && !s.tag_highlight && (by == 1 || by == -1) {
+                s.tag_highlight = true
+                s.ask_at = if by == 1 { 0 } else { n - 1 }
+                return
+            }
+            if !s.tag_path.is_empty() { s.tag_highlight = true }
             if n > 0 { s.ask_at = ((s.ask_at + n).to_i64() + by).to_u64() % n }
         }
         .Escape => {
@@ -1389,7 +1401,7 @@ priv fn change(mut s: State, move msg: Msg) {
             if menu {}
             else if !s.doomed.is_empty() { s.doomed = []; s.doomed_ids = [] }
             else if !s.tangles.is_empty() { untangle(mut s) }
-            else if s.finder { s.finder = false; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial } }
+            else if s.finder { s.finder = false; s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial } }
             else if s.many { s.many = false }
             else if s.renaming { s.renaming = false }
             else if s.peek { s.peek = false }
@@ -1451,6 +1463,7 @@ priv fn commands(s: State) -> Vec<Choice> {
     }
     if any {
         list.push(Choice { title: "Open", note: "Return", icon: "arrow.up.forward", msg: .Open })
+        if can_tag(s) { list.push(Choice { title: "Tags…", note: "", icon: "tag", msg: .Tags }) }
         if can_choose_app(s) { list.push(Choice { title: "Open With…", note: "", icon: "app", msg: .OpenWith }) }
         list.push(Choice { title: "Peek", note: "Space", icon: "eye", msg: .Peek })
         list.push(Choice { title: "Quick Look", note: "⌥Space", icon: "play.rectangle", msg: .Preview })
@@ -1511,6 +1524,7 @@ priv fn resolve(s: State, text: str) -> str {
 
 priv fn suggestions(s: State) -> Vec<Choice> {
     let q = std.text.lower(s.ask.trim())
+    if !s.tag_path.is_empty() { return tag_choices(s) }
     if s.indexed.active { return indexed_choices(s) }
     if !s.picker.files.is_empty() { return app_choices(s.picker, q) }
     let typed = resolve(s, s.ask)

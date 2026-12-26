@@ -161,6 +161,7 @@ priv fn details(s: State, mut v: ui.View<Msg>) {
             fact(mut v, "Size", if e.bytes == UNKNOWN { if s.sizing { "Counting…" } else { "—" } } else { "${size_text(e.bytes)}" })
             fact(mut v, "Modified", date_text(e.modified, e.zone, s.today))
             fact(mut v, "Where", short_path(s, folder_of(full(s, one))))
+            tag_info(s, mut v)
             permission_rows(s, mut v)
             if e.found && !e.note.is_empty() {
                 v.spacer("gap3", .Fixed(1.0), .Fixed(6.0))

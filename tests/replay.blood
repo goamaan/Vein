@@ -27,7 +27,7 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
     grower(on.grow, on.replies, s.meter, true)
     while on.info.len() > 0 {
         if (on.info.try_recv()) is .Ok(.Inspect { serial, path, id }) {
-            assert on.replies.try_send(.Inspected { serial, mode: read_mode(path, id) }).is_ok()
+            assert on.replies.try_send(.Inspected { serial, mode: read_mode(path, id), tags: if id.is_empty() { Tags {} } else { read_tags(path, id) } }).is_ok()
         }
     }
     blank_thumbs(on.paint, on.replies)

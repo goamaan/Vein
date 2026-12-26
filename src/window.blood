@@ -417,7 +417,7 @@ priv const BAND: f32 = 0.04
 priv fn arrival(s: State, mut v: ui.View<Msg>) -> f32 { std.num.clamp(v.spring("arrival", if s.lit { 1.0 } else { 0.0 }, ui.motion.DRIFT), 0.0, 1.0) }
 priv fn glowing(glow: f32) -> ui.Color { ui.Color.mix_srgb(rgb(PICKED), rgb(RED), glow * 0.75) }
 /// What is written on the glow whitens with it, so it can be read all the way through.
-priv fn on_glow(color: u32, glow: f32) -> ui.Color { ui.Color.mix_srgb(rgb(color), rgb(0xffffff), glow) }
+priv fn on_glow(color: u32, glow: f32) -> ui.Color { if glow > 0.0 { ui.Color.mix_srgb(rgb(color), rgb(0xffffff), glow) } else { rgb(color) } }
 
 priv fn rows(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32, cols: Columns) {
     let n = s.rows.len()

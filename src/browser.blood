@@ -886,7 +886,6 @@ priv fn refuse_visit(mut s: State, msg: Msg) -> bool {
     let text = "Can’t $action while “$folder” is opening."
     if hint { text.push(" Press Esc to stay here.") }
     say(mut s, text, false, false)
-    s.refocus = true
     true
 }
 
@@ -972,11 +971,13 @@ priv fn reload(mut s: State) {
     let editing = s.renaming
     let naming = s.naming.clone()
     let hands = s.hands
+    // Reissuing a pending visit to the same path still restores its own selection.
+    let again = !s.loading || s.again
     request(mut s, at)
     // Reading a folder again isn't a choice.
     s.hands = hands
     s.naming = move naming
-    s.again = true
+    s.again = again
     s.renaming = editing
     s.want = move want
     s.pending_duplicate = move file

@@ -2,7 +2,7 @@ namespace vein
 
 // No native window handle on State. File and text clipboards stay in State and
 // Scene. The process layer also denies native spawns (including system Trash).
-priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: Vec<str>) needs { Darwin, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, stall_work: bool, mut log: Vec<str>) needs { Darwin, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     if on.read.len() > 0 {
         let queue = std.sync.Channel.new<Job>(0)
         defer std.sync.Channel.release(move queue)
@@ -22,7 +22,7 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
         reader(queue, on.replies, s.home, store, true)
     }
     reader(on.count, on.replies, s.home, store, true)
-    if on.work.len() > 0 { mover(on.work, on.replies, s.home, store, s.meter, true) }
+    if !stall_work && on.work.len() > 0 { mover(on.work, on.replies, s.home, store, s.meter, true) }
     seeker(on.find, on.replies, s.home, true)
     grower(on.grow, on.replies, s.meter, true)
     while on.info.len() > 0 {
@@ -139,6 +139,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
     let paths: Vec<str> = []
     scene.rebase_clock(std.sys.Clock.Test.reading())
     let stall = ""
+    let stall_work = false
     let refuse = ""
     let begun = false
     let held_x: f32 = 0.0
@@ -169,6 +170,11 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             begun = true
         }
         std.sys.Stdio.eprintln("$number  $line")
+        if op == "stall-work" || op == "release-work" {
+            assert stall_work == (op == "release-work")
+            stall_work = !stall_work
+            continue
+        }
         if op == "stall" || op == "refuse" || op == "release" {
             let target = std.path.normalize("$start/${p[1]}")
             if op == "stall" { stall = target.clone() }
@@ -235,6 +241,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "fitted" => assert scene.rect_of(list_id()) is .Some(r) && (r.w - s.wide).abs() < 0.2 && (r.h - s.page).abs() < 0.2
                 "in-view" => assert in_view(scene, s)
                 "previews" => assert previews_missing(scene, s) == 0
+                "scroll" => assert s.top == (std.num.parse_f32(p[2]) ?? -1.0)
                 "loading" => assert s.loading
                 "error" => assert s.toast_bad && !s.toast.is_empty()
                 "refused" => assert s.unread is .Private && s.rows.is_empty() && s.still == (p.len() > 2)
@@ -350,7 +357,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
         }
         let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
         for n in 0..frames {
-            pump(on, s, store, stall, refuse, mut log)
+            pump(on, s, store, stall, refuse, stall_work, mut log)
             std.sys.Clock.Test.advance(std.time.nanos(16_666_667))
             scene.input_with(mut s, .Tick { now_ns: std.sys.Clock.Test.reading() }, draw, |mut state, move msg, move cmds| {
                 provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { heard(mut state, move msg, mut cmds, on, (width, height)) }
@@ -364,7 +371,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
         }
         if settle || op == "frames" { verify_scene(scene, s, line) }
     }
-    assert begun
+    assert begun && !stall_work
     if !out.is_empty() { std.sys.write_text("$out/helpers.log", std.text.join(log, "\n"))? }
 }
 

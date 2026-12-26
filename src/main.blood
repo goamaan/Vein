@@ -699,13 +699,14 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             let i = row_of(s, list, row)
             let tagging = !s.tag_path.is_empty()
             let command = !s.indexed.active && s.picker.files.is_empty() && i < list.len()
-            if command && !harmless(list[i].msg) && (tagging || s.ask_aim == target(s)) && (s.ask_wait || !settled(s, row, slot, room)) {
+            if command && !harmless(list[i].msg) && (tagging || s.ask_aim == target(s)) && (s.ask_wait != 0 || !settled(s, row, slot, room)) {
                 // It has only just come under the pointer. Clicked again, or with Return, it is done.
-                if !s.ask_wait {
-                    s.ask_wait = true
+                if s.ask_wait == 0 {
+                    s.ask_waits += 1
+                    s.ask_wait = s.ask_waits
                     // Longer if a double-click may take longer than that in System Settings.
                     let slowest = if s.host == 0 { 0.0 } else { Mac.double_click(Mac.event_class()) }
-                    cmds.after(std.time.millis(std.num.clamp(slowest * 1000.0, 500.0, 5000.0).to_i64()), .AskReady)
+                    cmds.after(std.time.millis(std.num.clamp(slowest * 1000.0, 500.0, 5000.0).to_i64()), .AskReady(s.ask_wait))
                 }
                 point_at(mut s, list, i)
                 s.ask_look = false
@@ -713,7 +714,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
                 cmds.focus(ask_id())
             } else { update(mut s, .AskPick(move row), mut cmds, on); return }
         }
-        .AskReady => { s.ask_wait = false }
+        .AskReady(n) => { if s.ask_wait == n { s.ask_wait = 0 } }
         .AskPick(row) => {
             let list = suggestions(s)
             // A click says which row it was drawn on. Return takes the highlighted one.
@@ -755,6 +756,8 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
                 // Done here rather than sent on, so nothing can come between the check and the action.
                 s.finder = false
                 s.refocus = true
+                // The list has the keyboard again, unless the command gives it to something else.
+                cmds.focus(list_id())
                 update(mut s, list[i].msg.clone(), mut cmds, on)
                 return
             }
@@ -827,6 +830,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     }
     if s.finder && s.ask_on.is_empty() {
         let list = suggestions(s)
+        s.ask_rows = []
         if s.ask_at < list.len() {
             let at = s.ask_at
             point_at(mut s, list, at)

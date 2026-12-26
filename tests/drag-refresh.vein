@@ -1,0 +1,22 @@
+# Several files dragged as a refresh lands are still dragged together.
+file a.txt a
+file b.txt b
+file c.txt c
+settle
+key a c
+stall .
+key r c
+frames 6
+move 500 122
+down 500 122
+frames 2
+release .
+frames 6
+move 500 140
+move 500 300
+move 560 400
+up 560 400
+settle
+key Delete c
+settle
+expect rows 0

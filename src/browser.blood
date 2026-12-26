@@ -188,9 +188,9 @@ priv struct State {
     ask_on: str = ""
     /// What was listed then. A click just after the list has changed by itself was aimed at this.
     ask_rows: Vec<str> = []
-    /// What was highlighted before the list changed by itself. Set when the person then types or moves the highlight, or
-    /// when something comes up where nothing was listed. The next Return on any other row only says so.
-    ask_look: Option<str> = .None
+    /// The list had changed by itself when the person last typed or moved the highlight, or at some letter before that, or
+    /// listed nothing until now. The next Return then only says so.
+    ask_look: bool = false
     /// Just after a click found that its row had moved, so a double-click counts as one click. Each wait has a number of
     /// its own, and 0 is none, so an earlier one that runs out doesn't end this one.
     ask_wait: u64 = 0
@@ -225,7 +225,6 @@ priv struct State {
     held: bool = false
     held_x: f32 = 0.0
     held_y: f32 = 0.0
-    held_row: u64 = UNKNOWN
     held_name: str = ""
     held_id: str = ""
     /// A click on one of several selected items narrows the selection only if it wasn't a drag.
@@ -1251,6 +1250,9 @@ priv fn change(mut s: State, move msg: Msg) {
         .Across(copy) => send_across(mut s, copy)
         .OtherWheel { dy, height } => { s.other.top = std.num.clamp(s.other.top + dy, 0.0, std.num.max(s.other.rows.len().to_f32() * ROW + 8.0 - height, 0.0)) }
         .OtherPress { row, toggle, range, menu, x, y } => {
+            // Nothing is left of an earlier press.
+            s.held = false
+            s.band = false
             s.narrow = false
             if switch_pane(mut s) {
                 if row >= s.rows.len() { if !toggle && !range { clear_picks(mut s) } }
@@ -1316,7 +1318,6 @@ priv fn change(mut s: State, move msg: Msg) {
             s.held = !menu
             s.held_x = x
             s.held_y = y
-            s.held_row = row
             s.held_name = if row < s.rows.len() { s.items[s.rows[row]].name.clone() } else { "" }
             s.held_id = if row < s.rows.len() { s.items[s.rows[row]].identity.clone() } else { "" }
             s.narrow = false
@@ -1541,7 +1542,7 @@ priv fn change(mut s: State, move msg: Msg) {
         .ShowDuplicates => show_duplicates(mut s)
         .SearchMac => start_indexed(mut s, false)
         .SearchDocs => start_indexed(mut s, true)
-        .Finder => { s.preferences = false; s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask_wait = 0; s.ask_look = .None; s.ask = ""; s.ask_at = 0; s.ask_on = ""; if !s.finder { s.refocus = true } }
+        .Finder => { s.preferences = false; s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask_wait = 0; s.ask_look = false; s.ask = ""; s.ask_at = 0; s.ask_on = ""; if !s.finder { s.refocus = true } }
         .Ask(q) => {
             if s.indexed.active && s.indexed.submitted {
                 let folder = s.indexed.folder.clone()
@@ -1549,9 +1550,9 @@ priv fn change(mut s: State, move msg: Msg) {
                 s.indexed.active = true
                 s.indexed.folder = move folder
             }
-            if !s.tag_path.is_empty() { s.tag_highlight = !q.trim().is_empty() }
-            else if q.trim().is_empty() { s.ask_look = .None }
-            else if s.ask_look is .None && !s.ask.trim().is_empty() && !s.indexed.active && s.picker.files.is_empty() && !as_seen(s, suggestions(s)) { s.ask_look = .Some(s.ask_on.clone()) }
+            if !s.tag_path.is_empty() { s.tag_highlight = !q.trim().is_empty(); s.ask_look = false }
+            else if q.trim().is_empty() { s.ask_look = false }
+            else if !s.ask.trim().is_empty() && !s.indexed.active && s.picker.files.is_empty() && !as_seen(s, suggestions(s)) { s.ask_look = true }
             s.ask = move q
             s.ask_at = 0
             s.ask_on = ""
@@ -1561,7 +1562,7 @@ priv fn change(mut s: State, move msg: Msg) {
             let n = list.len()
             if n == 0 { return }
             let from = ask_row(s, list)
-            if s.ask_look is .None && shifted(s, list, from, by) { s.ask_look = .Some(s.ask_on.clone()) }
+            if shifted(s, list, from, by) { s.ask_look = true }
             s.ask_on = ""
             if !s.tag_path.is_empty() && !s.tag_highlight && (by == 1 || by == -1) {
                 s.tag_highlight = true

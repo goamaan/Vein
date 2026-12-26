@@ -37,8 +37,10 @@ key Tab
 settle
 expect path Projects
 key x c
+expect cut 2
 settle
 key Tab
+expect cut 6
 settle
 key Esc
 settle

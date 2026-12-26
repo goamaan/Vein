@@ -25,7 +25,7 @@ priv fn pane_header(s: State, mut v: ui.View<Msg>, width: f32, active: bool) {
     v.rect("accent", ui.Box { h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(rgb(if active { RED } else { LINE })) }) })
 }
 
-/// The symbol, name and size of a file in the inactive pane. Quieter than in the active one, and dimmer again once cut.
+/// The symbol, name and size of a file in the inactive pane. Quieter than in the active one, and dimmer again once cut. A cut folder loses its red.
 priv fn quiet_inks(s: State, i: u64) -> (u32, u32, u32) {
     let e = s.other.items[i]
     let on = s.other.picked[i]

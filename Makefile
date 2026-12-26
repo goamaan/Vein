@@ -1,5 +1,3 @@
-# Keep timing samples isolated from other recipes, even with inherited -j.
-.NOTPARALLEL:
 .PHONY: verify preflight host-check budgets rules app check run smoke release e2e replay driver
 
 # macOS ties permissions such as Full Disk Access to the signature. "-" changes with every build, so
@@ -21,7 +19,7 @@ app:
 verify:
 	@echo "Queueing full checks across local Vein worktrees"
 	@common=$$(git rev-parse --git-common-dir) && \
-		exec /usr/bin/lockf -k "$$common/vein-verify.lock" $(MAKE) check smoke app
+		exec /usr/bin/lockf -k "$$common/vein-verify.lock" $(MAKE) -j1 check smoke app
 
 check: preflight e2e budgets host-check
 

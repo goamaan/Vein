@@ -1,6 +1,6 @@
 # Scripted journeys
 
-Run `make verify` in your Git checkout. It queues local full runs behind one another using the shared Git directory. It runs the same checks as CI and leaves the tested bundle in `dist/Vein.app`. In a source archive, use `make check smoke app` directly. Keep the goals together so the app is linked and signed once. Use `make e2e` for just the journeys, or `make replay SCRIPT=tests/browse.vein OUT=dist/captures` for one. Scripts are trusted test code. Use synthetic data only.
+Run `make verify` in your Git checkout. It queues local verification runs using the shared Git directory. Direct calls to other targets do not join the queue. It runs the same checks as CI and leaves the tested bundle in `dist/Vein.app`. In a source archive, use `make check smoke app` directly. Keep the goals together so the app is linked and signed once. Use `make e2e` for just the journeys, or `make replay SCRIPT=tests/browse.vein OUT=dist/captures` for one. Scripts are trusted test code. Use synthetic data only.
 
 The separate Blood driver replaces the native entry point in a disposable build tree. It dispatches real UI input, renders with OutlineText and drains Vein’s reader, search, size and file operation queues synchronously. The clipboard is private to the scene and state. Helpers are logged instead of launched. Thumbnails are blank and there is no volume watcher. Each script starts in Work inside a fresh temporary home with its own Trash. The app bundle gets a separate test with the native host and Metal.
 

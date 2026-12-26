@@ -116,8 +116,9 @@ test "local verification shares one release build and checks source before linki
         let root = std.sys.Fs.resolve(tmp.path())?
         let _ = ci_git(root, ["init", "-q"])?
         std.sys.write_text("$root/Makefile", std.sys.Fs.read_text("Makefile")?)?
-        let plan = std.sys.Process.run(ci_command(root, "/usr/bin/make", ["-n", "verify"]))?.stdout
+        let plan = std.sys.Process.run(ci_command(root, "/usr/bin/make", ["-n", "-j8", "verify"]))?.stdout
         let build = "blood build --release --opt 2 --lto full -o dist/Vein.app/Contents/MacOS/Vein"
+        assert plan.contains("-j1 check smoke app")
         assert plan.split(build).len() == 2
         assert plan.find("blood lint")? < plan.find("blood check")?
         assert plan.find("blood check")? < plan.find("blood test")?

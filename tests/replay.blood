@@ -74,7 +74,7 @@ priv fn press(words: Vec<str>) -> ui.Input {
 priv fn event(s: State, line: str, p: Vec<str>) -> ui.Input {
     if p[0] == "key" { return press(p) }
     if p[0] == "type" { return .Commit { text: line[5..].clone() } }
-    if p[0] == "button" { return .Activate { id: ui.key("vein").child("clash").child("frame").child("card").child(foot_key(s.tangles[0].list[0])).child(p[1]) } }
+    if p[0] == "button" { return .Activate { id: ui.key("vein").child("clash").child("frame").child("card").child(foot_key(s.tangles[0])).child(p[1]) } }
     let x = std.num.parse_f32(p[1]) ?? -1.0
     let y = std.num.parse_f32(p[2]) ?? -1.0
     assert x >= 0.0 && y >= 0.0
@@ -218,7 +218,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
         }
         if op == "hold" {
             // The mouse goes down on an answer to a name that is taken, and stays there until `let-go`.
-            let .Some(r) = scene.rect_of(ui.key("vein").child("clash").child("frame").child("card").child(foot_key(s.tangles[0].list[0])).child(p[1])) else { assert false; return }
+            let .Some(r) = scene.rect_of(ui.key("vein").child("clash").child("frame").child("card").child(foot_key(s.tangles[0])).child(p[1])) else { assert false; return }
             held_x = r.x + r.w / 2.0
             held_y = r.y + r.h / 2.0
         }

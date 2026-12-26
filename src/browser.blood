@@ -37,7 +37,7 @@ priv enum Job {
 }
 
 /// A copy, move or merge waiting for answers about names that are taken.
-priv struct Tangle { op: Op, list: Vec<Clash>, plan: Vec<Ruling> = [] }
+priv struct Tangle { op: Op, list: Vec<Clash>, plan: Vec<Ruling> = [], number: u64 = 0 }
 /// How the copy in progress is getting on.
 @derive(Copy)
 priv struct Flow { done: u64 = 0, total: u64 = 0, items: u64 = 0, rate: u64 = 0, mark: u64 = 0, mark_ns: u64 = 0 }
@@ -228,6 +228,8 @@ priv struct State {
     flow_now: u64 = 0
     flow: Flow = Flow {}
     tangles: Vec<Tangle> = []
+    /// How many there have been, to tell one from another about the same names.
+    tangled: u64 = 0
     clash_all: bool = false
     /// Items in the Trash waiting for a yes before they are deleted for good.
     doomed: Vec<str> = []

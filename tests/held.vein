@@ -54,3 +54,44 @@ let-go
 settle
 expect file Target/one.txt new-one-longer
 expect file Target/two.txt new-two-longer
+key z c
+settle
+# The same file pasted twice asks the same thing twice, and these are still two questions.
+key Up c
+settle
+key Home
+key Down
+expect selected one.txt
+key c c
+key Home
+key Enter
+settle
+expect path Target
+key v c
+key v c
+settle
+expect clash
+hold replace
+key Esc
+let-go
+settle
+expect clash
+expect file Target/one.txt old-one
+key Esc
+settle
+expect file Target/one.txt old-one
+# Copied, then moved: answering for the copy must not replace anything by the move, or take the original away.
+key v c
+key v co
+settle
+expect clash
+hold replace
+key Enter
+let-go
+settle
+expect clash
+expect file Target/one.txt old-one
+expect file one.txt new-one-longer
+key Esc
+settle
+expect file one.txt new-one-longer

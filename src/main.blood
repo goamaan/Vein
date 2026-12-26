@@ -432,6 +432,8 @@ priv fn read_clipboard(mut s: State) needs { Mac } {
 }
 
 priv const PICTURES: u64 = 160
+/// The window has 256 places for pictures. A few are for Peek's, and for one taking over from another.
+priv const MOST_PICTURES: u64 = 240
 
 /// How long a folder may take before Vein says it is still opening. Most need a few milliseconds.
 priv const SLOW_MS: i64 = 250
@@ -466,10 +468,9 @@ priv fn want_peek(mut s: State) {
     s.holding = !s.displayed.is_empty() && s.pics.contains(s.displayed)
 }
 
-/// Asks for previews of what is on screen. A few at a time, so scrolling past files costs nothing.
-priv fn want_pictures(mut s: State) {
-    want_peek(mut s)
-    if s.asked.len() >= 6 { return }
+/// The previews on screen, the most important first: a key, a path and a size each. Past the most there is room for,
+/// the lowest files in a very big window keep their plain symbols.
+priv fn on_screen(s: State) -> Vec<(str, str, u64)> {
     let need: Vec<(str, str, u64)> = []
     if s.finder && !s.picker.files.is_empty() && !s.picker.waiting {
         // A page has up to nine rows. Start at the keyboard selection and
@@ -498,7 +499,15 @@ priv fn want_pictures(mut s: State) {
             if pictured(e, false) { need.push((picture_key(s.path, e, false), std.path.join(s.path, e.name), 208)) }
         }
     }
-    for n in need {
+    need.truncate(MOST_PICTURES)
+    move need
+}
+
+/// Asks for previews of what is on screen. A few at a time, so scrolling past files costs nothing.
+priv fn want_pictures(mut s: State) {
+    want_peek(mut s)
+    if s.asked.len() >= 6 { return }
+    for n in on_screen(s) {
         if s.pics.contains(n.0) || s.asked.contains(n.0) { continue }
         let _ = s.asked.insert(n.0.clone())
         s.outbox.push(.Thumb { key: n.0.clone(), path: n.1.clone(), side: n.2 })
@@ -508,7 +517,17 @@ priv fn want_pictures(mut s: State) {
 
 priv fn keep_picture(mut s: State, key: str, pic: Painted) needs { ui.WindowHost } {
     let _ = s.asked.remove(key)
-    let image: u32 = if s.host != 0 && pic.w > 0 { ui.WindowHost.image(s.host, 0, pic.pixels.view_of(), pic.w, pic.h).to_u32() } else { 0 }
+    // Always room for more than fits on screen, or a big window would redraw previews forever.
+    let room = if s.view == "Grid" { lanes(s.view, s.wide) * ((s.page / CELL_H).to_u64() + 2) * 2 } else { 0 }
+    if !key.starts_with("P") { while s.pic_order.len() >= std.num.clamp(room, PICTURES, MOST_PICTURES) { if !forget_picture(mut s, key) { break } } }
+    let image: u32 = 0
+    if s.host != 0 && pic.w > 0 {
+        loop {
+            image = ui.WindowHost.image(s.host, 0, pic.pixels.view_of(), pic.w, pic.h).to_u32()
+            // Without a place for it, one that isn't on screen gives up its own.
+            if image != 0 || !forget_picture(mut s, key) { break }
+        }
+    }
     s.pics.insert(key.clone(), Pic { image, w: pic.w.to_f32(), h: pic.h.to_f32() })
     // Peek's pictures fill the window, so only a few are kept.
     if key.starts_with("P") {
@@ -518,12 +537,19 @@ priv fn keep_picture(mut s: State, key: str, pic: Painted) needs { ui.WindowHost
         return
     }
     s.pic_order.push(key.clone())
-    // Always room for more than fits on screen, or a big window would redraw previews forever.
-    let room = if s.view == "Grid" { lanes(s.view, s.wide) * ((s.page / CELL_H).to_u64() + 2) * 2 } else { 0 }
-    while s.pic_order.len() > std.num.max(PICTURES, room) {
-        let .Ok(old) = try s.pic_order.remove(if s.pic_order[0] == s.displayed { 1 } else { 0 }) else { break }
+}
+
+/// Lets go of the oldest picture that isn't on screen, to make room for `next`. False if there is none.
+priv fn forget_picture(mut s: State, next: str) -> bool needs { ui.WindowHost } {
+    let seen: Set<str> = Set.new()
+    for n in on_screen(s) { let _ = seen.insert(n.0.clone()) }
+    for i in 0..s.pic_order.len() {
+        if seen.contains(s.pic_order[i]) || s.pic_order[i] == s.displayed || s.pic_order[i] == next { continue }
+        let .Ok(old) = try s.pic_order.remove(i) else { return false }
         if s.pics.remove(old) is .Some(p) { if p.image != 0 { let _ = ui.WindowHost.release_image(s.host, p.image.to_u64()) } }
+        return true
     }
+    false
 }
 
 /// Takes what the workers have finished. Folder sizes come in crowds, so they are applied in one pass.

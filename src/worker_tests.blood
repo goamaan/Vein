@@ -175,3 +175,94 @@ test "cancelling a staged replacement after one child leaves both originals inta
         for n in 0..4u64 { assert std.sys.Fs.read_text("$r/A/Folder/$n")? == "new" }
     }
 }
+
+/// Draws everything that is asked for until nothing more is, and says how many it took. Real image slots, blank pictures.
+priv fn draw_pictures(mut s: State) -> u64 needs { ui.WindowHost } {
+    // What is already showing stays, so it is never asked for again.
+    let drawn: Set<str> = Set.new()
+    for k in s.pic_order { let _ = drawn.insert(k.clone()) }
+    for n in 0..2000u64 {
+        s.outbox = []
+        want_pictures(mut s)
+        let asked = 0u64
+        for job in std.mem.replace(mut s.outbox, []) { if job is .Thumb { key, .. } { asked += 1; assert drawn.insert(key.clone()); keep_picture(mut s, key, Painted { w: 2, h: 2, pixels: Vec.filled(16, 255u8) }) } }
+        if asked == 0 { return n }
+    }
+    2000
+}
+
+/// Pictures on screen that have none to show, out of how many there are.
+priv fn missing(s: State) -> (u64, u64) {
+    let across = lanes(s.view, s.wide)
+    let first = (s.top / CELL_H).to_u64() * across
+    let (none, all) = (0u64, 0u64)
+    for r in first..std.num.min(first + ((s.page / CELL_H).to_u64() + 1) * across, s.rows.len()) {
+        all += 1
+        if !(s.pics.lookup(picture_key(s.path, s.items[s.rows[r]], false)) is .Some(p) && p.image != 0) { none += 1 }
+    }
+    (none, all)
+}
+
+/// A folder of nothing but pictures, in a window with real places for them.
+priv fn gallery(host: u64, w: f32, h: f32) -> State {
+    let s = sample(1)
+    s.host = host
+    s.view = "Grid"
+    s.items = []
+    for i in 0..1500u64 { s.items.push(Entry { name: "p$i.png", kind: "Image", identity: "1:$i", bytes: 1, modified: 1 }) }
+    filter(mut s)
+    s.wide = w
+    s.page = h
+    move s
+}
+
+test "Grid shows every picture on screen, in a big window and however far it scrolls" {
+    provide { ui.WindowHost } {
+        let surface = ui.Window.open(64.0, 64.0, "Pictures", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+        assert surface.is_open()
+        defer surface.close()
+        let s = gallery(surface.host_handle(), 2560.0, 1300.0)
+        for screen in 0..8u64 {
+            s.top = [0u64, 1, 2, 3, 4, 3, 1, 0][screen].to_f32() * 8.0 * CELL_H
+            assert draw_pictures(mut s) < 2000 && missing(s) == (0, 171)
+            assert s.pic_order.len() <= MOST_PICTURES
+        }
+        // Back in a small window, it keeps fewer again.
+        s.wide = 800.0
+        s.page = 560.0
+        s.top = 40.0 * CELL_H
+        assert draw_pictures(mut s) < 2000 && missing(s).0 == 0 && s.pic_order.len() == PICTURES
+    }
+}
+
+test "with more pictures on screen than there is room for, the first are shown and the rest aren’t drawn over and over" {
+    provide { ui.WindowHost } {
+        let surface = ui.Window.open(64.0, 64.0, "Pictures", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+        assert surface.is_open()
+        defer surface.close()
+        let s = gallery(surface.host_handle(), 6016.0, 3300.0)
+        for top in [0.0f32, 10.0] {
+            s.top = top * CELL_H
+            assert draw_pictures(mut s) < 2000
+            let (none, all) = missing(s)
+            assert all > MOST_PICTURES && all - none == MOST_PICTURES && draw_pictures(mut s) == 0
+            for r in 0..MOST_PICTURES { assert s.pics.lookup(picture_key(s.path, s.items[s.rows[top.to_u64() * lanes(s.view, s.wide) + r]], false)) is .Some(p) && p.image != 0 }
+        }
+    }
+}
+
+test "when something else has taken the places for pictures, those off screen make way" {
+    provide { ui.WindowHost } {
+        let surface = ui.Window.open(64.0, 64.0, "Pictures", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+        assert surface.is_open()
+        defer surface.close()
+        let host = surface.host_handle()
+        let dot: Vec<u8> = Vec.filled(4, 255u8)
+        for _ in 0..200 { assert ui.WindowHost.image(host, 0, dot.view_of(), 1, 1) != 0 }
+        let s = gallery(host, 1000.0, 560.0)
+        for screen in 0..6u64 {
+            s.top = screen.to_f32() * 6.0 * CELL_H
+            assert draw_pictures(mut s) < 2000 && missing(s).0 == 0
+        }
+    }
+}

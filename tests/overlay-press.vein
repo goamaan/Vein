@@ -73,6 +73,28 @@ settle
 expect shows Rename 2 items
 key Esc
 settle
+# This time the refresh lands before the sheet opens. A move over the
+# sheet cannot start a drag, and releasing cannot narrow the selection.
+expect selection d.txt e.txt
+stall Target
+key r c
+down 500 156
+expect loading
+expect held-selection
+release Target
+settle
+expect held-selection
+expect selection d.txt e.txt
+key F2
+settle
+expect shows Rename 2 items
+move 500 100
+expect no-drag
+up 500 100
+expect no-drag
+key Esc
+settle
+expect selection d.txt e.txt
 # Release over Permissions. Even a later move over the list must do nothing.
 down 700 400
 move 500 184

@@ -205,6 +205,13 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "unselected" => assert s.picks == 0
                 "no-menu" => assert !s.menu
                 "selected" => assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == p[2]
+                "selection" => {
+                    let names = picked_names(s)
+                    assert p.len() > 2 && names.len() == p.len() - 2
+                    for i in 0..names.len() { assert names[i] == p[i + 2].replace("%20", " ") }
+                }
+                "held-selection" => assert s.held && s.narrow && !s.band && !s.lifting
+                "no-drag" => assert !s.lifting && s.lift.is_empty() && s.lift_ids.is_empty()
                 "loading" => assert s.loading
                 "error" => assert s.toast_bad
                 "refused" => assert s.unread is .Private && s.rows.is_empty() && s.still == (p.len() > 2)

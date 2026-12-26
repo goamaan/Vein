@@ -465,7 +465,7 @@ test "a click on a command that has only just come under the pointer highlights 
                 // The rest of a double-click changes nothing.
                 let _ = run_update(mut s, again.clone(), on)
                 assert s.finder && s.acting == 0
-                let _ = run_update(mut s, .AskReady, on)
+                let _ = run_update(mut s, .AskReady(s.ask_wait), on)
                 let _ = run_update(mut s, again, on)
             }
             assert !s.finder && s.acting == 1
@@ -1067,7 +1067,7 @@ test "a tag that has just moved under the pointer isn't changed by the click" {
             let _ = run_update(mut s, if how == "Return" { Msg.AskPick("") } else { click }, on)
             if how != "nothing" {
                 assert s.finder && s.acting == 0 && s.tag_highlight && title == "Beta" && lit(s).starts_with("Beta")
-                let _ = run_update(mut s, .AskReady, on)
+                let _ = run_update(mut s, .AskReady(s.ask_wait), on)
                 let _ = run_update(mut s, .AskPick(""), on)
             }
             assert !s.finder && s.acting == 1
@@ -1077,7 +1077,7 @@ test "a tag that has just moved under the pointer isn't changed by the click" {
 
 test "Return only highlights a command that came up by itself, and does it the next time" {
     provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
-        for how in ["nothing", "none before", "harmless", "far away", "gone", "typed since"] {
+        for how in ["nothing", "none before", "harmless", "far away", "gone", "typed since", "typed twice", "same row"] {
             let on = new_lines()
             defer release_lines(move on)
             let s = sample(30)
@@ -1087,23 +1087,49 @@ test "Return only highlights a command that came up by itself, and does it the n
             match how {
                 "none before" | "harmless" => { assert suggestions(s).is_empty(); pick(mut s, 1, false, false); s.ask_aim = target(s) }
                 "far away" => { joins(mut s, Entry { name: "zz m", search: "zz m", kind: "Text", identity: "1:90" }) }
-                "gone" | "typed since" => { s.ask_rows = ["Another one", "Move to Trash ⌘⌫"]; s.ask_at = 1 }
+                // The highlighted row has gone, so Move to Trash is now where it was.
+                "gone" | "typed since" | "typed twice" => { s.ask_rows = ["Another one", s.ask_on.clone()]; s.ask_at = 0; s.ask_on = "Another one" }
+                // Move to Trash was highlighted all along. Only the row above it has gone.
+                "same row" => { s.ask_rows = ["Another one", s.ask_on.clone()]; s.ask_at = 1 }
                 _ => {}
             }
             let _ = run_update(mut s, .Release, on)
-            if how == "gone" || how == "typed since" { let _ = run_update(mut s, .AskMove(1), on) }
-            if how == "typed since" { let _ = run_update(mut s, .Ask("move to tr"), on) }
+            if how == "gone" { let _ = run_update(mut s, .AskMove(1), on) }
+            if how == "typed since" || how == "typed twice" || how == "same row" { let _ = run_update(mut s, .Ask("move to tr"), on) }
+            if how == "typed twice" {
+                // Something else changes as well. That doesn't make the first change seen.
+                s.ask_rows.push("One more")
+                let _ = run_update(mut s, .Ask("move to tra"), on)
+            }
             if how == "far away" {
                 // Down to Move to Trash, one row at a time.
                 for _ in 0..suggestions(s).len() { if lit(s).starts_with("Move to Trash") { break }; let _ = run_update(mut s, .AskMove(1), on) }
                 assert lit(s).starts_with("Move to Trash")
             }
             let _ = run_update(mut s, .AskPick(""), on)
-            if how == "none before" || how == "gone" {
+            if how == "none before" || how == "gone" || how == "typed since" || how == "typed twice" {
                 assert s.finder && s.acting == 0 && s.toast.starts_with("The list changed") && lit(s).starts_with("Move to Trash")
                 let _ = run_update(mut s, .AskPick(""), on)
             }
             assert !s.finder && (if how == "harmless" { s.peek } else { s.acting == 1 })
+        }
+    }
+}
+
+test "typing the whole name of a command still takes one Return, even after a typo, and clearing the field forgets a change" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for cleared in [false, true] {
+            let on = new_lines()
+            defer release_lines(move on)
+            let s = sample(30)
+            pick(mut s, 1, false, false)
+            asking(mut s, "m", on)
+            defer Darwin.give_up(s.meter)
+            if cleared { s.ask_rows = ["Another one"]; s.ask_on = "Another one" }
+            for typed in ["mo", if cleared { "" } else { "moxe" }, "move", "move to t"] { let _ = run_update(mut s, .Ask(typed.clone()), on) }
+            assert lit(s).starts_with("Move to Trash") && s.ask_look is .None
+            let _ = run_update(mut s, .AskPick(""), on)
+            assert !s.finder && s.acting == 1
         }
     }
 }

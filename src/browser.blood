@@ -940,7 +940,8 @@ priv fn settle(mut s: State, how: str) {
 }
 
 priv fn can_empty(s: State) -> bool { in_trash(s) && !s.locked && !s.items.is_empty() && s.query.is_empty() }
-priv fn in_trash(s: State) -> bool { s.path == trash_dir(s.home) }
+/// Asked before every message, so nothing is allocated for an ordinary folder.
+priv fn in_trash(s: State) -> bool { s.path.ends_with("/.Trash") && s.path == trash_dir(s.home) }
 
 priv fn act(mut s: State, move op: Op) {
     s.touched = false

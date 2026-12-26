@@ -204,6 +204,23 @@ test "the keys and the previews know the size of the list, wherever the pointer 
     }
 }
 
+@budget(max_heap_allocs: 0)
+priv fn fit_quietly(mut s: State) { fit_list(mut s) }
+
+test "keeping up with the window's size costs no memory when it hasn't changed" {
+    for view in ["List", "Grid", "Sizes", "Veins"] {
+        let s = sample(200)
+        s.view = view.clone()
+        // As long as a real one. Very short text never needs memory of its own.
+        s.home = "/Users/somebody-with-a-longer-name"
+        s.path = "/Users/somebody-with-a-longer-name/Documents"
+        s.window_w = 1300.0
+        s.window_h = 800.0
+        fit_list(mut s)
+        for _ in 0..3 { fit_quietly(mut s) }
+    }
+}
+
 test "a bigger window asks for the pictures it uncovers, and a smaller one keeps the list in place" {
     provide { Darwin, Mac, ui.WindowHost, std.sys.Clock.Test } {
         let on = new_lines()

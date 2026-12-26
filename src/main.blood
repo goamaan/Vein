@@ -674,25 +674,26 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             let i = row_of(s, list, row)
             let tagging = !s.tag_path.is_empty()
             let command = !s.indexed.active && s.picker.files.is_empty() && i < list.len()
-            if command && !harmless(list[i].msg) && (tagging || s.ask_aim == target(s)) && (s.ask_wait || !settled(s, row, slot, room)) {
+            if command && !harmless(list[i].msg) && (tagging || s.ask_aim == target(s)) && (s.ask_wait != 0 || !settled(s, row, slot, room)) {
                 // It has only just come under the pointer. Clicked again, or with Return, it is done.
-                if !s.ask_wait {
-                    s.ask_wait = true
+                if s.ask_wait == 0 {
+                    s.ask_waits += 1
+                    s.ask_wait = s.ask_waits
                     // Longer if a double-click may take longer than that in System Settings.
                     let slowest = if s.host == 0 { 0.0 } else { Mac.double_click(Mac.event_class()) }
-                    cmds.after(std.time.millis(std.num.clamp(slowest * 1000.0, 500.0, 5000.0).to_i64()), .AskReady)
+                    cmds.after(std.time.millis(std.num.clamp(slowest * 1000.0, 500.0, 5000.0).to_i64()), .AskReady(s.ask_wait))
                 }
                 point_at(mut s, list, i)
-                s.ask_look = false
+                s.ask_look = .None
                 if tagging { s.tag_highlight = true }
                 cmds.focus(ask_id())
             } else { update(mut s, .AskPick(move row), mut cmds, on); return }
         }
-        .AskReady => { s.ask_wait = false }
+        .AskReady(n) => { if s.ask_wait == n { s.ask_wait = 0 } }
         .AskPick(row) => {
             let list = suggestions(s)
             // A click says which row it was drawn on. Return takes the highlighted one.
-            let look = row.is_empty() && s.ask_look
+            let by_key = row.is_empty()
             let id = if row.is_empty() { s.ask_on.clone() } else { move row }
             let i = row_of(s, list, id)
             let command = s.tag_path.is_empty() && !s.indexed.active && s.picker.files.is_empty() && i < list.len()
@@ -703,8 +704,10 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             } else if command && moved_on(mut s, list[i].msg, s.ask_aim) {
                 s.finder = false
                 s.refocus = true
-            } else if look && (command || !s.tag_path.is_empty()) && i < list.len() && !harmless(list[i].msg) {
-                s.ask_look = false
+            } else if by_key && (command || !s.tag_path.is_empty()) && i < list.len() && !harmless(list[i].msg) && s.ask_look is .Some(was) && was != row_id(s, list[i]) {
+                s.ask_look = .None
+                // The list as it is now has been seen.
+                point_at(mut s, list, i)
                 say(mut s, "The list changed just then. Press Return again to do this.", false, false)
             } else if !s.tag_path.is_empty() {
                 if i < list.len() && list[i].msg is .Tag(value) { toggle_tag(mut s, value) }
@@ -728,7 +731,12 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
                 s.finder = false
                 s.refocus = true
                 // Done here rather than sent on, so nothing can come between the check and the action.
-                if i < list.len() { update(mut s, list[i].msg.clone(), mut cmds, on); return }
+                if i < list.len() {
+                    // The list has the keyboard again, unless the command gives it to something else.
+                    cmds.focus(list_id())
+                    update(mut s, list[i].msg.clone(), mut cmds, on)
+                    return
+                }
             }
         }
         .MenuPick { name, aim } => {
@@ -785,11 +793,12 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     }
     if s.finder && s.ask_on.is_empty() {
         let list = suggestions(s)
+        s.ask_rows = []
         if s.ask_at < list.len() {
             let at = s.ask_at
             point_at(mut s, list, at)
             // Tags always take a moment to read, so the first ones aren't a change.
-            if joined && s.tag_path.is_empty() { s.ask_rows = []; s.ask_look = true }
+            if joined && s.tag_path.is_empty() { s.ask_rows = []; s.ask_look = .Some("") }
         }
     }
     if s.finder && !old_scope { s.ask_aim = target(s); note_across(mut s); cmds.focus(ask_id()) }

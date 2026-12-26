@@ -1,0 +1,16 @@
+# Pressing on empty space next to a file isn't a selection box, and a refresh meanwhile selects nothing.
+file a.txt a
+settle
+key 2 co
+settle
+stall .
+key r c
+move 216 150
+down 216 150
+expect unselected
+release .
+frames 6
+up 216 150
+key Back c
+settle
+expect file a.txt a

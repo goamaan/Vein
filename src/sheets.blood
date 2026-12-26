@@ -220,7 +220,7 @@ priv fn peek_key(dir: str, e: Entry) -> str { "P${e.identity}:${e.modified}:${st
 
 priv fn during_handoff(msg: Msg) -> bool {
     match msg {
-        .Slow(_) | .TabClose(_) | .Move { .. } | .Edge { .. } | .Peek | .Escape | .Tick | .Poll | .Area { .. } | .Dismiss(_) | .Rested(_) | .Faded | .Splashed(_) | .Bloomed | .DragEnd | .DragOut | .AskReady => true
+        .Slow(_) | .TabClose(_) | .Move { .. } | .Edge { .. } | .Peek | .Escape | .Tick | .Poll | .Area { .. } | .Dismiss(_) | .Rested(_) | .Faded | .Splashed(_) | .Bloomed | .DragEnd | .DragOut | .AskReady(_) => true
         _ => false
     }
 }

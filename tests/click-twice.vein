@@ -1,0 +1,35 @@
+# The wait after a click on a row that has moved belongs to that click, not to one in an earlier ⌘K.
+file alpha.txt a
+file mob1.txt m
+file mob2.txt m
+settle
+key End
+stall .
+key Back c
+frames 10
+key Home
+key k c
+type mo
+frames 20
+release .
+frames 4
+down 560 207
+up 560 207
+key Esc
+key End
+stall .
+key Back c
+frames 5
+key Home
+key k c
+type mo
+frames 6
+release .
+frames 4
+down 560 176
+up 560 176
+frames 12
+down 560 176
+up 560 176
+settle
+expect file alpha.txt a

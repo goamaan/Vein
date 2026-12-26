@@ -185,11 +185,13 @@ priv struct State {
     ask_on: str = ""
     /// What was listed then. A click just after the list has changed by itself was aimed at this.
     ask_rows: Vec<str> = []
-    /// The list had changed by itself when the highlight last moved, or listed nothing until now. The next Return then
-    /// only says so.
-    ask_look: bool = false
-    /// Just after a click found that its row had moved, so a double-click counts as one click.
-    ask_wait: bool = false
+    /// What was highlighted before the list changed by itself. Set when the person then types or moves the highlight, or
+    /// when something comes up where nothing was listed. The next Return on any other row only says so.
+    ask_look: Option<str> = .None
+    /// Just after a click found that its row had moved, so a double-click counts as one click. Each wait has a number of
+    /// its own, and 0 is none, so an earlier one that runs out doesn't end this one.
+    ask_wait: u64 = 0
+    ask_waits: u64 = 0
     /// What ⌘K was opened over.
     ask_aim: u64 = 0
     /// What the other pane showed then, or when the right-click menu was opened.
@@ -326,7 +328,7 @@ priv enum Msg {
     Hover(u64), Wheel(f32), ScrollTo(f32), Grab(f32), Move { by: i64, extend: bool }, Edge { end: bool, extend: bool }
     SelectAll, Type { text: str, at: u64 }, Open, Preview, Rename, Edit(ui.FieldChange), CommitEdit, NewFolder, Trash
     Copy, Cut, Paste(bool), Duplicate, Undo, Redo, CopyPath, CopyAs(PathStyle), Reveal, Terminal
-    OpenWith, UseApp(str), Finder, Ask(str), AskMove(i64), AskPick(str), AskClick { row: str, slot: u64, room: u64 }, AskReady, Escape, CloseMenu, MenuPick { name: str, aim: u64 }
+    OpenWith, UseApp(str), Finder, Ask(str), AskMove(i64), AskPick(str), AskClick { row: str, slot: u64, room: u64 }, AskReady(u64), Escape, CloseMenu, MenuPick { name: str, aim: u64 }
     TabNew, TabClose(u64), TabPick(u64), TabStep(i64), Eject(str), Dismiss(u64)
     Settle(str), SettleAll(bool), Stop, PutBack, Delete, DeleteGo, EmptyTrash, Privacy, OpenTrash
     Slow(u64), StopOpening, ClearSearch
@@ -593,9 +595,17 @@ priv fn filter(mut s: State) {
     s.cursor = 0
     s.anchor = 0
     s.hover = UNKNOWN
-    // A click still in progress was on a row that may have moved. A selection box carries on.
-    s.held = s.held && s.band
+    // A click still in progress was on a row that may have moved. A selection box carries on from the next move of the
+    // mouse, and several files can still be dragged.
+    s.held = s.held && (s.band || s.narrow)
     scroll(mut s, 0.0)
+}
+
+/// Where the file the button went down on is now. A refresh can move it, or take it away.
+priv fn pressed_row(s: State) -> u64 {
+    if s.held_name.is_empty() { return UNKNOWN }
+    for r in 0..s.rows.len() { let e = s.items[s.rows[r]]; if e.name == s.held_name && e.identity == s.held_id { return r } }
+    UNKNOWN
 }
 
 priv fn picked_names(s: State) -> Vec<str> {
@@ -680,8 +690,6 @@ priv fn choose_names(mut s: State, names: Vec<str>) {
         }
     }
     if first != UNKNOWN { s.cursor = first; s.anchor = first }
-    // The box now covers whatever is under it.
-    if s.band && s.held { let y = s.band_y2 - s.top; let x = s.band_x2; band_to(mut s, x, y) }
 }
 
 priv fn spot(s: State) -> Spot {
@@ -1238,6 +1246,7 @@ priv fn change(mut s: State, move msg: Msg) {
         .Across(copy) => send_across(mut s, copy)
         .OtherWheel { dy, height } => { s.other.top = std.num.clamp(s.other.top + dy, 0.0, std.num.max(s.other.rows.len().to_f32() * ROW + 8.0 - height, 0.0)) }
         .OtherPress { row, toggle, range, menu, x, y } => {
+            s.narrow = false
             if switch_pane(mut s) {
                 if row >= s.rows.len() { if !toggle && !range { clear_picks(mut s) } }
                 else if menu {
@@ -1306,6 +1315,7 @@ priv fn change(mut s: State, move msg: Msg) {
             s.held_name = if row < s.rows.len() { s.items[s.rows[row]].name.clone() } else { "" }
             s.held_id = if row < s.rows.len() { s.items[s.rows[row]].identity.clone() } else { "" }
             s.narrow = false
+            s.band = false
             s.lifting = false
             if row >= s.rows.len() {
                 if !toggle && !range { clear_picks(mut s) }
@@ -1319,7 +1329,7 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .Drag { x, y } => {
             if s.band { band_to(mut s, x, y); by_hand(mut s) }
-            else if s.held && !s.lifting && s.held_row < s.rows.len() && s.picks > 0 && !s.renaming && (std.num.max(x - s.held_x, s.held_x - x) + std.num.max(y - s.held_y, s.held_y - y)) > 6.0 {
+            else if s.held && !s.lifting && s.picks > 0 && !s.renaming && (std.num.max(x - s.held_x, s.held_x - x) + std.num.max(y - s.held_y, s.held_y - y)) > 6.0 && pressed_row(s) != UNKNOWN {
                 s.lifting = true
                 // Let go of the pointer, so the folder or place underneath can light up and take the files.
                 s.held = false
@@ -1330,8 +1340,9 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .Release => {
             if s.narrow && !s.lifting {
-                // Found again by name, since its row may have moved while the button was down.
-                for r in 0..s.rows.len() { let e = s.items[s.rows[r]]; if e.name == s.held_name && e.identity == s.held_id { pick(mut s, r, false, false); break } }
+                // The click was for that file alone, so if it has gone nothing is selected.
+                let row = pressed_row(s)
+                if row != UNKNOWN { pick(mut s, row, false, false) } else { by_hand(mut s); clear_picks(mut s) }
             }
             s.held = false
             s.band = false
@@ -1340,6 +1351,10 @@ priv fn change(mut s: State, move msg: Msg) {
         // Something inside a branch of Veins. It can't be selected, and mustn't stand for the whole folder it is in.
         .TwigPress { path, folder, keep, right, x, y } => {
             s.refocus = true
+            // Nothing is left of an earlier press.
+            s.held = false
+            s.band = false
+            s.narrow = false
             if menu && !right { return }
             if s.renaming { commit_edit(mut s) }
             by_hand(mut s)
@@ -1518,7 +1533,7 @@ priv fn change(mut s: State, move msg: Msg) {
         .ShowDuplicates => show_duplicates(mut s)
         .SearchMac => start_indexed(mut s, false)
         .SearchDocs => start_indexed(mut s, true)
-        .Finder => { s.preferences = false; s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask_wait = false; s.ask_look = false; s.ask = ""; s.ask_at = 0; s.ask_on = ""; if !s.finder { s.refocus = true } }
+        .Finder => { s.preferences = false; s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask_wait = 0; s.ask_look = .None; s.ask = ""; s.ask_at = 0; s.ask_on = ""; if !s.finder { s.refocus = true } }
         .Ask(q) => {
             if s.indexed.active && s.indexed.submitted {
                 let folder = s.indexed.folder.clone()
@@ -1527,17 +1542,18 @@ priv fn change(mut s: State, move msg: Msg) {
                 s.indexed.folder = move folder
             }
             if !s.tag_path.is_empty() { s.tag_highlight = !q.trim().is_empty() }
+            else if q.trim().is_empty() { s.ask_look = .None }
+            else if s.ask_look is .None && !s.ask.trim().is_empty() && !s.indexed.active && s.picker.files.is_empty() && !as_seen(s, suggestions(s)) { s.ask_look = .Some(s.ask_on.clone()) }
             s.ask = move q
             s.ask_at = 0
             s.ask_on = ""
-            s.ask_look = false
         }
         .AskMove(by) => {
             let list = suggestions(s)
             let n = list.len()
             if n == 0 { return }
             let from = ask_row(s, list)
-            if shifted(s, list, from, by) { s.ask_look = true }
+            if s.ask_look is .None && shifted(s, list, from, by) { s.ask_look = .Some(s.ask_on.clone()) }
             s.ask_on = ""
             if !s.tag_path.is_empty() && !s.tag_highlight && (by == 1 || by == -1) {
                 s.tag_highlight = true
@@ -1784,6 +1800,13 @@ priv fn settled(s: State, id: str, slot: u64, room: u64) -> bool {
 
 /// The row `by` further on, going round at either end.
 priv fn wrapped(from: u64, by: i64, n: u64) -> u64 { ((((from.to_i64() + by) % n.to_i64()) + n.to_i64()) % n.to_i64()).to_u64() }
+
+/// Whether ⌘K lists just what it did when the person last typed or moved the highlight.
+priv fn as_seen(s: State, list: Vec<Choice>) -> bool {
+    if list.len() != s.ask_rows.len() { return false }
+    for i in 0..list.len() { if row_id(s, list[i]) != s.ask_rows[i] { return false } }
+    true
+}
 
 /// Whether the rows near the highlight, or the one it is about to move to, have changed by themselves since the person
 /// last typed or moved it.

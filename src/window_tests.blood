@@ -541,7 +541,82 @@ test "a click in progress is dropped when its file has gone, or another folder o
         reload(mut s)
         arrive(mut s, if gone { "/demo/Work" } else { "/demo/Other" }, move items, 3)
         change(mut s, .Release)
-        assert selected(s) == (if gone { ["/demo/Work/file 1.txt", "/demo/Work/file 2.txt"] } else { Vec.new() })
+        assert s.picks == 0
+    }
+}
+
+test "a press inside a branch of Veins, or on the other side, leaves nothing of an earlier press" {
+    for other in [false, true] {
+        let s = split_sample()
+        pick(mut s, 1, false, false)
+        pick(mut s, 3, false, true)
+        // Its release never comes, because something opened over it.
+        change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: 1, clicks: 1, toggle: false, range: false, menu: false })
+        assert s.narrow && s.held
+        if other { s.loading = true; s.again = false; change(mut s, .OtherPress { row: 2, toggle: false, range: false, menu: false, x: 5.0, y: 50.0 }) }
+        else { change(mut s, .TwigPress { path: "/demo/Work/Archive/x", folder: false, keep: true, right: false, x: 5.0, y: 50.0 }) }
+        let before = selected(s)
+        assert before.len() == 3
+        change(mut s, .Release)
+        assert selected(s) == before
+    }
+}
+
+test "a press on empty space selects nothing by itself, whatever a refresh brings under it" {
+    for view in ["List", "Grid"] {
+        for (toggle, range) in [(false, false), (true, false), (false, true)] {
+            let s = sample(3)
+            s.wide = 900.0
+            s.view = view.clone()
+            pick(mut s, 1, false, false)
+            pick(mut s, 2, true, false)
+            let before = selected(s)
+            change(mut s, .Press { x: 60.0, y: 150.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle, range, menu: false })
+            let items: Vec<Entry> = []
+            for i in 0..40u64 { items.push(Entry { name: "a new one $i", search: "a new one $i", identity: "3:$i" }) }
+            for e in s.items { items.push(e.clone()) }
+            reload(mut s)
+            arrive(mut s, "/demo/Work", move items, 3)
+            change(mut s, .Release)
+            assert selected(s) == (if toggle || range { move before } else { Vec.new() })
+        }
+    }
+}
+
+/// Reads the folder again without one of its files, and with another that sorts before all of them.
+priv fn refresh_without(mut s: State, gone: str) {
+    let items: Vec<Entry> = [Entry { name: "Another", search: "another", kind: "Text", identity: "3:1" }]
+    for e in s.items { if e.name != gone { items.push(e.clone()) } }
+    reload(mut s)
+    arrive(mut s, "/demo/Work", move items, 3)
+}
+
+test "a drag that a refresh interrupts carries only what was selected and is still there" {
+    // Files 0 to 3 are selected, and the button is down on file 1.
+    for (gone, lifted) in [("nothing", ["file 0.txt", "file 1.txt", "file 2.txt", "file 3.txt"].to_vec()), ("file 2.txt", ["file 0.txt", "file 1.txt", "file 3.txt"].to_vec()), ("file 1.txt", Vec.new())] {
+        let s = sample(5)
+        pick(mut s, 1, false, false)
+        pick(mut s, 4, false, true)
+        change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: 2, clicks: 1, toggle: false, range: false, menu: false })
+        refresh_without(mut s, gone)
+        change(mut s, .Drag { x: 100.0, y: 200.0 })
+        assert s.lifting == (lifted.len() > 0) && s.lift == in_work(lifted) && s.lift_ids.len() == lifted.len()
+        if s.lifting { change(mut s, .DragEnd) }
+        change(mut s, .Release)
+        // Without the file under the pointer it was neither a drag nor a click on anything.
+        assert selected(s) == in_work(lifted)
+    }
+}
+
+test "letting go of a selection box right after a refresh keeps what it had selected, without what has gone" {
+    for gone in ["nothing", "file 3.txt"] {
+        let s = sample(5)
+        change(mut s, .Press { x: 100.0, y: 400.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false })
+        change(mut s, .Drag { x: 120.0, y: ROW * 4.0 + 4.0 })
+        assert selected(s) == in_work(["file 3.txt", "file 4.txt"])
+        refresh_without(mut s, gone)
+        change(mut s, .Release)
+        assert selected(s) == in_work(if gone == "nothing" { ["file 3.txt", "file 4.txt"].to_vec() } else { ["file 4.txt"].to_vec() })
     }
 }
 

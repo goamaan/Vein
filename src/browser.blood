@@ -218,6 +218,9 @@ priv struct State {
     many_dir: str = ""
     many_number: bool = false
     many_add: bool = false
+    many_prefix: str = ""
+    many_suffix: str = ""
+    many_base: str = ""
     start_at: str = "1"
     pad_to: str = ""
     many_find: str = ""
@@ -1041,20 +1044,21 @@ priv fn many_names(s: State) -> Vec<str> {
     let out: Vec<str> = []
     let width = sequence_value(s.pad_to, "${s.many_items.len()}".len(), 12)
     let start = sequence_value(s.start_at, 1, 999_999_999)
-    let digits = if width == UNKNOWN { 1 } else { width }
-    let n: u64 = if start == UNKNOWN { 1 } else { start }
+    let n = start
     for e in s.many_items {
         let old = leaf(e.name)
-        if s.many_add {
+        if s.many_number && (start == UNKNOWN || width == UNKNOWN || width == 0) {
+            out.push(move old)
+        } else if s.many_add {
             let ext = if e.folder { "" } else { std.path.extension(old) ?? "" }
             let end = if ext.is_empty() || ext.len() + 1 >= old.len() { old.len() } else { old.len() - ext.len() - 1 }
-            out.push("${s.many_find}${old[0..end]}${s.many_to}${old[end..]}")
+            out.push("${s.many_prefix}${old[0..end]}${s.many_suffix}${old[end..]}")
         } else if s.many_number {
             let ext = if e.folder { "" } else { std.path.extension(old) ?? "" }
             let count = "$n"
             n += 1
-            while count.len() < digits { count = "0$count" }
-            let base = s.many_to.trim()
+            while count.len() < width { count = "0$count" }
+            let base = s.many_base.trim()
             out.push("$base${if base.is_empty() { "" } else { " " }}$count${if ext.is_empty() { "" } else { ".$ext" }}")
         } else if s.many_find.is_empty() { out.push(move old) }
         else {
@@ -1069,7 +1073,7 @@ priv fn many_names(s: State) -> Vec<str> {
 
 priv fn many_problem(s: State, names: Vec<str>) -> str {
     if s.many_number {
-        if sequence_value(s.start_at, 1, 999_999_999) == UNKNOWN { return "Start at 0 to 999999999." }
+        if sequence_value(s.start_at, 1, 999_999_999) == UNKNOWN { return "Start at a number from 0 to 999,999,999." }
         let width = sequence_value(s.pad_to, 1, 12)
         if width == 0 || width == UNKNOWN { return "Use 1 to 12 digits." }
     }
@@ -1338,21 +1342,18 @@ priv fn change(mut s: State, move msg: Msg) {
         .Many => { s.finder = false; s.many = s.picks > 1; s.many_items = []
             for i in s.rows { if s.picked[i] { s.many_items.push(s.items[i].clone()) } }
             s.many_dir = s.path.clone()
+            s.many_prefix = ""; s.many_suffix = ""; s.many_base = ""
             s.many_find = ""; s.many_to = ""; s.many_add = false; s.many_number = false; s.start_at = "1"; s.pad_to = ""; s.renaming = false }
-        .ManyNumber(on) => {
-            if s.many_add || s.many_number != on { s.many_find = ""; s.many_to = "" }
-            s.many_add = false
-            s.many_number = on
-        }
-        .ManyAdd => {
-            if !s.many_add { s.many_find = ""; s.many_to = "" }
-            s.many_add = true
-            s.many_number = false
-        }
+        .ManyNumber(on) => { s.many_add = false; s.many_number = on }
+        .ManyAdd => { s.many_add = true; s.many_number = false }
         .ManyStart(t) => s.start_at = move t
         .ManyWidth(t) => s.pad_to = move t
-        .ManyFind(t) => s.many_find = move t
-        .ManyTo(t) => s.many_to = move t
+        .ManyFind(t) => { if s.many_add { s.many_prefix = move t } else { s.many_find = move t } }
+        .ManyTo(t) => {
+            if s.many_number { s.many_base = move t }
+            else if s.many_add { s.many_suffix = move t }
+            else { s.many_to = move t }
+        }
         .ManyGo => {
             let names = many_names(s)
             if !s.many || !many_problem(s, names).is_empty() { return }

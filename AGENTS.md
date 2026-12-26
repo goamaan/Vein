@@ -37,8 +37,14 @@ Give reviewers a pinned commit and the relevant check results. Use read-only rev
 - When a bug is fixed, add the check that would have caught it. When a rule in this file can be enforced by code, enforce it.
 - Test behaviour end to end by driving the real app headlessly, as well as by unit tests.
 - Wall-clock time varies between machines, so gate CI on counted work, allocations and size where possible, and keep timing limits generous there. Compare timings against `main` on the same machine.
-- Local checks and GitHub CI run the same commands. CI must pass before a merge. Never weaken or skip a check to get one through.
+- The owner runs the complete PR suite locally on a reviewed Mac checkout. GitHub Linux checks the merge tree and local result. Releases run the complete suite on GitHub macOS. CI must pass before a merge. Never weaken or skip a check to get one through.
 - Run targeted blood test while iterating. Finish with `make verify` in a Git checkout. It queues full runs across worktrees and runs `make check smoke app` in one invocation. Use that combined command directly in a clean source archive. A separate `make app` repeats the full link and signing. Keep build products and .blood out of Git.
+
+## PR verification
+
+- Open a draft PR first. Review the local branch and any changes to its verification code. Never run untrusted or fork code on the owner's Mac.
+- After fetching and merging current main, commit the final changes. Run `make verify-pr PR=123` on the clean local PR branch **before** the final push or ready event. This includes the full suite, so it replaces a separate `make verify` at this step. Push the exact verified SHA. Check the protected result on that SHA before merging.
+- Every new commit or base needs its own verification. If a ready PR ran before the result was recorded, return it to draft and mark it ready after verification. See CONTRIBUTING.md for the trust model and recovery steps.
 
 ## Shipping
 

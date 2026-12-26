@@ -69,7 +69,10 @@ def main():
         require(os.environ["GITHUB_REF"] == "refs/heads/main" and event["inputs"]["expected_sha"] == sha,
                 "Dispatch must target main at the requested release SHA")
     else:
+        require(os.environ["GITHUB_EVENT_NAME"] == "pull_request", "Unexpected event")
         pr = event["pull_request"]
+        repo = event["repository"]["id"]
+        require(pr["head"]["repo"]["id"] == repo, "Forks cannot use local verification")
         require(pr["base"]["ref"] == "main" and not pr["draft"], "Expected a ready PR into main")
         base, head = pr["base"]["sha"], pr["head"]["sha"]
         require(git("show", "-s", "--format=%P", sha).split() == [base, head], "Unexpected merge parents")
@@ -79,7 +82,11 @@ def main():
         body = pr["body"] or ""
         if pr["head"]["ref"].startswith("stack/") or any(line.startswith("Layer:") for line in body.splitlines()):
             stack(base, head, body)
-        print("PR head", head, "base", base)
+        tree = git("rev-parse", "HEAD^{tree}")
+        expected = f"v1:pass:{repo}:{event['number']}:{base}:{head}:{tree}"
+        require(os.environ.get("VEIN_MAC_RESULT") == expected,
+                f"Missing or stale local result. Run make verify-pr PR={event['number']} on the reviewed Mac checkout.")
+        print("Verified local Mac result for PR", event["number"], "head", head, "base", base)
     print("Checkout", sha, "tree", git("rev-parse", "HEAD^{tree}"))
 
 

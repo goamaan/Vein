@@ -245,10 +245,12 @@ priv fn find_places(home: str, disks: bool) -> Vec<Place> needs { std.sys.Fs, Da
     list
 }
 
-/// One change finished.
-priv fn acted(mut s: State) {
+/// One change finished. They finish in the order they were asked for. Says whether nothing was selected by hand since.
+priv fn acted(mut s: State) -> bool {
     if s.acting > 0 { s.acting -= 1 }
     if s.saving > 0 { s.saving -= 1 }
+    let then = try s.act_hands.remove(0)
+    then is .Ok(n) && n == s.hands
 }
 
 priv fn hear(mut s: State, move reply: Reply) {
@@ -293,7 +295,7 @@ priv fn hear(mut s: State, move reply: Reply) {
         }
         .Began { title } => { s.doing = move title; s.began = s.flow_now; s.flow = Flow {} }
         .Tangled { op, list } => {
-            acted(mut s)
+            let _ = acted(mut s)
             s.peek = false
             s.finder = false
             s.preferences = false
@@ -370,7 +372,7 @@ priv fn hear(mut s: State, move reply: Reply) {
         .Acted { out } => {
             invalidate_duplicates(mut s)
             s.pending_duplicate = .None
-            acted(mut s)
+            let alone = acted(mut s)
             // Stay open to show what went wrong.
             if out.problem { s.closing = false }
             refresh_other(mut s)
@@ -387,7 +389,7 @@ priv fn hear(mut s: State, move reply: Reply) {
             reload(mut s)
             // Another folder may be open by now, and a name being typed keeps its place.
             if s.going.path != s.path { return }
-            if !s.renaming && !s.touched && !s.menu && !s.many {
+            if !s.renaming && alone && !s.menu && !s.many {
                 let names: Vec<str> = []
                 let inside = if s.path == "/" { "/" } else { "${s.path}/" }
                 for p in out.select { if p.starts_with(inside) && (!split(s) || folder_of(p) == s.path) { names.push(std.path.relative(s.path, p)) } }
@@ -630,6 +632,8 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     let copying = (msg is .Copy || msg is .Cut) && s.picks > 0
     let was_many = s.many
     let old_scope = s.finder
+    // Rows that come up by themselves where ⌘K listed nothing are new under the pointer too.
+    let joined = s.finder && s.ask_on.is_empty() && !(msg is .Ask(_) || msg is .AskMove(_))
     let find = msg is .Find
     let number = msg is .ManyNumber(_) || msg is .ManyAdd
     match move msg {
@@ -664,6 +668,16 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             // Vein knows its own drags. Going through macOS can respell accented names.
             let files = if s.host == 0 || !s.lift.is_empty() { s.lift.clone() } else { board_files(DRAGGED) }
             drop_files(mut s, files, copy)
+        }
+        .AskClick { row, slot, room } => {
+            let list = suggestions(s)
+            let i = row_of(s, list, row)
+            let command = s.tag_path.is_empty() && !s.indexed.active && s.picker.files.is_empty() && i < list.len()
+            if command && !harmless(list[i].msg) && s.ask_aim == target(s) && !settled(s, row, slot, room) {
+                // It has only just come under the pointer. Clicked again, or with Return, it is done.
+                point_at(mut s, list, i)
+                cmds.focus(ask_id())
+            } else { update(mut s, .AskPick(move row), mut cmds, on); return }
         }
         .AskPick(row) => {
             let list = suggestions(s)
@@ -757,9 +771,13 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     }
     if s.finder && s.ask_on.is_empty() {
         let list = suggestions(s)
-        if s.ask_at < list.len() { s.ask_on = row_id(s, list[s.ask_at]) }
+        if s.ask_at < list.len() {
+            let at = s.ask_at
+            point_at(mut s, list, at)
+            if joined { s.ask_rows = [] }
+        }
     }
-    if s.finder && !old_scope { s.ask_aim = target(s); cmds.focus(ask_id()) }
+    if s.finder && !old_scope { s.ask_aim = target(s); note_across(mut s); cmds.focus(ask_id()) }
     else if s.many && !was_many || (s.many && number) { cmds.focus(many_id(s)) }
     else if find { cmds.focus(search_id()) }
     else if s.refocus && !overlay_open(s) && !s.renaming { cmds.focus(list_id()) }

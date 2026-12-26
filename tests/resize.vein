@@ -193,3 +193,8 @@ settle
 frames 70
 key Home
 expect in-view
+# Typing a name finds it where it can be seen, straight after shrinking.
+size 1120 360
+type p115
+expect selected p115.png
+expect in-view

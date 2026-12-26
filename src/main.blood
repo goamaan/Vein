@@ -567,7 +567,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     let find = msg is .Find
     let number = msg is .ManyNumber(_)
     // The window can change size without the pointer coming over the list to say so.
-    if s.host != 0 && (msg is .Start || msg is .Tick || msg is .Area { .. } || msg is .Move { .. } || msg is .Edge { .. }) {
+    if s.host != 0 && (msg is .Start || msg is .Tick || msg is .Area { .. } || msg is .Move { .. } || msg is .Edge { .. } || msg is .Type { .. }) {
         let (w, h) = window_size(s.host)
         s.window_w = w
         s.window_h = h

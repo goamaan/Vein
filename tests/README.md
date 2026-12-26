@@ -17,7 +17,7 @@ The separate Blood driver replaces the native entry point in a disposable build 
 
 ## Parallel CI
 
-CI splits `make check smoke` across two Macs. Run `make -j2 ci-package` for the app, both budget passes and smoke. Run `make -j2 ci-source` for the repository rules, language checks, scripted journeys and native host. Only the app and budget harness builds overlap on the first Mac. Both must finish before measurement begins.
+For PRs, the owner runs `make verify-pr PR=123` on a trusted Mac branch before pushing the final head or marking ready. See [the verification steps](../CONTRIBUTING.md). GitHub checks the recorded result against its merge checkout on Linux. For a release, GitHub runs the Mac suite independently on the exact main SHA. Both Mac paths use `make -j2 -f scripts/ci.mk ci-all`. It runs the same commands as `make check smoke`. Repository rules run first. Driver builds can then overlap the language checks and app build. The app waits for the language checks because they use the same Blood store. Both budget passes run after all builds, scripted journeys and native callbacks finish. Smoke runs last.
 
 # Budgets
 

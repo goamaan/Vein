@@ -19,6 +19,7 @@ priv fn start_indexed(mut s: State, documents: bool) {
     s.indexed = Indexed { active: true, serial: s.indexed.serial + 1, folder: if documents { s.path.clone() } else { "" } }
     s.finder = true
     s.ask_at = 0
+    s.ask_on = ""
     s.ask = ""
 }
 
@@ -59,6 +60,8 @@ priv fn index_pick(mut s: State, i: u64) {
         if !valid_index_text(q) { return }
         s.indexed.waiting = true
         s.indexed.submitted = true
+        // The first result is highlighted when they arrive.
+        s.ask_on = ""
         s.indexed.serial += 1
         s.outbox.push(.Index { serial: s.indexed.serial, folder: s.indexed.folder.clone(), query: q, hidden: s.hidden })
         return
@@ -74,9 +77,7 @@ priv fn index_pick(mut s: State, i: u64) {
     reset_indexed(mut s)
     s.finder = false
     s.refocus = true
-    let dir = folder_of(path)
-    if s.path == dir && !s.loading { change(mut s, .Show(leaf(path))) }
-    else { go(mut s, dir); s.want = [leaf(path)] }
+    change(mut s, .Locate(move path))
 }
 
 priv fn allowed_result(path: str, folder: str, hidden: bool) -> bool {

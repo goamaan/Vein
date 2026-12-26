@@ -342,6 +342,7 @@ test "tabs switched before they load keep their own folders" {
 
 test "a new folder opens for naming only where it was made" {
     let s = sample(1)
+    s.act_hands = [s.hands]
     hear(mut s, .Acted { out: Outcome { did: true, folder: "/demo/Work/New Folder", select: ["/demo/Work/New Folder"] } })
     assert !s.renaming
     let items = made(s)
@@ -415,7 +416,10 @@ test "finishing a rename by clicking elsewhere keeps the click" {
     s.edit.set("mine.txt")
     change(mut s, .Press { x: 100.0, y: 90.0, wx: 0.0, wy: 0.0, row: 3, clicks: 1, toggle: false, range: false, menu: false })
     hear(mut s, .Acted { out: Outcome { did: true, select: ["/demo/Work/mine.txt"] } })
-    assert s.want == ["file 2.txt"]
+    let items = s.items.clone()
+    items[1].name = "mine.txt"
+    answer_with(mut s, "/demo/Work", items, .None)
+    assert selected(s) == ["/demo/Work/file 2.txt"]
     // With no click, the renamed file stays selected.
     let t = sample(4)
     pick(mut t, 1, false, false)
@@ -505,9 +509,11 @@ test "the scroll bar works when the list only just overflows" {
 test "a change in a neighbouring folder leaves this selection alone" {
     let s = sample(3)
     pick(mut s, 1, false, false)
-    s.touched = false
+    s.act_hands = [s.hands]
     hear(mut s, .Acted { out: Outcome { did: true, select: ["/demo/Work2/other.txt"] } })
-    assert s.want == ["file 0.txt"]
+    let items = s.items.clone()
+    answer_with(mut s, "/demo/Work", items, .None)
+    assert selected(s) == ["/demo/Work/file 0.txt"]
 }
 
 test "a refresh in the middle of a click never picks another file" {
@@ -520,7 +526,118 @@ test "a refresh in the middle of a click never picks another file" {
     reload(mut s)
     arrive(mut s, "/demo/Work", move items, 3)
     change(mut s, .Release)
-    assert selected(s) == ["/demo/Work/file 0.txt", "/demo/Work/file 1.txt"]
+    // It is still the file that was pressed.
+    assert selected(s) == ["/demo/Work/file 0.txt"]
+}
+
+test "a click in progress is dropped when its file has gone, or another folder opens" {
+    for gone in [true, false] {
+        let s = sample(4)
+        pick(mut s, 1, false, false)
+        pick(mut s, 3, false, true)
+        change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: 1, clicks: 1, toggle: false, range: false, menu: false })
+        let items: Vec<Entry> = []
+        for e in s.items { if !gone || e.name != "file 0.txt" { items.push(e.clone()) } }
+        reload(mut s)
+        arrive(mut s, if gone { "/demo/Work" } else { "/demo/Other" }, move items, 3)
+        change(mut s, .Release)
+        assert s.picks == 0
+    }
+}
+
+test "a press inside a branch of Veins, or on the other side, leaves nothing of an earlier press" {
+    for other in [false, true] {
+        let s = split_sample()
+        pick(mut s, 1, false, false)
+        pick(mut s, 3, false, true)
+        // Its release never comes, because something opened over it.
+        change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: 1, clicks: 1, toggle: false, range: false, menu: false })
+        assert s.narrow && s.held
+        if other { s.loading = true; s.again = false; change(mut s, .OtherPress { row: 2, toggle: false, range: false, menu: false, x: 5.0, y: 50.0 }) }
+        else { change(mut s, .TwigPress { path: "/demo/Work/Archive/x", folder: false, keep: true, right: false, x: 5.0, y: 50.0 }) }
+        assert !s.held && !s.narrow && !s.band
+        let before = selected(s)
+        assert before.len() == 3
+        change(mut s, .Release)
+        assert selected(s) == before
+    }
+    // The same for a selection box that was never let go.
+    for other in [false, true] {
+        let s = split_sample()
+        change(mut s, .Press { x: 100.0, y: 400.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false })
+        assert s.band && s.held
+        if other { change(mut s, .OtherPress { row: 1, toggle: false, range: false, menu: false, x: 5.0, y: 50.0 }) }
+        else { change(mut s, .TwigPress { path: "/demo/Work/Archive/x", folder: false, keep: false, right: false, x: 5.0, y: 50.0 }) }
+        assert !s.held && !s.band && s.picks == (if other { 1 } else { 0 })
+    }
+}
+
+test "a press on empty space selects nothing by itself, whatever a refresh brings under it" {
+    for view in ["List", "Grid"] {
+        for (toggle, range) in [(false, false), (true, false), (false, true)] {
+            let s = sample(3)
+            s.wide = 900.0
+            s.view = view.clone()
+            pick(mut s, 1, false, false)
+            pick(mut s, 2, true, false)
+            let before = selected(s)
+            change(mut s, .Press { x: 60.0, y: 150.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle, range, menu: false })
+            let items: Vec<Entry> = []
+            for i in 0..40u64 { items.push(Entry { name: "a new one $i", search: "a new one $i", identity: "3:$i" }) }
+            for e in s.items { items.push(e.clone()) }
+            reload(mut s)
+            arrive(mut s, "/demo/Work", move items, 3)
+            change(mut s, .Release)
+            assert selected(s) == (if toggle || range { move before } else { Vec.new() })
+        }
+    }
+}
+
+/// Reads the folder again without one of its files, and with another that sorts before all of them.
+priv fn refresh_without(mut s: State, gone: str) {
+    let items: Vec<Entry> = [Entry { name: "Another", search: "another", kind: "Text", identity: "3:1" }]
+    for e in s.items { if e.name != gone { items.push(e.clone()) } }
+    reload(mut s)
+    arrive(mut s, "/demo/Work", move items, 3)
+}
+
+test "a drag that a refresh interrupts carries only what was selected and is still there" {
+    // Files 0 to 3 are selected, and the button is down on file 1.
+    for (gone, lifted) in [("nothing", ["file 0.txt", "file 1.txt", "file 2.txt", "file 3.txt"].to_vec()), ("file 2.txt", ["file 0.txt", "file 1.txt", "file 3.txt"].to_vec()), ("file 1.txt", Vec.new())] {
+        let s = sample(5)
+        pick(mut s, 1, false, false)
+        pick(mut s, 4, false, true)
+        change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: 2, clicks: 1, toggle: false, range: false, menu: false })
+        refresh_without(mut s, gone)
+        change(mut s, .Drag { x: 100.0, y: 200.0 })
+        assert s.lifting == (lifted.len() > 0) && s.lift == in_work(lifted) && s.lift_ids.len() == lifted.len()
+        if s.lifting { change(mut s, .DragEnd) }
+        change(mut s, .Release)
+        // Without the file under the pointer it was neither a drag nor a click on anything.
+        assert selected(s) == in_work(lifted)
+    }
+}
+
+test "letting go of a selection box right after a refresh keeps what it had selected, without what has gone" {
+    for gone in ["nothing", "file 3.txt"] {
+        let s = sample(5)
+        change(mut s, .Press { x: 100.0, y: 400.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false })
+        change(mut s, .Drag { x: 120.0, y: ROW * 4.0 + 4.0 })
+        assert selected(s) == in_work(["file 3.txt", "file 4.txt"])
+        refresh_without(mut s, gone)
+        change(mut s, .Release)
+        assert selected(s) == in_work(if gone == "nothing" { ["file 3.txt", "file 4.txt"].to_vec() } else { ["file 4.txt"].to_vec() })
+    }
+}
+
+test "a selection box ends when another folder opens" {
+    let s = sample(4)
+    change(mut s, .Press { x: 100.0, y: 400.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false })
+    change(mut s, .Drag { x: 120.0, y: 10.0 })
+    assert s.band && s.picks == 5
+    let items = s.items.clone()
+    arrive(mut s, "/demo/Other", move items, 3)
+    assert !s.band && !s.held && s.picks == 0
 }
 
 test "renaming a search result survives a refresh" {
@@ -1058,9 +1175,9 @@ test "Open With shows each application’s own icon, and a plain one in the same
         let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
         let rows = ui.key("vein").child("finder").child("frame").child("card").child("results")
         for i in 0..3u64 {
-            let app = rows.index(i).child("app")
+            let app = rows.child("$i ${row_id(s, suggestions(s)[i])}").child("app")
             assert (scene.rect_of(app.child("image")) is .Some(_)) == (i == 0) && (scene.rect_of(app.child("icon")) is .Some(_)) == (i > 0)
-            assert scene.rect_of(app) is .Some(r) && r.w == 24.0 && r.h == 24.0 && scene.rect_of(rows.index(0).child("app")) is .Some(first) && r.x == first.x
+            assert scene.rect_of(app) is .Some(r) && r.w == 24.0 && r.h == 24.0 && scene.rect_of(rows.child("0 ${row_id(s, suggestions(s)[0])}").child("app")) is .Some(first) && r.x == first.x
         }
         // The icon belongs to the application, whichever row filtering puts it in.
         s.pics.insert("A:/demo/Three.app", Pic { image: 9, w: 64.0, h: 64.0 })
@@ -1068,7 +1185,7 @@ test "Open With shows each application’s own icon, and a plain one in the same
             change(mut s, .Ask(typed.clone()))
             scene.invalidate()
             let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-            let .Some(node) = scene.slab.v.decl.find(rows.index(0).child("app").child("image")) else { assert false; return }
+            let .Some(node) = scene.slab.v.decl.find(rows.child("0 ${row_id(s, suggestions(s)[0])}").child("app").child("image")) else { assert false; return }
             let shown = for d in scene.slab.v.decl.images { if d.node == node { break d.image.raw } } else { 0 }
             assert shown == image
         }
@@ -1270,5 +1387,59 @@ test "when refresh dismisses Tags the pending rename takes focus in the same upd
         while cmds.pop() is .Some(effect) { if effect is .Focus { key } && key == rename_id(s) { focused = true } }
         assert !s.finder && s.renaming && !s.edit_focus && focused
         assert selected(s) == [s.edit_path.clone()] && s.inspection.path == s.edit_path
+    }
+}
+
+/// Presses the button at a point of the file area, and does what that asks for.
+priv fn press_at(mut s: State, x: f32, y: f32, right: bool, clicks: u32) {
+    let e = ui.InputEvent { kind: .Down { button: if right { .Right } else { .Left }, clicks }, x, y, rect: ui.Rect.new(0.0, 0.0, 900.0, 600.0), mods: ui.Mods {}, time_ns: 0 }
+    if list_input(s, e) is .Send(msg) { change(mut s, msg) }
+}
+
+test "an item inside a branch of Veins never stands for the whole folder" {
+    let s = garden()
+    // The folders are the largest here, so there is something inside the branches.
+    for i in 0..20u64 { s.items[i].bytes = 100_000 + i }
+    let deep: u64 = 0
+    for n in nodes(limbs(s), s, 900.0, 600.0) {
+        let .Some(hit) = node_at(s, n.x, n.y, 900.0, 600.0) else { continue }
+        for right in [false, true] {
+            // Something else is selected first.
+            pick(mut s, 30, false, false)
+            press_at(mut s, n.x, n.y, right, 1)
+            let picked = selected(s)
+            if hit.level == 1 { assert picked == [hit.path.clone()] }
+            else { deep += 1; assert picked.is_empty() }
+            // Nor can it be dragged.
+            change(mut s, .Drag { x: n.x + 60.0, y: n.y })
+            assert s.lift == (if hit.level == 1 && !right { [hit.path.clone()] } else { Vec.new() })
+            change(mut s, .Release)
+            change(mut s, .DragEnd)
+            s.menu = false
+        }
+    }
+    assert deep > 20
+}
+
+test "the menu over something inside a branch of Veins is only about that" {
+    for folder in [true, false] {
+        let s = garden()
+        for i in 0..20u64 { s.items[i].bytes = 100_000 + i }
+        let at: Option<Node> = for n in nodes(limbs(s), s, 900.0, 600.0) {
+            if n.level > 1 && n.folder == folder { if node_at(s, n.x, n.y, 900.0, 600.0) is .Some(hit) { if hit.path == n.path { break .Some(n.clone()) } } }
+        } else { .None }
+        let .Some(n) = at else { assert false; return }
+        press_at(mut s, n.x, n.y, true, 1)
+        assert s.menu && s.picks == 0 && s.menu_rows.len() == (if folder { 2 } else { 1 })
+        let aim = s.menu_aim
+        if folder {
+            let name = row_id(s, s.menu_rows[0])
+            assert s.menu_rows[0].title == "Open" && menu_choice(mut s, name, aim) is .Some(m) && m is .Go(p) && p == n.path
+        }
+        let last = s.menu_rows.len() - 1
+        let name = row_id(s, s.menu_rows[last])
+        let .Some(show) = menu_choice(mut s, name, aim) else { assert false; return }
+        change(mut s, move show)
+        assert s.going.path == folder_of(n.path) && s.want == [leaf(n.path)]
     }
 }

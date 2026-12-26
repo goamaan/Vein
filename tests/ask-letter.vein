@@ -1,0 +1,23 @@
+# A file leaves ⌘K while its name is being typed. The next letter puts Move to Trash first, and Return asks once more.
+file alpha.txt a
+file move.txt m
+settle
+key End
+expect selected move.txt
+stall .
+key Delete c
+frames 20
+expect absent move.txt
+key Home
+expect selected alpha.txt
+key k c
+type mov
+frames 20
+expect shows move.txt
+release .
+frames 3
+type e
+key Enter
+settle
+expect file alpha.txt a
+expect says The list changed just then. Press Return again to do this.

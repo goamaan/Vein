@@ -1,0 +1,54 @@
+namespace vein
+
+test "disposable experiments export a commit and remove only their own files" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-experiment-test")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let repo = "$root/project"
+        std.sys.Fs.make_dir_all("$repo/sub")?
+        std.sys.Fs.make_dir_all("$root/temp space")?
+        std.sys.write_text("$repo/sub/run.sh", std.sys.Fs.read_text("scripts/experiment.sh")?)?
+        std.sys.write_text("$repo/tracked", "original")?
+        let _ = ci_git(repo, ["init", "-q"])?
+        let _ = ci_git(repo, ["add", "."])?
+        let _ = ci_git(repo, ["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture"])?
+        let head = ci_git(repo, ["rev-parse", "HEAD"])?
+        std.sys.write_text("$repo/tracked", "edited")?
+        std.sys.write_text("$repo/local", "outside")?
+        let before = ci_git(repo, ["status", "--porcelain"])?
+        let probe = r#"set -eu
+test "$1" = "two words"
+test "$(cat tracked)" = original
+test ! -e local
+test ! -e .git
+test -z "${BLOOD_DB-}"
+if git rev-parse --git-dir 2>/dev/null; then exit 23; fi
+echo changed >tracked
+mkdir locked
+echo data >locked/object
+chmod 000 locked
+echo temp >"$TMPDIR/file"
+echo ran
+exit "$2""#
+        // Deliver a second termination request exactly as cleanup begins.
+        let interrupt = r#"rm() { kill -TERM "$$"; command rm "$@"; }; source run.sh"#
+        for status in [0u64, 37, 99] {
+            let rev = if status == 99 { "--help" } else { head.clone() }
+            let cmd = ci_command("$repo/sub", "/bin/bash", ["-c", interrupt.clone(), "fixture", move rev, "/bin/bash", "-c", probe.clone(), "probe", "two words", "$status"])
+            cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=$root", "TMPDIR=$root/temp space", "GIT_CONFIG_NOSYSTEM=1", "BLOOD_DB=$root/store"])
+            let result = std.sys.Process.run_status(cmd)?
+            if status == 99 {
+                assert !(result.status is .Code { code: 0 }) && result.stdout.is_empty()
+            } else {
+                assert result.status is .Code { code } && code.to_u64() == status
+                assert result.stdout.trim() == "ran" && result.stderr.contains(head)
+            }
+            assert std.sys.Fs.list("$root/temp space")?.is_empty()
+            assert std.sys.Fs.read_text("$repo/tracked")? == "edited"
+            assert std.sys.Fs.read_text("$repo/local")? == "outside"
+            assert ci_git(repo, ["status", "--porcelain"])? == before
+            assert ci_git(repo, ["rev-parse", "HEAD"])? == head
+        }
+    }
+}

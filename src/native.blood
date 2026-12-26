@@ -178,7 +178,7 @@ priv fn window_view(host: u64) -> Option<Obj> needs { Mac } {
     .None
 }
 
-/// The size of the window's contents, in points.
+/// The size of the window's contents, in points. The toolkit would divide this by its own scale, which Vein leaves at 1.
 priv fn window_size(host: u64) -> (f32, f32) needs { Mac } {
     let pool = Mac.pool_push()
     defer Mac.pool_pop(pool)

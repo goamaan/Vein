@@ -545,7 +545,7 @@ priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
 
 /// When to ask macOS for the size of the window, which can change without the pointer coming over the list to say so:
 /// every second, and before anything that scrolls to a row.
-priv fn sizes_up(msg: Msg) -> bool { msg is .Start || msg is .Tick || msg is .Area { .. } || msg is .Move { .. } || msg is .Edge { .. } || msg is .Type { .. } }
+priv fn sizes_up(msg: Msg) -> bool { msg is .Start || msg is .Tick || msg is .Area { .. } || msg is .Move { .. } || msg is .Edge { .. } || msg is .Type { .. } || msg is .View(_) }
 
 /// Gives the list the size it has in the window.
 priv fn fit_list(mut s: State) {

@@ -224,3 +224,11 @@ key Home
 size 1400 1000
 move 600 500
 expect fitted
+# Another view, too.
+size 1120 720
+frames 80
+type p160
+expect selected p160.png
+size 1120 360
+key 1 co
+expect in-view

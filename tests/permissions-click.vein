@@ -1,0 +1,37 @@
+file note.txt original
+mode note.txt 644
+settle
+key Home
+# The command appears under the pointer. Click to highlight, then open with Return.
+stall .
+key r c
+key k c
+type Edit Permissions
+frames 8
+move 560 173
+release .
+settle
+expect shows Edit Permissions…
+down 560 173
+up 560 173
+frames 1
+expect shows Edit Permissions…
+key Enter
+# The double-click timer expires while the permission sheet is still open.
+frames 40
+expect shows Permissions for “note.txt”
+key Esc
+settle
+# The next settled command must respond to a single click.
+key k c
+type Edit Permissions
+settle
+expect shows Edit Permissions…
+down 560 173
+up 560 173
+settle
+expect shows Permissions for “note.txt”
+expect permission-focus Owner Write
+key Esc
+settle
+expect mode note.txt 644

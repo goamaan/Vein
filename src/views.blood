@@ -7,22 +7,22 @@ priv fn pictured(e: Entry, large: bool) -> bool { !e.folder && e.kind != "Link" 
 priv fn picture_key(dir: str, e: Entry, large: bool) -> str { "${if large { "L" } else { "S" }}${e.identity}:${e.modified}:${std.path.join(dir, e.name)}" }
 
 /// A preview scaled to fit, or the item's symbol until one is ready.
-priv fn picture(s: State, mut v: ui.View<Msg>, e: Entry, w: f32, h: f32, large: bool, mark: f32, on: bool) {
+priv fn picture(s: State, mut v: ui.View<Msg>, e: Entry, w: f32, h: f32, large: bool, mark: f32, on: bool, cut: bool, glow: f32) {
     v.col("picture", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center }) { mut v =>
         let pic: Option<Pic> = if pictured(e, large) { s.pics.lookup(picture_key(s.path, e, large)) } else { .None }
         if pic is .Some(p) {
             if p.image != 0 {
                 let k = std.num.min(std.num.min(w / p.w, h / p.h), 1.0)
-                v.image_styled("image", ui.Size { w: p.w * k, h: p.h * k }, ui.ImageId { raw: p.image }, v.style(ui.Style { radius: 4.0, fade_enter: true, transition: .Curve(ui.motion.SWIFT.enter) }))
+                v.image_styled("image", ui.Size { w: p.w * k, h: p.h * k }, ui.ImageId { raw: p.image }, v.style(ui.Style { radius: 4.0, opacity: if cut { 0.4 } else { 1.0 }, fade_enter: true, transition: .Curve(ui.motion.SWIFT.enter) }))
                 return
             }
         }
-        v.system_symbol("icon", icon_of(e.kind), mark + 8.0, mark, 1, .Color { color: rgb(if e.folder { RED } else if on { 0xd9cccd } else { 0x857b7c }) })
+        v.system_symbol("icon", icon_of(e.kind), mark + 8.0, mark, 1, .Color { color: on_glow(if cut { FILE_CUT } else if e.folder { RED } else if on { 0xd9cccd } else { FILE }, glow) })
     }
 }
 
-priv fn centred(mut v: ui.View<Msg>, color: u32, size: f32) -> ui.StyleId {
-    v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_REGULAR), color: .Some(rgb(color)), text_align: .Some(.Center) })
+priv fn centred(mut v: ui.View<Msg>, color: u32, size: f32, glow: f32) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_REGULAR), color: .Some(on_glow(color, glow)), text_align: .Some(.Center) })
 }
 
 /// Splits a name over two lines, at a space when there is one, and shortens the second.
@@ -50,7 +50,8 @@ priv fn grid(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32) {
     let plain = v.style(ui.Style { radius: 9.0 })
     let warm = v.style(ui.Style { radius: 9.0, bg: .Some(rgb(HOVER)) })
     let picked = v.style(ui.Style { radius: 9.0, bg: .Some(rgb(PICKED)) })
-    let bright = v.style(ui.Style { radius: 9.0, bg: .Some(arrival(s, mut v)) })
+    let glow = arrival(s, mut v)
+    let bright = v.style(ui.Style { radius: 9.0, bg: .Some(glowing(glow)) })
     let target = v.style(ui.Style { radius: 9.0, bg: .Some(rgb(PICKED_SIDE)), border: .Some(rgb(RED)), border_w: 1.0 })
     let name_font = ui.Font.sized(DETAIL, ui.FACE_REGULAR)
     v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
@@ -63,17 +64,18 @@ priv fn grid(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32) {
                     let e = s.items[i]
                     let on = s.picked[i]
                     let dim = s.cut && s.cut_ids.contains(e.identity)
+                    let warm_at: f32 = if on && glow > 0.0 && s.fresh.contains(e.name) { glow } else { 0.0 }
                     let look = if on && s.fresh.contains(e.name) { bright } else if on { picked } else if s.hover == r { if s.dropping && e.folder { target } else { warm } } else { plain }
                     v.col_ix(r, ui.Box { w: .Fixed(cell_w(width)), h: .Fixed(CELL_H), align: .Center, pad: ui.Insets.all(4.0) }) { mut v =>
                         v.col("cell", ui.Box { h: .Fixed(CELL_H - 8.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 8.0), style: look }) { mut v =>
-                            v.col("dim", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { opacity: if dim { 0.4 } else { 1.0 } }) }) { mut v => picture(s, mut v, e, 108.0, 72.0, false, if e.folder { 46.0 } else { 38.0 }, on) }
+                            picture(s, mut v, e, 108.0, 72.0, false, if e.folder { 46.0 } else { 38.0 }, on, dim, warm_at)
                             if s.renaming && is_edited(s, r) { v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c)) }
                             else {
                                 let (one, two) = two_lines(mut v, display_name(leaf(e.name)), cell_w(width) - 26.0, name_font)
-                                let look = centred(mut v, if on { 0xffffff } else { INK }, DETAIL)
+                                let look = centred(mut v, if dim { if on { 0xdcc6c9 } else { FAINT } } else if on { 0xffffff } else { INK }, DETAIL, warm_at)
                                 v.text_box("name", one, .Fill, .Fixed(16.0), look)
                                 if !two.is_empty() { v.text_box("name-2", two, .Fill, .Fixed(16.0), look) }
-                                v.text_box("size", if e.bytes == UNKNOWN { e.kind.clone() } else { size_text(e.bytes) }, .Fill, .Fixed(14.0), centred(mut v, if on { 0xdcc6c9 } else { FAINT }, CAPTION))
+                                v.text_box("size", if e.bytes == UNKNOWN { e.kind.clone() } else { size_text(e.bytes) }, .Fill, .Fixed(14.0), centred(mut v, if on { 0xdcc6c9 } else { FAINT }, CAPTION, warm_at))
                             }
                         }
                         v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), e.name)
@@ -151,7 +153,7 @@ priv fn details(s: State, mut v: ui.View<Msg>) {
             let one = s.rows[chosen(s)]
             let e = s.items[one]
             let height = std.num.clamp(v.vp().h - 410.0, 64.0, 168.0)
-            v.col("preview", ui.Box { h: .Fixed(height) }) { mut v => picture(s, mut v, e, INFO - 32.0, height, true, std.num.min(height - 14.0, 56.0), false) }
+            v.col("preview", ui.Box { h: .Fixed(height) }) { mut v => picture(s, mut v, e, INFO - 32.0, height, true, std.num.min(height - 14.0, 56.0), false, false, 0.0) }
             v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
             v.text_box("title", fit(mut v, display_name(leaf(e.name)), INFO - 32.0, title), .Fill, .Fixed(20.0), ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
             v.spacer("gap2", .Fixed(1.0), .Fixed(4.0))
@@ -184,7 +186,7 @@ priv fn details(s: State, mut v: ui.View<Msg>) {
             if s.items[i].bytes != UNKNOWN { total += s.items[i].bytes }
         }
         let n = if s.picks > 0 { s.picks } else { s.rows.len() }
-        v.col("picture", ui.Box { h: .Fixed(120.0), align: .Center, justify: .Center }) { mut v => v.system_symbol("icon", if s.picks > 0 { "square.on.square" } else { "folder.fill" }, 64.0, 52.0, 1, .Color { color: rgb(if s.picks > 0 { 0x857b7c } else { RED }) }) }
+        v.col("picture", ui.Box { h: .Fixed(120.0), align: .Center, justify: .Center }) { mut v => v.system_symbol("icon", if s.picks > 0 { "square.on.square" } else { "folder.fill" }, 64.0, 52.0, 1, .Color { color: rgb(if s.picks > 0 { FILE } else { RED }) }) }
         v.text_box("title", if s.picks > 0 { "${grouped(n)} selected" } else { fit(mut v, display_name(title_of(s, s.path)), INFO - 32.0, title) }, .Fill, .Fixed(20.0), ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
         v.spacer("gap2", .Fixed(1.0), .Fixed(4.0))
         // Nothing is known about a folder that can't be read, so don't say it holds nothing.

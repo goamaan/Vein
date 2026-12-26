@@ -606,6 +606,9 @@ priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
     for e in mut s.items { if e.folder && !e.found { if sizes.lookup(e.name) is .Some(n) { e.bytes = n } } }
 }
 
+/// Gives the list the size it has in the window, and keeps it from ending up past its end.
+priv fn keep_fitted(mut s: State) { if s.window_w > 0.0 && s.window_h > 0.0 { let top = s.top; scroll(mut s, top) } }
+
 priv fn overlay_open(s: State) -> bool {
     s.finder || s.preferences || s.many || !s.tangles.is_empty() || !s.doomed.is_empty()
 }
@@ -637,6 +640,14 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     let find = msg is .Find
     let number = msg is .ManyNumber(_) || msg is .ManyAdd
     let quiet = passes_by(msg)
+    // The window can change size without the pointer coming over the list to say so. Asking is quick, so it is done
+    // every time: any message may scroll, focus or count by what fits. No answer leaves the last one standing.
+    if s.host != 0 {
+        let (w, h) = window_size(s.host)
+        if w > 0.0 && h > 0.0 { s.window_w = w; s.window_h = h }
+    }
+    // The list on screen never shows more than its end, so what is done here starts from there too.
+    keep_fitted(mut s)
     match move msg {
         .Start => {
             clock(mut s)
@@ -717,6 +728,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     if s.save { s.save = false; s.outbox.push(.Save { text: std.json.encode(settings_of(s)) }) }
     if s.peek && s.picks != 1 { s.peek = false }
     inspect(mut s)
+    keep_fitted(mut s)
     // A late folder listing can start a rename under an open sheet.
     // Keep the request pending until the overlay gives the keyboard back.
     if resume_rename(s) {

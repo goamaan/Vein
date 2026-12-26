@@ -108,9 +108,9 @@ priv fn toggle_split(mut s: State) {
     s.page = std.num.max(s.page - HEAD, 0.0)
     s.previous_view = s.view.clone()
     s.view = "List"
-    if s.picks > 0 { show_row(mut s, s.cursor) }
     let path = favorite_target(s)
     s.other = Pane { path, sort: s.sort.clone(), down: s.down }
+    if s.picks > 0 { show_row(mut s, s.cursor) }
     refresh_other(mut s)
 }
 

@@ -9,8 +9,12 @@ priv const HOVER: u32 = 0x201d1e
 priv const LINE: u32 = 0x2b2728
 priv const INK: u32 = 0xf3efef
 priv const SOFT: u32 = 0xaaa2a3
-// The quietest text, and still 4.5:1 on every surface. A replay of the whole window checks this.
+// The quietest text, and still 4.5:1 on the surfaces above except LINE. Not for text on a red or picked background.
+// A replay of the whole window checks this.
 priv const FAINT: u32 = 0x948c8d
+// Symbols of files, and the darker one they take once cut.
+priv const FILE: u32 = 0x978e8f
+priv const FILE_CUT: u32 = 0x857b7c
 priv const RED: u32 = 0xec2f45
 priv const RED_FILL: u32 = 0xcf2139
 priv const RED_TEXT: u32 = 0xff7484

@@ -17,7 +17,7 @@ priv fn picture(s: State, mut v: ui.View<Msg>, e: Entry, w: f32, h: f32, large: 
                 return
             }
         }
-        v.system_symbol("icon", icon_of(e.kind), mark + 8.0, mark, 1, .Color { color: on_glow(if cut { FAINT } else if e.folder { RED } else if on { 0xd9cccd } else { 0x857b7c }, glow) })
+        v.system_symbol("icon", icon_of(e.kind), mark + 8.0, mark, 1, .Color { color: on_glow(if cut { FILE_CUT } else if e.folder { RED } else if on { 0xd9cccd } else { FILE }, glow) })
     }
 }
 

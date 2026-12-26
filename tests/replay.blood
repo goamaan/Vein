@@ -151,6 +151,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "says" => assert s.toast == line[12..]
                 "quit" => assert scene.quit
                 "view" => assert s.view == p[2]
+                "hovering" => assert s.hover != UNKNOWN
                 "cut" => assert s.cut && s.picks == (std.num.parse_u64(p[2]) ?? UNKNOWN)
                 "shows" => stop_at(shows(scene, line[13..]))
                 "rows" => assert "${s.rows.len()}" == p[2]

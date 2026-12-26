@@ -245,7 +245,7 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
     let look = if new { looks[7] } else if on { looks[2 + (if above { 1 } else { 0 }) + (if below { 2 } else { 0 })] } else if s.hover == r { looks[if s.dropping && e.folder { 6 } else { 1 }] } else { looks[0] }
     v.row_ix(r, ui.Box { h: .Fixed(ROW), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
         v.row("cell", ui.Box { h: .Fixed(ROW), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
-            v.system_symbol("icon", icon_of(e.kind), 20.0, 14.0, 1, .Color { color: on_glow(if dim { FAINT } else if e.folder { RED } else if on { 0xd9cccd } else { 0x978e8f }, warm) })
+            v.system_symbol("icon", icon_of(e.kind), 20.0, 14.0, 1, .Color { color: on_glow(if dim { FILE_CUT } else if e.folder { RED } else if on { 0xd9cccd } else { FILE }, warm) })
             let second = if warm > 0.0 { v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(on_glow(0xdcc6c9, warm)) }) } else if on { date_on } else { date }
             if s.renaming && is_edited(s, r) {
                 v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c))

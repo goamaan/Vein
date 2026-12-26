@@ -293,7 +293,7 @@ priv struct State {
 
 priv enum Msg {
     Split, CancelOther, RetryOther, OtherPrivacy, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
-    EditPermissions, FocusPermission(u64), TogglePermission(u64), ApplyPermissions
+    EditPermissions, FocusPermission { serial: u64, waiting: bool }, TogglePermission(u64), ApplyPermissions
     Preferences, Option { key: str, value: str }, Tags, Tag(str), Duplicates, ShowDuplicates, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }

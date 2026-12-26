@@ -193,7 +193,7 @@ priv fn editing_access(s: State) -> bool { !s.permissions.path.is_empty() }
 
 priv fn permission_message(msg: Msg) -> bool {
     match msg {
-        .FocusPermission(_) | .TogglePermission(_) | .ApplyPermissions | .Escape | .Poll | .Tick | .Area { .. } |
+        .FocusPermission { .. } | .TogglePermission(_) | .ApplyPermissions | .Escape | .Poll | .Tick | .Area { .. } |
         .Slow(_) | .OtherLoading(_) | .Dismiss(_) | .Rested(_) | .Faded | .Splashed(_) | .Bloomed | .DragEnd | .DragOut => true
         _ => false
     }

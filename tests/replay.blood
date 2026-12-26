@@ -27,7 +27,10 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
     grower(on.grow, on.replies, s.meter, true)
     while on.info.len() > 0 {
         let .Ok(job) = on.info.try_recv() else { break }
-        if job is .ReadAccess { path, .. } { assert path.starts_with("${s.home}/") }
+        if job is .ReadAccess { path, .. } {
+            assert path.starts_with("${s.home}/")
+            if path == stall { assert on.info.try_send(move job).is_ok(); break }
+        }
         if inspection_reply(job) is .Some(reply) { assert on.replies.try_send(move reply).is_ok() }
     }
     blank_thumbs(on.paint, on.replies)
@@ -193,7 +196,8 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "peek" => assert s.peek && s.page_lines[0] == p[2]
                 "clash" => assert !s.tangles.is_empty()
                 "permission-focus" => {
-                    let control = ui.key("vein").child("permissions").child("frame").child("card").child("grid").child(p[2]).child(p[3])
+                    let card = ui.key("vein").child("permissions").child("frame").child("card")
+                    let control = if p[2] == "close" { card.child("close") } else { card.child("grid").child(p[2]).child(p[3]) }
                     assert scene.rect_of(control).is_some()
                     assert scene.focused() == control
                 }

@@ -10,9 +10,15 @@ key i c
 settle
 expect shows POSIX permissions
 expect shows Edit…
+stall demo.txt
 down 1085 445
 up 1085 445
+frames 20
+expect shows Reading permissions…
+expect permission-focus close
+release demo.txt
 settle
+frames 1
 expect shows Permissions for “demo.txt”
 expect shows Execute
 expect permission-focus Owner Write
@@ -109,6 +115,7 @@ key Enter
 settle
 expect shows Vein needs owner access to undo a change.
 expect shows Close
+expect permission-focus close
 key Enter
 settle
 expect mode Reports 600

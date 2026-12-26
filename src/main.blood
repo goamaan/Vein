@@ -611,9 +611,11 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             }
         }
         .Find => {}
-        .FocusPermission(serial) => {
-            if editing_access(s) && s.permissions.serial == serial {
-                cmds.focus(ui.key("vein").child("permissions").child("frame").child("card").child("grid").child("Owner").child("Write"))
+        .FocusPermission { serial, waiting } => {
+            if editing_access(s) && s.permissions.serial == serial && s.permissions.waiting == waiting {
+                let card = ui.key("vein").child("permissions").child("frame").child("card")
+                if s.permissions.waiting || !s.permissions.problem.is_empty() { cmds.focus(card.child("close")) }
+                else { cmds.focus(card.child("grid").child("Owner").child("Write")) }
             }
         }
         .TabClose(i) => if s.tabs.len() > 1 { change(mut s, .TabClose(i)) } else if close_window(mut s) { cmds.quit() }
@@ -686,9 +688,9 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             _ => on.help.try_send(job.clone())
         }
     }
-    if reading_access && editing_access(s) && !s.permissions.waiting && s.permissions.problem.is_empty() {
-        // The inspector reply replaces the loading row. Focus only after the grid exists.
-        cmds.after(std.time.millis(1), .FocusPermission(s.permissions.serial))
+    if editing_access(s) && reading_access != s.permissions.waiting {
+        // Focus the visible control after the loading row or its replacement renders.
+        cmds.after(std.time.millis(if s.permissions.waiting { 32 } else { 1 }), .FocusPermission { serial: s.permissions.serial, waiting: s.permissions.waiting })
     }
     if s.renaming && s.edit_focus && !s.preferences && !editing_access(s) { cmds.focus(rename_id(s)); s.edit_focus = false; s.refocus = false }
     if s.finder && !old_scope { cmds.focus(ask_id()) }

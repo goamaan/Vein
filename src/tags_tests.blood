@@ -253,3 +253,16 @@ test "the tag picker keeps focus between result batches until its exact target r
         if returns { assert tag_target_selected(s) && s.ask == "Review" }
     }
 }
+
+test "opening Tags replaces Open With and ignores its late application list" {
+    let s = sample(1)
+    pick(mut s, 1, false, false)
+    choose_app(mut s)
+    let serial = s.picker.serial
+    assert !s.picker.files.is_empty()
+    show_tags(mut s)
+    hear(mut s, .Handlers { serial, apps: Applications { paths: ["/demo/Editor.app"] } })
+    assert s.picker.files.is_empty() && s.picker.apps.paths.is_empty() && !s.picker.waiting
+    let text = words(drawn(s, 480.0, 320.0))
+    assert text.contains("Tags for file 0.txt") && !text.contains("Open file 0.txt with")
+}

@@ -31,6 +31,8 @@ priv shareable extern service Mac {
     @objc_class("NSURL") fn url_class() -> Obj
     @objc_class("NSDraggingItem") fn item_class() -> Obj
     @objc_class("NSWorkspace") fn space_class() -> Obj
+    @objc_class("NSEvent") fn event_class() -> Obj
+    @objc("doubleClickInterval") fn double_click(c: Obj) -> f64
     @objc("sharedApplication") fn app(c: Obj) -> Obj
     @objc("windows") fn windows(a: Obj) -> Obj
     @objc("currentEvent") fn event(a: Obj) -> Option<Obj>

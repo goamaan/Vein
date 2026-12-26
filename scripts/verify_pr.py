@@ -22,16 +22,22 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
+def github(path):
+    return json.loads(subprocess.check_output(
+        ["gh", "api", "--hostname", "github.com", f"repos/{REPO}/{path}"]))
+
+
 def snapshot(number):
-    pr = json.loads(subprocess.check_output(
-        ["gh", "api", "--hostname", "github.com", f"repos/{REPO}/pulls/{number}"]))
+    pr = github(f"pulls/{number}")
     require(pr["state"] == "open" and pr["number"] == number and pr["base"]["ref"] == "main",
             "Expected an open Vein PR into main")
     require(pr["base"]["repo"]["id"] == REPO_ID and pr["head"]["repo"]["id"] == REPO_ID,
             "Never run fork code on the local Mac")
     require(git("branch", "--show-current") == pr["head"]["ref"], "Switch to the PR branch")
     require(not git("status", "--porcelain"), "Commit or set aside local changes first")
-    base, remote = pr["base"]["sha"], pr["head"]["sha"]
+    # PR metadata can retain the base SHA from the last push.
+    base = github("git/ref/heads/main")["object"]["sha"]
+    remote = pr["head"]["sha"]
     head = git("rev-parse", "HEAD")
     for ancestor in (base, remote):
         require(subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, head]).returncode == 0,

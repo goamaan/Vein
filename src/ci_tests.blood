@@ -240,3 +240,46 @@ for fault in ('ok', 'build', 'base', 'remote', 'head', 'tree'):
         let _ = std.sys.Process.run(ci_command(root, "/usr/bin/python3", ["-c", probe]))?
     }
 }
+
+test "local verification uses live main even when the PR reports an old base" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-live-main")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let _ = ci_git(root, ["init", "-q", "-b", "topic"])?
+        let _ = ci_git(root, ["config", "user.name", "Fixture"])?
+        let _ = ci_git(root, ["config", "user.email", "test@example.invalid"])?
+        std.sys.write_text("$root/verify_pr.py", std.sys.Fs.read_text("scripts/verify_pr.py")?)?
+        let _ = ci_git(root, ["add", "verify_pr.py"])?
+        let commits: Vec<str> = []
+        for name in ["stale", "current", "head", "ahead"] {
+            let _ = ci_git(root, ["commit", "--allow-empty", "-qm", name.clone()])?
+            commits.push(ci_git(root, ["rev-parse", "HEAD"])?)
+        }
+        let _ = ci_git(root, ["reset", "--quiet", commits[2].clone()])?
+        let probe = r#"import sys, verify_pr as v
+stale, current, head, ahead = sys.argv[1:]
+repo = dict(id=v.REPO_ID)
+pr = dict(number=3, state='open', base=dict(ref='main', sha=stale, repo=repo),
+          head=dict(ref='topic', sha=stale, repo=repo))
+refs = iter([current, head, ahead])
+def github(path):
+    if path == 'pulls/3':
+        return pr
+    assert path == 'git/ref/heads/main'
+    return dict(object=dict(sha=next(refs)))
+v.github = github
+before = v.snapshot(3)
+assert before[:3] == (current, stale, head)
+assert v.snapshot(3) != before
+try:
+    v.snapshot(3)
+except SystemExit as e:
+    assert 'integrate main' in str(e)
+else:
+    raise AssertionError('accepted a branch behind main')"#
+        let args: Vec<str> = ["-B", "-c", probe]
+        for sha in commits { args.push(sha.clone()) }
+        let _ = std.sys.Process.run(ci_command(root, "/usr/bin/python3", move args))?
+    }
+}

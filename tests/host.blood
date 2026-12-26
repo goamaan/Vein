@@ -1,0 +1,98 @@
+namespace vein
+
+// Methods on the process-local headless host. Nothing is sent to other applications.
+@c_fn("vein_probe_point") pub fn probe_point(_view: Obj, _cmd: Obj) -> Dot { Dot { x: 40.0, y: 80.0 } }
+@c_fn("vein_probe_source") pub fn probe_source(_view: Obj, _cmd: Obj) -> Option<Obj> { .None }
+@c_fn("vein_probe_allowed") pub fn probe_allowed(_view: Obj, _cmd: Obj) -> u64 { 1 }
+
+priv extern service Probe {
+    @c_symbol("vein_probe_point") fn point() -> std.ffi.CFn<fn(Obj, Obj) -> Dot>
+    @c_symbol("vein_probe_source") fn source() -> std.ffi.CFn<fn(Obj, Obj) -> Option<Obj>>
+    @c_symbol("vein_probe_allowed") fn allowed() -> std.ffi.CFn<fn(Obj, Obj) -> u64>
+    fn add_point(cls: Obj, sel: Obj, imp: std.ffi.CFn<fn(Obj, Obj) -> Dot>, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    fn add_source(cls: Obj, sel: Obj, imp: std.ffi.CFn<fn(Obj, Obj) -> Option<Obj>>, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    fn add_allowed(cls: Obj, sel: Obj, imp: std.ffi.CFn<fn(Obj, Obj) -> u64>, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    @objc("initWithFrame:") fn init(view: Obj, move frame: Area) -> Obj
+    @objc("setShellHandle:") fn set_host(view: Obj, host: u64)
+    @objc("draggingExited:") fn left(view: Obj, info: Option<Obj>)
+    @objc("draggingSession:endedAtPoint:operation:") fn end(view: Obj, session: Option<Obj>, move at: Dot, op: u64)
+    @objc("rightMouseDown:") fn down(view: Obj, event: Option<Obj>)
+    @objc("rightMouseUp:") fn up(view: Obj, event: Option<Obj>)
+    @objc("draggingEntered:") fn entered(view: Obj, info: Option<Obj>) -> u64
+    @objc("performDragOperation:") fn drop(view: Obj, info: Option<Obj>) -> u64
+    @objc("draggingSession:sourceOperationMaskForDraggingContext:") fn mask(view: Obj, session: Option<Obj>, context: i64) -> u64
+}
+
+// A view reading the viewport (including Vein's browser) forces a normal
+// resize event. A fill-only view exercises the synchronous callback itself.
+priv fn fill_view(_state: State, mut v: ui.View<Msg>) {
+    v.col("fill", ui.Box { h: .Fill }) { mut v => v.space() }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let .Ok(tmp) = try std.r#test.TempDir.with_prefix("vein-callback") else { return 1 }
+    defer tmp.close_quiet()
+    let path = std.sys.Fs.resolve(tmp.path()) ?? ""
+    assert !path.is_empty()
+    assert (try std.sys.Fs.make_dir_all("$path/A")).is_ok()
+    assert (try std.sys.write_text("$path/A/a", "abc")).is_ok()
+    assert (try std.sys.write_text("$path/A/b", "defg")).is_ok()
+    provide { Darwin } {
+        let m = Darwin.blank(8, 8)
+        defer Darwin.give_up(m)
+        assert duplicate("$path/A", "$path/B", m, Darwin.copy_step_cb())
+        assert gauge(m, GAUGE_ITEMS) == 2 && gauge(m, GAUGE_DONE) == 7
+    }
+    std.sys.Stdio.eprintln("copy callback passed")
+    provide { Mac, Probe, ui.WindowHost } {
+        let window = ui.Window.open(480.0, 320.0, "Probe", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+        assert window.is_open()
+        defer window.close()
+        let scene = ui.Scene.new<Msg>(480.0, 320.0)
+        let state = State { home: path.clone() }
+        let frame = scene.step_host_with(state, mut window, fill_view)
+        let _ = window.present_offscreen(mut scene, frame, true)
+        let empty = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
+        let inbox: Vec<ui.engine.HostEvent> = Vec.filled(16, empty)
+        assert window.post_event(ui.engine.EV_RESIZE, 0, 880 * 16, 610 * 16)
+        let got = window.poll_window(0, mut inbox.items.slice_mut(0, 16), mut scene, ui.OutlineText {})
+        assert got == 0
+        assert scene.rect_of(ui.key("fill")) is .Some(r) && r.w == 880.0 && r.h == 610.0
+        std.sys.Stdio.eprintln("live resize callback passed")
+        let .Some(cls) = Mac.find_class(c"UiMetalView") else { return 2 }
+        assert Mac.add_event(cls, Mac.sel(c"rightMouseDown:"), Mac.right_down_cb(), c"v@:@") != 0
+        assert Mac.add_event(cls, Mac.sel(c"rightMouseUp:"), Mac.right_up_cb(), c"v@:@") != 0
+        assert Mac.add_answer(cls, Mac.sel(c"draggingEntered:"), Mac.over_cb(), c"Q@:@") != 0
+        assert Mac.add_answer(cls, Mac.sel(c"performDragOperation:"), Mac.drop_cb(), c"B@:@") != 0
+        assert Mac.add_event(cls, Mac.sel(c"draggingExited:"), Mac.left_cb(), c"v@:@") != 0
+        assert Mac.add_mask(cls, Mac.sel(c"draggingSession:sourceOperationMaskForDraggingContext:"), Mac.mask_cb(), c"Q@:@q") != 0
+        assert Mac.add_end(cls, Mac.sel(c"draggingSession:endedAtPoint:operation:"), Mac.end_cb(), c"v@:@{CGPoint=dd}Q") != 0
+        let instance = Probe.init(Mac.alloc(cls), Area { x: 0.0, y: 0.0, w: 880.0, h: 610.0 })
+        Probe.set_host(instance, window.core.host_handle())
+        // Supply only the event fields Vein reads. No pasteboard or other app is involved.
+        assert Probe.add_point(cls, Mac.sel(c"locationInWindow"), Probe.point(), c"{CGPoint=dd}@:") != 0
+        assert Probe.add_point(cls, Mac.sel(c"draggingLocation"), Probe.point(), c"{CGPoint=dd}@:") != 0
+        assert Probe.add_source(cls, Mac.sel(c"draggingSource"), Probe.source(), c"@@:") != 0
+        assert Probe.add_allowed(cls, Mac.sel(c"draggingSourceOperationMask"), Probe.allowed(), c"Q@:") != 0
+        Probe.down(instance, .Some(instance))
+        Probe.up(instance, .Some(instance))
+        assert Probe.entered(instance, .Some(instance)) == 1
+        assert Probe.drop(instance, .Some(instance)) == 1
+        Probe.left(instance, .None)
+        Probe.end(instance, .None, Dot { x: 0.0, y: 0.0 }, 0)
+        let count = window.poll(0, mut inbox.items.slice_mut(0, 16))
+        assert count == 9
+        assert inbox[0].kind == 3 && inbox[0].a == 40 * 16
+        assert inbox[1].kind == 4 && inbox[1].mods == 0x10000
+        assert inbox[2].kind == 5 && inbox[2].mods == 0x10000
+        assert inbox[3].kind == 7 && inbox[3].a == KEY_DRAG_IN.to_i32()
+        assert inbox[4].kind == 3 && inbox[4].a == 40 * 16
+        assert inbox[5].kind == 7 && inbox[5].a == KEY_DROP_COPY.to_i32()
+        assert inbox[6].kind == 7 && inbox[6].a == KEY_DRAG_OUT.to_i32()
+        assert inbox[7].kind == 5 && inbox[7].a == -16
+        assert inbox[8].kind == 7 && inbox[8].a == KEY_DRAG_END.to_i32()
+        assert Probe.mask(instance, .None, 1) == 17 && Probe.mask(instance, .None, 0) == 1
+    }
+    std.sys.Stdio.eprintln("registered callbacks, synthetic right-click and drag-mask dispatch passed")
+    0
+}

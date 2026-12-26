@@ -1,5 +1,7 @@
 # What comes next
 
+With multiple items selected, F2 previews a batch rename. Use ⌘1 for Replace Text, ⌘2 for Add Text and ⌘3 for Name and Number. Add Text inserts a prefix or a suffix before the file extension. Numbering follows the visible order and accepts a starting number and a minimum width.
+
 Find Duplicates in ⌘K groups matching file contents in the current folder and below it. Press Return to reveal a match. Use Show Duplicates in ⌘K to reopen the last scan without reading the files again. Esc cancels a scan. It skips empty files, links, app bundles and cloud placeholders. It compares the data in each file, so tags and other metadata can differ. The scan reports limits and skipped items and never deletes anything.
 
 Use Tags in ⌘K or Get Info to add or remove a Finder tag on one item at a time. Select a tag in Get Info or search for `tag:Blue` or `tag:"Needs Review"` to find matching items. Tag changes support undo and redo. Editing requires a writable APFS or HFS volume and a regular file or folder with a stable identity. Vein leaves legacy Finder labels alone and refuses to remove a tag if its colour would remain as a legacy label.

@@ -1092,3 +1092,61 @@ test "palette keeps the first nine equally ranked commands in stable order" {
     assert shown.len() == 9
     for i in 0..shown.len() { assert shown[i].title == items[i].title }
 }
+
+test "batch rename adds both ends and numbers without truncating names or extensions" {
+    let s = sample(3)
+    s.items[0].name = "Folder.1"
+    s.items[1].name = ".hidden"
+    s.items[2].name = "Été.tar.gz"
+    change(mut s, .SelectAll)
+    change(mut s, .Rename)
+    change(mut s, .ManyAdd)
+    change(mut s, .ManyFind("New "))
+    change(mut s, .ManyTo("-A"))
+    let names = many_names(s)
+    assert names[0] == "New Folder.1-A" && names[1] == "New .hidden-A" && names[2] == "New Été.tar-A.gz"
+    change(mut s, .ManyNumber(true))
+    change(mut s, .ManyTo("Trip"))
+    change(mut s, .ManyStart("98"))
+    change(mut s, .ManyWidth("2"))
+    let numbered = many_names(s)
+    assert numbered[0] == "Trip 98" && numbered[2] == "Trip 100.gz"
+    change(mut s, .ManyWidth("4"))
+    assert many_names(s)[0] == "Trip 0098"
+    change(mut s, .ManyStart("18446744073709551616"))
+    change(mut s, .ManyGo)
+    assert s.many && s.outbox.is_empty()
+    change(mut s, .ManyStart("0"))
+    change(mut s, .ManyWidth("0"))
+    change(mut s, .ManyGo)
+    assert s.many && s.outbox.is_empty()
+}
+
+test "rename modes keep separate drafts and bad numbering leaves the originals visible" {
+    let s = sample(2)
+    change(mut s, .SelectAll)
+    change(mut s, .Rename)
+    change(mut s, .ManyFind("file"))
+    change(mut s, .ManyTo("Draft"))
+    change(mut s, .ManyAdd)
+    change(mut s, .ManyFind("Pre-"))
+    change(mut s, .ManyTo("-Post"))
+    change(mut s, .ManyNumber(true))
+    change(mut s, .ManyTo("Day"))
+    change(mut s, .ManyStart("1x"))
+    assert many_names(s)[1] == "file 0.txt"
+    assert words(drawn(s, 480.0, 320.0)).contains("Nothing changes yet")
+    change(mut s, .ManyStart("4"))
+    change(mut s, .ManyWidth("13"))
+    assert many_names(s)[1] == "file 0.txt"
+    change(mut s, .ManyWidth("2"))
+    change(mut s, .ManyNumber(false))
+    assert many_names(s)[1] == "Draft 0.txt"
+    change(mut s, .ManyAdd)
+    assert many_names(s)[1] == "Pre-file 0-Post.txt"
+    change(mut s, .ManyNumber(true))
+    assert many_names(s)[1] == "Day 05.txt"
+    change(mut s, .Escape)
+    change(mut s, .Rename)
+    assert s.many_prefix.is_empty() && s.many_base.is_empty() && s.many_find.is_empty()
+}

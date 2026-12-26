@@ -145,6 +145,23 @@ settle
 key F2
 settle
 expect shows Rename 7 items
+key 2 c
+settle
+expect shows Prefix
+expect shows Suffix
+type Copy-
+settle
+expect shows Rename 7
+key 3 c
+settle
+expect shows Start at
+expect shows Digits
+key Tab
+key a c
+type 1x
+settle
+expect shows Start at a number from 0 to 999,999,999.
+expect shows Nothing changes yet
 key Esc
 settle
 key End

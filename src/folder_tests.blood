@@ -1,0 +1,33 @@
+namespace vein
+
+test "sorting only reverses the primary key and keeps natural and literal ties" {
+    let entries = [
+        Entry { name: "file 02", search: "file 02", kind: "Text", bytes: 1, modified: 2 },
+        Entry { name: "File 2", search: "file 2", kind: "Text", bytes: 2, modified: 1 },
+        Entry { name: "file 2", search: "file 2", kind: "Text", bytes: 2, modified: 1 },
+        Entry { name: "file 10", search: "file 10", kind: "Image", bytes: 2, modified: 1 },
+        Entry { name: "folder", search: "folder", kind: "Folder", folder: true, bytes: UNKNOWN },
+        Entry { name: "empty", search: "empty", bytes: 0 }
+    ]
+    for key in ["Name", "Kind", "Size", "Date Modified", "other"] {
+        for down in [false, true] {
+            for a in entries {
+                for b in entries {
+                    let names = natural(a.search, b.search)
+                    let primary = match key {
+                        "Size" => (if a.bytes == UNKNOWN { 0 } else { a.bytes }).cmp(if b.bytes == UNKNOWN { 0 } else { b.bytes })
+                        "Date Modified" => a.modified.cmp(b.modified)
+                        "Kind" => std.text.cmp(a.kind, b.kind)
+                        _ => names
+                    }
+                    let expected = if key != "Size" && a.folder != b.folder {
+                        if a.folder { Ordering.Less } else { Ordering.Greater }
+                    } else {
+                        (if down { primary.reverse() } else { primary }).then(names).then(std.text.cmp(a.name, b.name))
+                    }
+                    assert compare(a, b, key, down) == expected
+                }
+            }
+        }
+    }
+}

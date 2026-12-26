@@ -304,10 +304,16 @@ priv fn compare(a: Entry, b: Entry, key: str, down: bool) -> Ordering {
         }
         "Date Modified" => a.modified.cmp(b.modified)
         "Kind" => std.text.cmp(a.kind, b.kind)
-        _ => natural(a.search, b.search)
+        _ => {
+            let names = natural(a.search, b.search)
+            if names is .Equal { return std.text.cmp(a.name, b.name) }
+            return if down { names.reverse() } else { names }
+        }
     }
-    let turned = if down { order.reverse() } else { order }
-    turned.then(natural(a.search, b.search)).then(std.text.cmp(a.name, b.name))
+    // Only the primary key follows the sort direction. Break ties in ascending order.
+    if !(order is .Equal) { return if down { order.reverse() } else { order } }
+    let names = natural(a.search, b.search)
+    if names is .Equal { std.text.cmp(a.name, b.name) } else { names }
 }
 
 priv const SEEK_LIMIT: u64 = 1000

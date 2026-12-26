@@ -1,0 +1,34 @@
+# A regular refresh keeps both the selection and its scroll position.
+file a.txt a
+file b.txt b
+file c.txt c
+file d.txt d
+file e.txt e
+file f.txt f
+file g.txt g
+file h.txt h
+file i.txt i
+file j.txt j
+file k.txt k
+file l.txt l
+size 480 320
+settle
+key Home
+key Down
+key Down
+key Down
+expect selected d.txt
+wheel 350 180 56
+settle
+expect scroll 56
+stall .
+key r c
+frames 30
+expect opening
+expect scroll 56
+expect selected d.txt
+release .
+settle
+expect scroll 56
+expect selected d.txt
+expect in-view

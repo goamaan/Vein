@@ -1,0 +1,32 @@
+# A duplicate started before navigation finishes while Back is restoring Far.
+dir Far
+file alpha.txt source
+file beta.txt keep
+settle
+key Home
+key Down
+expect selected alpha.txt
+stall-work
+key d c
+frames 5
+expect absent alpha%20copy.txt
+key Home
+stall Far
+key Enter
+frames 8
+key End
+expect selected beta.txt
+stall .
+key [ c
+frames 30
+expect opening
+release-work
+frames 8
+expect file alpha%20copy.txt source
+expect loading
+key Back c
+expect says Can’t move anything to the Trash while “Work” is opening.
+release .
+settle
+expect file beta.txt keep
+expect selected Far

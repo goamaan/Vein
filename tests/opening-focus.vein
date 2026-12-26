@@ -1,0 +1,33 @@
+# A refused window shortcut must not turn the rest of the search into type-to-select.
+dir Slow
+file Slow/alpha.txt one
+file Slow/apple.txt two
+file Slow/beta.txt three
+settle
+key Home
+key Enter
+settle
+stall .
+key Up c
+frames 32
+expect opening
+key f c
+type a
+frames 8
+expect rows 3
+expect selected alpha.txt
+key F2
+expect says Can’t rename while “Work” is opening. Press Esc to stay here.
+type l
+frames 6
+expect rows 1
+expect selected alpha.txt
+key n cs
+expect says Can’t make a folder while “Work” is opening.
+type z
+frames 6
+expect rows 0
+release .
+settle
+expect path .
+expect absent Slow/New%20Folder

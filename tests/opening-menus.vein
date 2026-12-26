@@ -1,0 +1,68 @@
+dir Slow
+file Slow/a.txt alpha
+file Slow/b.txt beta
+settle
+key Home
+key Enter
+settle
+key Home
+stall .
+key Up c
+frames 30
+# Keep the menu row stable. A refusal returns the keyboard to the list.
+menu 400 100
+frames 4
+expect shows Move to Trash
+item Move to Trash
+frames 4
+expect no-menu
+expect says Can’t move anything to the Trash while “Work” is opening. Press Esc to stay here.
+expect selected a.txt
+key k c
+type Duplicate
+key Enter
+frames 4
+expect says Can’t duplicate while “Work” is opening. Press Esc to stay here.
+expect selected a.txt
+key c c
+expect says Copied 1 item
+release .
+settle
+expect path .
+expect selected Slow
+key Enter
+settle
+key Home
+# A second tab can be opening the same path with a different selection.
+key t c
+settle
+key End
+key 1 c
+settle
+expect selected a.txt
+stall Slow
+key 2 c
+frames 30
+expect dimmed Move to Trash
+key Back c
+expect says Can’t move anything to the Trash while “Slow” is opening.
+menu 400 140
+frames 4
+item Duplicate
+frames 4
+expect no-menu
+expect says Can’t duplicate while “Slow” is opening.
+key k c
+type Move to Trash
+key Enter
+frames 4
+expect says Can’t move anything to the Trash while “Slow” is opening.
+expect selected a.txt
+key c c
+expect says Copied 1 item
+release Slow
+settle
+expect selected b.txt
+expect file Slow/a.txt alpha
+expect file Slow/b.txt beta
+expect rows 2

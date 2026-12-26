@@ -1208,7 +1208,7 @@ priv fn change(mut s: State, move msg: Msg) {
             resort(mut s)
         }
         .Rail => { s.arranging = false; s.rail = !s.rail; s.refocus = true; s.save = true }
-        .Hidden => { s.hidden = !s.hidden; s.save = true; reload(mut s); refresh_other(mut s) }
+        .Hidden => { s.hidden = !s.hidden; invalidate_duplicates(mut s); s.save = true; reload(mut s); refresh_other(mut s) }
         .View(v) => { commit_edit(mut s); if split(s) && v != "List" { toggle_split(mut s); if split(s) { return } }; s.view = move v; s.save = true; s.refocus = true; let top = s.top; scroll(mut s, top); if !s.rows.is_empty() { show_row(mut s, s.cursor) }
             s.twig = ""
             s.dive = Spotlight { x: 0.42, y: 0.42, w: 0.16, h: 0.16 }

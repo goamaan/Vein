@@ -193,3 +193,17 @@ test "duplicate reveal waits for a post-pick listing and cannot follow a later n
     answer_with(mut s, "/demo/Work", [item], .None)
     assert s.picks == 0 && s.pending_duplicate.is_none()
 }
+
+test "changing hidden file visibility drops the saved duplicate scan" {
+    let s = sample(1)
+    s.hidden = true
+    start_duplicates(mut s)
+    let path = "/demo/Work/.copy"
+    hear(mut s, .Indexed { serial: s.indexed.serial, paths: [path.clone()], groups: [example_copy(path)], note: "" })
+    change(mut s, .Escape)
+    assert !s.previous_scan.paths.is_empty()
+    change(mut s, .Hidden)
+    assert !s.hidden && s.previous_scan.paths.is_empty()
+    change(mut s, .ShowDuplicates)
+    assert !s.finder && !s.toast_bad
+}

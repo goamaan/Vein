@@ -6,6 +6,8 @@ type Tags
 key Enter
 settle
 type Needs Review
+settle
+expect shows Add “Needs Review”
 key Enter
 settle
 key f c
@@ -43,6 +45,10 @@ type Tags
 key Enter
 settle
 type Blu
+settle
+expect shows Blue
+expect shows Blueberry
+expect shows ✓
 key Enter
 settle
 key f c

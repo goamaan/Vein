@@ -1,0 +1,328 @@
+# Every surface once, at rest. dump.blood checks that the text and symbols on it can be read.
+# "expect shows" proves each step reached its surface, rather than checking the previous one again.
+dir Projects
+dir Reports
+dir Shut
+dir Slow
+file budget.csv two
+file code.py print(1)
+file notes.txt one
+file Projects/notes.txt three
+settle
+expect shows Date Modified
+key End
+settle
+move 500 110
+settle
+key i c
+settle
+expect shows POSIX permissions
+expect shows Add Tag…
+key k c
+type Tags
+key Enter
+settle
+expect shows Tags for notes.txt
+expect shows Find or create a tag
+expect shows Return adds or removes the tag
+type Design
+settle
+expect shows Add “Design”
+expect shows New tag
+key Esc
+settle
+key Home
+settle
+key i c
+key 2 co
+settle
+expect view Grid
+move 300 130
+settle
+move 847 329
+settle
+move 500 200
+settle
+key 3 co
+settle
+expect shows Largest first. Double-click a folder to look inside.
+move 300 130
+settle
+move 847 329
+settle
+move 500 200
+settle
+key 4 co
+settle
+expect shows The thicker the vein, the more space it takes. Double-click a folder to follow it.
+# A pointer over one vein quiets the others
+move 847 329
+settle
+expect hovering
+move 500 200
+settle
+key 1 co
+settle
+expect view List
+# Files that have been cut, selected and not, in both views
+key a c
+key x c
+settle
+expect cut 7
+key Home
+settle
+expect cut 1
+key 2 co
+settle
+expect view Grid
+expect cut 1
+key a c
+settle
+expect cut 7
+key 1 co
+settle
+key Esc
+settle
+key End
+key Space
+settle
+expect peek one
+key Esc
+settle
+key k c
+settle
+expect shows Find a command, file, folder or path
+type zzz
+settle
+expect shows Nothing matches
+key Esc
+settle
+# Partial filters give a hint. A finished but invalid one explains the error.
+key f c
+type kind:p
+settle
+expect shows Try kind:image, kind:pdf or kind:folder
+type fd
+settle
+expect shows Unknown kind “pfd”. Try kind:pdf.
+expect shows Use name: to search for literal text.
+key Esc
+settle
+# Filter presets and the saved-search commands have their own labels and symbols.
+key k c
+type Find PDFs
+settle
+expect shows kind:pdf
+key Enter
+settle
+expect shows No matches
+expect shows bookmark
+key k c
+type Save Search
+settle
+expect shows Save Search
+key Enter
+settle
+expect shows bookmark.fill
+key Esc
+settle
+key k c
+type Saved Search
+settle
+expect shows Saved Search · kind:pdf · ~/Work
+expect shows Remove Saved Search · kind:pdf · ~/Work
+key Esc
+settle
+key f c
+type zzz
+settle
+expect rows 0
+expect shows Nothing named “zzz”
+key Esc
+settle
+key a c
+settle
+key F2
+settle
+expect shows Rename 7 items
+key Esc
+settle
+key End
+key F2
+settle
+key Esc
+settle
+key c c
+key Home
+key Enter
+settle
+expect path Projects
+key v c
+settle
+expect clash
+key Esc
+settle
+key t c
+settle
+expect shows plus
+key w c
+settle
+key Up c
+settle
+expect path .
+key Home
+menu 400 150 0
+settle
+expect shows Move to Trash
+move 440 170
+settle
+key Esc
+settle
+menu 600 500
+settle
+expect shows New Folder
+key Esc
+settle
+key End
+key Delete c
+settle
+expect shows Moved 1 item to the Trash
+key h cs
+settle
+expect rows 2
+# Editing the sidebar
+move 178 64
+down 178 64
+up 178 64
+settle
+expect shows Done
+down 178 64
+up 178 64
+settle
+expect shows Edit
+# The Trash, one item in it, and the question before deleting for good
+down 62 274
+up 62 274
+settle
+expect shows Empty Trash…
+key Down
+settle
+key i c
+settle
+key i c
+key Delete co
+settle
+expect shows Delete Forever
+key Esc
+settle
+key [ c
+settle
+key [ c
+settle
+expect path .
+# A folder macOS keeps from Vein, and one that is slow
+refuse Shut
+key Home
+key Down
+key Down
+key Enter
+settle
+expect refused
+size 480 320
+settle
+size 1120 720
+key [ c
+settle
+# The line under the toolbar pulses while a folder opens, so the screen never comes to rest: check it anyway.
+stall Slow
+key Down
+key Enter
+frames 60
+expect opening
+expect shows Opening “Slow”…
+readable
+key Esc
+settle
+release Slow
+settle
+# A folder of your own in the sidebar has a small cross to remove it
+key k c
+settle
+type Add to Sidebar
+settle
+key Enter
+settle
+expect says Added “Slow” to the sidebar
+expect shows xmark
+key Esc
+settle
+# Selecting by dragging a box, still held
+down 700 420
+move 260 90
+frames 2
+readable
+up 260 90
+settle
+key 2 co
+settle
+down 1000 500
+move 260 110
+frames 2
+readable
+up 260 110
+settle
+# Something that just arrived, without the fade that usually hides the brightest moment
+motion reduced
+key Home
+key d c
+frames 4
+expect shows Projects copy
+readable
+settle
+key 1 co
+settle
+key Home
+key d c
+frames 4
+expect shows Projects copy 2
+readable
+settle
+# The same for a cut item given a new name, in List and in Grid
+key Home
+key x c
+key F2
+settle
+type Archive
+key Enter
+frames 4
+expect shows Archive
+readable
+settle
+key 2 co
+settle
+key Home
+key x c
+key F2
+settle
+type Attic
+key Enter
+frames 4
+expect shows Attic
+readable
+settle
+# And for something found by what it says
+key 1 co
+settle
+key f c
+type print
+settle
+expect shows print(1)
+key Down
+settle
+key d c
+frames 4
+key a c
+frames 1
+readable
+settle
+motion full

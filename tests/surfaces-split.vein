@@ -1,0 +1,113 @@
+# Split View at rest and on the way: both panes, everything selected or parked, refused, slow, empty and narrow.
+dir Empty
+dir Projects
+dir Shut
+dir Slow
+file code.py print(1)
+file notes.txt one
+file Projects/plan.txt three
+file Projects/todo.txt four
+file Slow/far.txt five
+settle
+key Down
+key Down
+expect selected Projects
+key \ c
+settle
+expect shows Copy to Projects
+expect shows plan.txt
+# A row under the pointer, and the header, in the pane without the keyboard
+move 900 131
+settle
+move 900 69
+settle
+move 500 131
+settle
+# Selected there, with the other pane parked
+key Tab
+settle
+key a c
+settle
+key Tab
+settle
+key a c
+settle
+# Folders and files selected in the parked pane
+key Tab
+settle
+expect path Projects
+key x c
+expect cut 2
+settle
+key Tab
+expect cut 6
+settle
+key Esc
+settle
+# Searching in one of them
+key Home
+key f c
+type no
+settle
+key Tab
+settle
+key Esc
+settle
+size 480 320
+settle
+size 700 500
+settle
+size 1120 720
+settle
+# Nothing in the other pane
+key \ c
+settle
+key Home
+expect selected Empty
+key \ c
+settle
+expect shows Empty folder
+move 640 700
+settle
+key \ c
+settle
+# Slow to open
+key Down
+key Down
+key Down
+expect selected Slow
+stall Slow
+key \ c
+frames 60
+expect other-opening
+readable
+release Slow
+settle
+stall Slow
+key r c
+frames 60
+expect other-refresh
+readable
+release Slow
+settle
+key \ c
+settle
+# Refused, seen from the other pane and from inside
+key Home
+key Down
+key Down
+expect selected Shut
+refuse Shut
+key \ c
+settle
+expect other-refused
+expect shows Open Privacy & Security
+size 480 320
+settle
+expect shows Allow…
+size 1120 720
+settle
+key Tab
+settle
+expect refused
+expect shows Can’t be opened

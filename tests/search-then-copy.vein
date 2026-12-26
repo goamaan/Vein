@@ -1,0 +1,22 @@
+file a.txt a
+file b.txt b
+file c.txt c
+settle
+key f c
+type txt
+settle
+down 500 99
+up 500 99
+key a c
+stall .
+key d c
+frames 12
+key Esc
+expect selected a.txt
+release .
+settle
+expect selected a.txt
+key Back c
+settle
+expect absent a.txt
+expect file a%20copy.txt a

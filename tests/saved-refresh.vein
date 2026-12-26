@@ -1,0 +1,32 @@
+file alpha.txt a
+file beta.txt b
+settle
+key f c
+type beta
+settle
+key k c
+type Save Search
+key Enter
+settle
+key f c
+key a c
+type alpha
+settle
+key k c
+type Save Search
+key Enter
+settle
+stall .
+key r c
+frames 6
+key k c
+type Remove Saved Search
+frames 3
+key Enter
+frames 3
+release .
+settle
+key k c
+type Saved Search
+settle
+expect shows Saved Search · beta · ~/Work

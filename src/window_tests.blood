@@ -526,7 +526,33 @@ test "a refresh in the middle of a click never picks another file" {
     reload(mut s)
     arrive(mut s, "/demo/Work", move items, 3)
     change(mut s, .Release)
-    assert selected(s) == ["/demo/Work/file 0.txt", "/demo/Work/file 1.txt"]
+    // It is still the file that was pressed.
+    assert selected(s) == ["/demo/Work/file 0.txt"]
+}
+
+test "a click in progress is dropped when its file has gone, or another folder opens" {
+    for gone in [true, false] {
+        let s = sample(4)
+        pick(mut s, 1, false, false)
+        pick(mut s, 3, false, true)
+        change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: 1, clicks: 1, toggle: false, range: false, menu: false })
+        let items: Vec<Entry> = []
+        for e in s.items { if !gone || e.name != "file 0.txt" { items.push(e.clone()) } }
+        reload(mut s)
+        arrive(mut s, if gone { "/demo/Work" } else { "/demo/Other" }, move items, 3)
+        change(mut s, .Release)
+        assert selected(s) == (if gone { ["/demo/Work/file 1.txt", "/demo/Work/file 2.txt"] } else { Vec.new() })
+    }
+}
+
+test "a selection box ends when another folder opens" {
+    let s = sample(4)
+    change(mut s, .Press { x: 100.0, y: 400.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false })
+    change(mut s, .Drag { x: 120.0, y: 10.0 })
+    assert s.band && s.picks == 5
+    let items = s.items.clone()
+    arrive(mut s, "/demo/Other", move items, 3)
+    assert !s.band && !s.held && s.picks == 0
 }
 
 test "renaming a search result survives a refresh" {
@@ -1276,5 +1302,59 @@ test "when refresh dismisses Tags the pending rename takes focus in the same upd
         while cmds.pop() is .Some(effect) { if effect is .Focus { key } && key == rename_id(s) { focused = true } }
         assert !s.finder && s.renaming && !s.edit_focus && focused
         assert selected(s) == [s.edit_path.clone()] && s.inspection.path == s.edit_path
+    }
+}
+
+/// Presses the button at a point of the file area, and does what that asks for.
+priv fn press_at(mut s: State, x: f32, y: f32, right: bool, clicks: u32) {
+    let e = ui.InputEvent { kind: .Down { button: if right { .Right } else { .Left }, clicks }, x, y, rect: ui.Rect.new(0.0, 0.0, 900.0, 600.0), mods: ui.Mods {}, time_ns: 0 }
+    if list_input(s, e) is .Send(msg) { change(mut s, msg) }
+}
+
+test "an item inside a branch of Veins never stands for the whole folder" {
+    let s = garden()
+    // The folders are the largest here, so there is something inside the branches.
+    for i in 0..20u64 { s.items[i].bytes = 100_000 + i }
+    let deep: u64 = 0
+    for n in nodes(limbs(s), s, 900.0, 600.0) {
+        let .Some(hit) = node_at(s, n.x, n.y, 900.0, 600.0) else { continue }
+        for right in [false, true] {
+            // Something else is selected first.
+            pick(mut s, 30, false, false)
+            press_at(mut s, n.x, n.y, right, 1)
+            let picked = selected(s)
+            if hit.level == 1 { assert picked == [hit.path.clone()] }
+            else { deep += 1; assert picked.is_empty() }
+            // Nor can it be dragged.
+            change(mut s, .Drag { x: n.x + 60.0, y: n.y })
+            assert s.lift == (if hit.level == 1 && !right { [hit.path.clone()] } else { Vec.new() })
+            change(mut s, .Release)
+            change(mut s, .DragEnd)
+            s.menu = false
+        }
+    }
+    assert deep > 20
+}
+
+test "the menu over something inside a branch of Veins is only about that" {
+    for folder in [true, false] {
+        let s = garden()
+        for i in 0..20u64 { s.items[i].bytes = 100_000 + i }
+        let at: Option<Node> = for n in nodes(limbs(s), s, 900.0, 600.0) {
+            if n.level > 1 && n.folder == folder { if node_at(s, n.x, n.y, 900.0, 600.0) is .Some(hit) { if hit.path == n.path { break .Some(n.clone()) } } }
+        } else { .None }
+        let .Some(n) = at else { assert false; return }
+        press_at(mut s, n.x, n.y, true, 1)
+        assert s.menu && s.picks == 0 && s.menu_rows.len() == (if folder { 2 } else { 1 })
+        let aim = s.menu_aim
+        if folder {
+            let name = row_id(s, s.menu_rows[0])
+            assert s.menu_rows[0].title == "Open" && menu_choice(mut s, name, aim) is .Some(m) && m is .Go(p) && p == n.path
+        }
+        let last = s.menu_rows.len() - 1
+        let name = row_id(s, s.menu_rows[last])
+        let .Some(show) = menu_choice(mut s, name, aim) else { assert false; return }
+        change(mut s, move show)
+        assert s.going.path == folder_of(n.path) && s.want == [leaf(n.path)]
     }
 }

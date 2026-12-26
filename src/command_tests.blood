@@ -271,6 +271,92 @@ test "a refresh never brings back a selection that has been changed since, whene
     assert wrong == ""
 }
 
+/// Everything a person can do that chooses what is selected, or where to look, and then what doesn't.
+priv fn choices_by_hand() -> Vec<str> {
+    ["a click", "a ⌘-click", "a Shift-click", "a selection box", "empty space", "an arrow key", "End", "typing a name", "Select All", "Escape", "a name in ⌘K", "typing a search", "a search without a match", "clearing a search"
+        "a saved search", "Show in Its Folder", "Search This Mac", "Up", "Back", "Forward", "another tab", "a duplicate in the list", "Peek at one of several"]
+}
+
+priv fn choose_by(mut s: State, how: str) {
+    match how {
+        "a click" => { change(mut s, pressed(4, false, false, 120.0)); change(mut s, .Release) }
+        "a ⌘-click" => { change(mut s, pressed(4, true, false, 120.0)); change(mut s, .Release) }
+        "a Shift-click" => { change(mut s, pressed(4, false, true, 120.0)); change(mut s, .Release) }
+        // The rest of a box that was begun before.
+        "a selection box" => { change(mut s, .Drag { x: 120.0, y: 150.0 }); change(mut s, .Release) }
+        "empty space" => { change(mut s, pressed(UNKNOWN, false, false, 500.0)); change(mut s, .Release) }
+        "an arrow key" => change(mut s, .Move { by: 1, extend: false })
+        "End" => change(mut s, .Edge { end: true, extend: false })
+        "typing a name" => change(mut s, .Type { text: "file 3", at: 1 })
+        "Select All" => change(mut s, .SelectAll)
+        "Escape" => change(mut s, .Escape)
+        "a name in ⌘K" => change(mut s, .Show("file 3.txt"))
+        "typing a search" => change(mut s, .Query("file 3"))
+        "a search without a match" => change(mut s, .Query("zebra"))
+        "clearing a search" => change(mut s, .ClearSearch)
+        "a saved search" => change(mut s, .Recall(SavedSearch { path: "/demo/Work", query: "file 3" }))
+        "Show in Its Folder" => change(mut s, .Enclose)
+        "Search This Mac" => { s.indexed = Indexed { active: true, submitted: true, paths: ["/demo/Work/file 3.txt"] }; index_pick(mut s, 0) }
+        "Up" => { s.path = "/demo/Work/Archive"; change(mut s, .Up) }
+        "Back" => { s.back = [Spot { path: "/demo/Work", name: "file 3.txt" }]; change(mut s, .Back) }
+        "Forward" => { s.forward = [Spot { path: "/demo/Work", name: "file 3.txt" }]; change(mut s, .Forward) }
+        "another tab" => { s.tabs = [Tab { here: spot(s) }, Tab { here: Spot { path: "/demo/Work", name: "file 3.txt" } }]; s.tab = 0; s.shown = 0; change(mut s, .TabPick(1)) }
+        "a duplicate in the list" => { let e = s.items[4].clone(); reveal_duplicate(mut s, Candidate { path: "/demo/Work/${e.name}", id: e.identity.clone(), length: e.bytes, modified: e.modified }) }
+        "Peek at one of several" => change(mut s, .Peek)
+        "Sort" => change(mut s, .Sort("Size"))
+        "Grid" => change(mut s, .View("Grid"))
+        "Get Info" => change(mut s, .Details)
+        "Hide Sidebar" => change(mut s, .Rail)
+        "Show Hidden Files" => change(mut s, .Hidden)
+        "nothing" => {}
+        _ => assert false
+    }
+}
+
+test "whatever the person chose last stays selected when an earlier change finishes" {
+    let copy = "/demo/Work/file 0 copy.txt"
+    let wrong = ""
+    let ways = choices_by_hand()
+    let hands = ways.len()
+    // These choose nothing, so what a duplicate made is still selected.
+    for how in ["nothing", "Sort", "Grid", "Get Info", "Hide Sidebar", "Show Hidden Files"] { ways.push(how.clone()) }
+    for i in 0..ways.len() {
+        let how = ways[i]
+        for finished in ["before", "after"] {
+            // Vein won't show a duplicate while a change is being made, so there is no after.
+            if how == "a duplicate in the list" && finished == "after" { continue }
+            let s = sample(5)
+            if how == "clearing a search" { change(mut s, .Query("file 3")) } else { pick(mut s, 1, false, false) }
+            if how == "Peek at one of several" { pick(mut s, 3, false, true) }
+            if how == "a selection box" { change(mut s, pressed(UNKNOWN, false, false, 300.0)); change(mut s, .Drag { x: 120.0, y: 40.0 }) }
+            let out = Outcome { did: true, select: [copy.clone()] }
+            let items: Vec<Entry> = []
+            for e in s.items { items.push(e.clone()) }
+            items.push(Entry { name: "file 0 copy.txt", search: "file 0 copy.txt", kind: "Text", bytes: 1, modified: 1, identity: "9:9" })
+            // A duplicate is asked for, and finishes before or after the person moves on. The folder is read again then.
+            act(mut s, .Trash { paths: [], ids: [] })
+            if finished == "before" { hear(mut s, .Acted { out: out.clone() }) }
+            choose_by(mut s, how)
+            let now = selected(s)
+            if finished == "after" { hear(mut s, .Acted { out: out.clone() }) }
+            if !s.loading { wrong.push("$how, $finished: nothing was read. "); continue }
+            let folder = s.going.path.clone()
+            // Read once more if the order has changed since it was asked for.
+            for _ in 0..2 { if s.loading { answer_with(mut s, folder, items, .None) } }
+            let got = selected(s)
+            let copied = got.contains(copy)
+            if copied == i < hands { wrong.push("$how, $finished: $got. ") }
+            let want: Vec<str> = match how {
+                "a name in ⌘K" | "typing a search" | "typing a name" | "a click" | "Search This Mac" | "Back" | "Forward" | "another tab" | "a duplicate in the list" => in_work(["file 3.txt"])
+                "Up" => in_work(["Archive"])
+                _ => now.clone()
+            }
+            if i < hands && how != "a saved search" && how != "Show in Its Folder" && got != want { wrong.push("$how, $finished: $got, not $want. ") }
+        }
+    }
+    assert wrong == ""
+}
+
 test "a selection by hand ends what a listing on its way was to select" {
     let wrong = ""
     for state in ["a refresh", "a tab on the same folder", "a new folder"] {
@@ -956,4 +1042,97 @@ test "tags, applications and search results under Return are the ones highlighte
 
 test "the double-click setting of this Mac can be read" {
     provide { Mac } { let slowest = Mac.double_click(Mac.event_class()); assert slowest > 0.0 && slowest < 60.0 }
+}
+
+test "a tag that has just moved under the pointer isn't changed by the click" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for how in ["nothing", "a click", "Return"] {
+            let on = new_lines()
+            defer release_lines(move on)
+            let s = sample(3)
+            s.meter = Darwin.blank(8, 8)
+            defer Darwin.give_up(s.meter)
+            pick(mut s, 1, false, false)
+            asking(mut s, "tags", on)
+            let _ = run_update(mut s, .AskPick(""), on)
+            hear(mut s, .Inspected { serial: s.inspection.serial, mode: 0, tags: Tags { available: true, names: ["Alpha", "Beta"] } })
+            let _ = run_update(mut s, .Release, on)
+            assert suggestions(s)[7].title == "Alpha"
+            if how != "nothing" { s.inspection.tags.names = ["Beta"] }
+            let _ = run_update(mut s, .Release, on)
+            let title = suggestions(s)[7].title.clone()
+            let click = click_on(s, title, 9)
+            if how == "Return" { let _ = run_update(mut s, .AskMove(-1), on) }
+            // The first tags to arrive take a click at once.
+            let _ = run_update(mut s, if how == "Return" { Msg.AskPick("") } else { click }, on)
+            if how != "nothing" {
+                assert s.finder && s.acting == 0 && s.tag_highlight && title == "Beta" && lit(s).starts_with("Beta")
+                let _ = run_update(mut s, .AskReady, on)
+                let _ = run_update(mut s, .AskPick(""), on)
+            }
+            assert !s.finder && s.acting == 1
+        }
+    }
+}
+
+test "Return only highlights a command that came up by itself, and does it the next time" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for how in ["nothing", "none before", "harmless", "far away", "gone", "typed since"] {
+            let on = new_lines()
+            defer release_lines(move on)
+            let s = sample(30)
+            if how != "none before" && how != "harmless" { pick(mut s, 1, false, false) }
+            asking(mut s, if how == "harmless" { "peek" } else if how == "far away" { "m" } else { "move to t" }, on)
+            defer Darwin.give_up(s.meter)
+            match how {
+                "none before" | "harmless" => { assert suggestions(s).is_empty(); pick(mut s, 1, false, false); s.ask_aim = target(s) }
+                "far away" => { joins(mut s, Entry { name: "zz m", search: "zz m", kind: "Text", identity: "1:90" }) }
+                "gone" | "typed since" => { s.ask_rows = ["Another one", "Move to Trash ⌘⌫"]; s.ask_at = 1 }
+                _ => {}
+            }
+            let _ = run_update(mut s, .Release, on)
+            if how == "gone" || how == "typed since" { let _ = run_update(mut s, .AskMove(1), on) }
+            if how == "typed since" { let _ = run_update(mut s, .Ask("move to tr"), on) }
+            if how == "far away" {
+                // Down to Move to Trash, one row at a time.
+                for _ in 0..suggestions(s).len() { if lit(s).starts_with("Move to Trash") { break }; let _ = run_update(mut s, .AskMove(1), on) }
+                assert lit(s).starts_with("Move to Trash")
+            }
+            let _ = run_update(mut s, .AskPick(""), on)
+            if how == "none before" || how == "gone" {
+                assert s.finder && s.acting == 0 && s.toast.starts_with("The list changed") && lit(s).starts_with("Move to Trash")
+                let _ = run_update(mut s, .AskPick(""), on)
+            }
+            assert !s.finder && (if how == "harmless" { s.peek } else { s.acting == 1 })
+        }
+    }
+}
+
+test "moving through ⌘K goes round at both ends, however short the list has become" {
+    assert wrapped(0, -1, 3) == 2 && wrapped(2, 1, 3) == 0 && wrapped(0, -9, 3) == 0 && wrapped(1, 9, 3) == 1
+}
+
+test "words of a command find it, but two letters inside its name don't" {
+    let s = sample(3)
+    pick(mut s, 1, false, false)
+    s.clip = ["/demo/x"]
+    let wrong = ""
+    for (typed, title, found) in [("to", "Move to Trash", false), ("tr", "Move to Trash", false), ("tra", "Move to Trash", true), ("trash", "Move to Trash", true), ("mo", "Move to Trash", true), ("folder", "New Folder", true), ("1", "Paste 1 item", false), ("item", "Paste 1 item", false), ("paste", "Paste 1 item", true)] {
+        s.ask = typed.clone()
+        let there = for c in suggestions(s) { if c.title == title { break true } } else { false }
+        if there != found { wrong.push("$typed: $title. ") }
+    }
+    assert wrong == ""
+}
+
+test "only a change near the highlight in ⌘K, or where it goes next, makes the next Return ask again" {
+    let list: Vec<Choice> = []
+    for i in 0..40u64 { list.push(Choice { title: "Command $i", note: "", icon: "", msg: .Trash }) }
+    for (row, by, counts) in [(1u64, 1i64, true), (9, 1, true), (10, 1, false), (25, 1, false), (39, 1, false), (39, -1, true), (10, 10, true)] {
+        let s = sample(1)
+        for c in list { s.ask_rows.push(c.title.clone()) }
+        assert !shifted(s, list, 0, by)
+        let _ = try std.Vec.replace(mut s.ask_rows, row, "Another")
+        assert shifted(s, list, 0, by) == counts
+    }
 }

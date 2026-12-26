@@ -293,9 +293,14 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
         .Down { button, clicks } => {
             let menu = button is .Right || m.ctrl
-            if clicks == 2 && !menu && s.view == "Veins" {
-                // A folder deeper down opens straight away.
-                if node_at(s, e.x, e.y, w, h) is .Some(n) { if n.level > 1 { return .Send(.Go(if n.folder { n.path.clone() } else { folder_of(n.path) })) } }
+            if s.view == "Veins" {
+                if node_at(s, e.x, e.y, w, h) is .Some(n) {
+                    if n.level > 1 {
+                        // A folder deeper down opens straight away.
+                        if clicks == 2 && !menu { return .Send(.Go(if n.folder { n.path.clone() } else { folder_of(n.path) })) }
+                        return .Send(.TwigPress { path: n.path.clone(), folder: n.folder, keep: m.cmd || m.shift, right: menu, x: e.rect.x + e.x, y: e.rect.y + e.y })
+                    }
+                }
             }
             let row = row_at(s, e.x, e.y, w, h)
             if is_edited(s, row) && !menu { return .Pass }

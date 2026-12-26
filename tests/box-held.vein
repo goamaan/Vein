@@ -1,0 +1,18 @@
+file a.txt a
+file b.txt b
+file c.txt c
+file d.txt d
+file e.txt e
+settle
+stall .
+key r c
+move 700 400
+down 700 400
+move 500 100
+frames 8
+release .
+frames 6
+move 500 212
+frames 2
+up 500 212
+expect selected e.txt

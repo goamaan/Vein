@@ -185,6 +185,9 @@ priv struct State {
     ask_on: str = ""
     /// What was listed then. A click just after the list has changed by itself was aimed at this.
     ask_rows: Vec<str> = []
+    /// The list had changed by itself when the highlight last moved, or listed nothing until now. The next Return then
+    /// only says so.
+    ask_look: bool = false
     /// Just after a click found that its row had moved, so a double-click counts as one click.
     ask_wait: bool = false
     /// What ⌘K was opened over.
@@ -218,6 +221,8 @@ priv struct State {
     held_x: f32 = 0.0
     held_y: f32 = 0.0
     held_row: u64 = UNKNOWN
+    held_name: str = ""
+    held_id: str = ""
     /// A click on one of several selected items narrows the selection only if it wasn't a drag.
     narrow: bool = false
     band: bool = false
@@ -325,7 +330,7 @@ priv enum Msg {
     TabNew, TabClose(u64), TabPick(u64), TabStep(i64), Eject(str), Dismiss(u64)
     Settle(str), SettleAll(bool), Stop, PutBack, Delete, DeleteGo, EmptyTrash, Privacy, OpenTrash
     Slow(u64), StopOpening, ClearSearch
-    Peek, Twig { row: u64, path: str }, Count, Bloomed, Faded, Splashed(u64), Rested(u64)
+    Peek, Twig { row: u64, path: str }, TwigPress { path: str, folder: bool, keep: bool, right: bool, x: f32, y: f32 }, Count, Bloomed, Faded, Splashed(u64), Rested(u64)
 }
 
 priv fn full(s: State, item: u64) -> str { std.path.join(s.path, s.items[item].name) }
@@ -588,9 +593,8 @@ priv fn filter(mut s: State) {
     s.cursor = 0
     s.anchor = 0
     s.hover = UNKNOWN
-    // A click still in progress was on a row that may have moved.
-    s.held = false
-    s.narrow = false
+    // A click still in progress was on a row that may have moved. A selection box carries on.
+    s.held = s.held && s.band
     scroll(mut s, 0.0)
 }
 
@@ -676,6 +680,8 @@ priv fn choose_names(mut s: State, names: Vec<str>) {
         }
     }
     if first != UNKNOWN { s.cursor = first; s.anchor = first }
+    // The box now covers whatever is under it.
+    if s.band && s.held { let y = s.band_y2 - s.top; let x = s.band_x2; band_to(mut s, x, y) }
 }
 
 priv fn spot(s: State) -> Spot {
@@ -688,6 +694,8 @@ priv fn heading_for(s: State) -> Spot { if s.loading { s.going.clone() } else { 
 
 /// Asks for a folder. The old one stays on screen until the new one is ready.
 priv fn request(mut s: State, at: Spot) {
+    // Going somewhere is a choice too. What an earlier change made no longer takes the selection when it is done.
+    s.hands += 1
     s.pending_duplicate = .None
     s.gen += 1
     // A search box still showing this folder's text is worth keeping. One already changed for a visit isn't.
@@ -796,7 +804,10 @@ priv fn reload(mut s: State) {
     let at = spot(s)
     let editing = s.renaming
     let naming = s.naming.clone()
+    let hands = s.hands
     request(mut s, at)
+    // Reading a folder again isn't a choice.
+    s.hands = hands
     s.naming = move naming
     s.again = true
     s.renaming = editing
@@ -848,11 +859,13 @@ priv fn arrive(mut s: State, path: str, move items: Vec<Entry>, stamp: i64) {
     s.stale = searching
     s.stamp = stamp
     s.loading = false
+    // The button was pressed over another folder.
+    if !same { s.held = false; s.band = false; s.narrow = false }
     let names = std.mem.replace(mut s.want, [])
     choose_names(mut s, names)
     if s.keep_top { scroll(mut s, s.want_top) }
     s.keep_top = false
-    if s.picks > 0 { show_row(mut s, s.cursor) }
+    if s.picks > 0 && !s.band { show_row(mut s, s.cursor) }
     if !same { s.typed = "" }
     keep_editing(mut s)
     if !s.naming.is_empty() {
@@ -1166,6 +1179,7 @@ priv fn clear_search(mut s: State) {
     s.query = ""
     drop_found(mut s)
     look_deeper(mut s)
+    by_hand(mut s)
     choose_names(mut s, if name.is_empty() { [] } else { [move name] })
     if s.picks > 0 { show_row(mut s, s.cursor) }
 }
@@ -1224,9 +1238,12 @@ priv fn change(mut s: State, move msg: Msg) {
         .Across(copy) => send_across(mut s, copy)
         .OtherWheel { dy, height } => { s.other.top = std.num.clamp(s.other.top + dy, 0.0, std.num.max(s.other.rows.len().to_f32() * ROW + 8.0 - height, 0.0)) }
         .OtherPress { row, toggle, range, menu, x, y } => {
-            if switch_pane(mut s) && row < s.rows.len() {
-                if !menu || !s.picked[s.rows[row]] { pick(mut s, row, toggle, range) }
-                if menu { open_menu(mut s, x, y) }
+            if switch_pane(mut s) {
+                if row >= s.rows.len() { if !toggle && !range { clear_picks(mut s) } }
+                else if menu {
+                    if !s.picked[s.rows[row]] { pick(mut s, row, false, false) }
+                    open_menu(mut s, x, y)
+                } else { pick(mut s, row, toggle, range) }
             }
         }
         .Refresh => { reload(mut s); refresh_other(mut s); s.retry = s.again && !(s.unread is .None) }
@@ -1238,7 +1255,7 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .StopOpening => stop_opening(mut s)
         .ClearSearch => { s.refocus = true; clear_search(mut s) }
-        .Query(q) => { commit_edit(mut s); s.refocus = false; s.query = move q; s.wish = Set.new(); drop_found(mut s); filter(mut s); look_deeper(mut s); if s.query.is_empty() { s.eager = false } else if !s.rows.is_empty() { pick(mut s, 0, false, false) } else { s.eager = true } }
+        .Query(q) => { commit_edit(mut s); s.refocus = false; s.query = move q; by_hand(mut s); drop_found(mut s); filter(mut s); look_deeper(mut s); if s.query.is_empty() { s.eager = false } else if !s.rows.is_empty() { pick(mut s, 0, false, false) } else { s.eager = true } }
         .Sort(key) => {
             s.down = if key == s.sort { !s.down } else { key == "Size" || key == "Date Modified" }
             s.sort = move key
@@ -1286,6 +1303,8 @@ priv fn change(mut s: State, move msg: Msg) {
             s.held_x = x
             s.held_y = y
             s.held_row = row
+            s.held_name = if row < s.rows.len() { s.items[s.rows[row]].name.clone() } else { "" }
+            s.held_id = if row < s.rows.len() { s.items[s.rows[row]].identity.clone() } else { "" }
             s.narrow = false
             s.lifting = false
             if row >= s.rows.len() {
@@ -1299,7 +1318,7 @@ priv fn change(mut s: State, move msg: Msg) {
             if menu { open_menu(mut s, wx, wy) }
         }
         .Drag { x, y } => {
-            if s.band { band_to(mut s, x, y) }
+            if s.band { band_to(mut s, x, y); by_hand(mut s) }
             else if s.held && !s.lifting && s.held_row < s.rows.len() && s.picks > 0 && !s.renaming && (std.num.max(x - s.held_x, s.held_x - x) + std.num.max(y - s.held_y, s.held_y - y)) > 6.0 {
                 s.lifting = true
                 // Let go of the pointer, so the folder or place underneath can light up and take the files.
@@ -1310,10 +1329,27 @@ priv fn change(mut s: State, move msg: Msg) {
             }
         }
         .Release => {
-            if s.narrow && !s.lifting && s.held_row < s.rows.len() { pick(mut s, s.held_row, false, false) }
+            if s.narrow && !s.lifting {
+                // Found again by name, since its row may have moved while the button was down.
+                for r in 0..s.rows.len() { let e = s.items[s.rows[r]]; if e.name == s.held_name && e.identity == s.held_id { pick(mut s, r, false, false); break } }
+            }
             s.held = false
             s.band = false
             s.narrow = false
+        }
+        // Something inside a branch of Veins. It can't be selected, and mustn't stand for the whole folder it is in.
+        .TwigPress { path, folder, keep, right, x, y } => {
+            s.refocus = true
+            if menu && !right { return }
+            if s.renaming { commit_edit(mut s) }
+            by_hand(mut s)
+            if !keep { clear_picks(mut s) }
+            if right {
+                open_menu(mut s, x, y)
+                s.menu_rows = []
+                if folder { s.menu_rows.push(Choice { title: "Open", note: "", icon: "arrow.up.forward", msg: .Go(path.clone()) }) }
+                s.menu_rows.push(Choice { title: "Show in Its Folder", note: "", icon: "folder", msg: .Locate(move path) })
+            }
         }
         .DragIn => { if !s.dropping { s.dropping = true; s.outside = true; s.over = ""; s.hover = UNKNOWN } }
         .DragOut => { s.dropping = false; s.outside = false; s.over = ""; s.hover = UNKNOWN }
@@ -1411,19 +1447,20 @@ priv fn change(mut s: State, move msg: Msg) {
             s.saving = s.acting
         }
         .Compress => { if s.picks > 0 { let paths = selected(s); let ids = selected_ids(s); let dir = s.path.clone(); act(mut s, .Compress { paths: move paths, ids: move ids, dir: move dir }) } }
-        .Enclose => {
-            if s.picks == 0 { return }
-            let path = full(s, s.rows[chosen(s)])
+        .Enclose => { if s.picks > 0 { let path = full(s, s.rows[chosen(s)]); change(mut s, .Locate(move path)) } }
+        .Locate(path) => {
             let dir = folder_of(path)
+            by_hand(mut s)
             if dir == s.path && !s.loading { change(mut s, .Show(leaf(path))) }
             else {
                 go(mut s, dir)
                 // Cancelling a slow visit restores the old folder's filter.
                 if dir == s.path { s.query = ""; s.going.query = "" }
                 s.want = [leaf(path)]
+                s.eager = false
             }
         }
-        .Show(name) => { if !s.query.is_empty() { s.query = ""; drop_found(mut s); look_deeper(mut s) }; choose_names(mut s, [move name]); if s.picks > 0 { show_row(mut s, s.cursor) } }
+        .Show(name) => { if !s.query.is_empty() { s.query = ""; drop_found(mut s); look_deeper(mut s) }; by_hand(mut s); choose_names(mut s, [move name]); if s.picks > 0 { show_row(mut s, s.cursor) } }
         .NewFolder => { let dir = s.path.clone(); act(mut s, .MakeFolder { dir: move dir }) }
         .Trash => { if in_trash(s) { change(mut s, .Delete) } else if s.picks > 0 { let paths = selected(s); let ids = selected_ids(s); act(mut s, .Trash { paths: move paths, ids: move ids }) } }
         .Copy => { if s.picks > 0 { s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = false; say(mut s, "Copied ${count_of(s.picks)}", false, false) } }
@@ -1481,7 +1518,7 @@ priv fn change(mut s: State, move msg: Msg) {
         .ShowDuplicates => show_duplicates(mut s)
         .SearchMac => start_indexed(mut s, false)
         .SearchDocs => start_indexed(mut s, true)
-        .Finder => { s.preferences = false; s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; s.ask_on = ""; if !s.finder { s.refocus = true } }
+        .Finder => { s.preferences = false; s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask_wait = false; s.ask_look = false; s.ask = ""; s.ask_at = 0; s.ask_on = ""; if !s.finder { s.refocus = true } }
         .Ask(q) => {
             if s.indexed.active && s.indexed.submitted {
                 let folder = s.indexed.folder.clone()
@@ -1493,12 +1530,14 @@ priv fn change(mut s: State, move msg: Msg) {
             s.ask = move q
             s.ask_at = 0
             s.ask_on = ""
+            s.ask_look = false
         }
         .AskMove(by) => {
             let list = suggestions(s)
             let n = list.len()
             if n == 0 { return }
             let from = ask_row(s, list)
+            if shifted(s, list, from, by) { s.ask_look = true }
             s.ask_on = ""
             if !s.tag_path.is_empty() && !s.tag_highlight && (by == 1 || by == -1) {
                 s.tag_highlight = true
@@ -1508,7 +1547,7 @@ priv fn change(mut s: State, move msg: Msg) {
             if !s.tag_path.is_empty() { s.tag_highlight = true }
             // The highlighted row has gone, so start again from the end the arrow comes from.
             if from == UNKNOWN && by == 1 { s.ask_at = 0; return }
-            s.ask_at = (((if from == UNKNOWN { 0 } else { from }) + n).to_i64() + by).to_u64() % n
+            s.ask_at = wrapped(if from == UNKNOWN { 0 } else { from }, by, n)
         }
         .Escape => {
             s.refocus = true
@@ -1691,11 +1730,12 @@ priv fn harmless(msg: Msg) -> bool {
 }
 
 /// Whether what is typed can find a command. Letters scattered through a name will do for one that is harmless. "Move to
-/// Ash" must not find Move to Trash, so one that isn't has to have a word starting with it, and "Move to Trash" must not
-/// find "Redo Move to Trash", so these have to start with it themselves.
+/// Ash" must not find Move to Trash, so one that isn't has to have a word starting with it, and three letters of it if it
+/// isn't the first, or "to" would. "Move to Trash" must not find "Redo Move to Trash", nor "1" Paste 1 item, so these have
+/// to start with it themselves.
 priv fn answers(c: Choice, q: str) -> bool {
     let title = std.text.lower(c.title)
-    harmless(c.msg) || title.starts_with(q) || (title.contains(" $q") && !(c.msg is .Undo || c.msg is .Redo || c.msg is .Forget(_) || c.msg is .Across(_)))
+    harmless(c.msg) || title.starts_with(q) || (q.len() > 2 && title.contains(" $q") && !(c.msg is .Undo || c.msg is .Redo || c.msg is .Forget(_) || c.msg is .Across(_) || c.msg is .Paste(_)))
 }
 
 /// Says so when what was chosen is no longer about what was on screen.
@@ -1742,6 +1782,24 @@ priv fn settled(s: State, id: str, slot: u64, room: u64) -> bool {
     false
 }
 
+/// The row `by` further on, going round at either end.
+priv fn wrapped(from: u64, by: i64, n: u64) -> u64 { ((((from.to_i64() + by) % n.to_i64()) + n.to_i64()) % n.to_i64()).to_u64() }
+
+/// Whether the rows near the highlight, or the one it is about to move to, have changed by themselves since the person
+/// last typed or moved it.
+priv fn shifted(s: State, list: Vec<Choice>, from: u64, by: i64) -> bool {
+    if from == UNKNOWN || s.ask_rows.is_empty() || s.ask_at >= s.ask_rows.len() { return true }
+    if row_id(s, list[wrapped(from, by, list.len())]) != s.ask_rows[wrapped(s.ask_at, by, s.ask_rows.len())] { return true }
+    // As many rows as ⌘K shows.
+    for d in 0..19u64 {
+        let now = from + d
+        let old = s.ask_at + d
+        let here = if now < 9 || now - 9 >= list.len() { "" } else { row_id(s, list[now - 9]) }
+        if here != (if old < 9 || old - 9 >= s.ask_rows.len() { "" } else { s.ask_rows[old - 9].clone() }) { return true }
+    }
+    false
+}
+
 /// Where the highlighted row is now, if it is still there.
 priv fn ask_row(s: State, list: Vec<Choice>) -> u64 {
     if s.ask_on.is_empty() { return if s.ask_at < list.len() { s.ask_at } else { UNKNOWN } }
@@ -1754,6 +1812,8 @@ priv fn menu_choice(mut s: State, name: str, seen: u64) -> Option<Msg> {
     s.menu = false
     let msg = for c in s.menu_rows { if row_id(s, c) == name { break c.msg.clone() } } else { nothing_done(mut s); return .None }
     if moved_on(mut s, msg, seen) { return .None }
+    // These name what they are about.
+    if msg is .Go(_) || msg is .Locate(_) { return .Some(move msg) }
     for c in commands(s) { if row_id(s, c) == name { return .Some(move msg) } }
     say(mut s, "That can’t be done right now. Try again in a moment.", false, false)
     .None

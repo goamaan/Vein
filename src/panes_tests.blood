@@ -365,3 +365,27 @@ test "split refused pane has separate open, retry and privacy actions" {
     activate(mut s, ways.child("retry"))
     assert !s.right && s.other.loading
 }
+
+test "a click in the other side on empty space clears what was selected there" {
+    let s = split_sample()
+    change(mut s, .SwitchPane)
+    s.rows.truncate(4)
+    s.items.truncate(4)
+    s.picked.truncate(4)
+    pick(mut s, 2, false, false)
+    change(mut s, .SwitchPane)
+    change(mut s, .OtherPress { row: 9, toggle: false, range: false, menu: false, x: 5.0, y: 300.0 })
+    assert s.path == "/demo/Work/Archive" && s.picks == 0
+}
+
+test "a right-click in the other side is only about the file under it" {
+    // Whatever keys are held.
+    for (toggle, range) in [(false, false), (true, false), (false, true)] {
+        let s = split_sample()
+        change(mut s, .SwitchPane)
+        pick(mut s, 2, false, false)
+        change(mut s, .SwitchPane)
+        change(mut s, .OtherPress { row: 5, toggle, range, menu: true, x: 5.0, y: 100.0 })
+        assert s.menu && selected(s) == ["/demo/Work/Archive/note 5"]
+    }
+}

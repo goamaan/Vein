@@ -1,0 +1,17 @@
+file alpha.txt a
+file beta.txt b
+file gamma.txt c
+settle
+key Home
+stall .
+key d c
+frames 12
+key k c
+type gamma
+frames 20
+key Enter
+frames 5
+expect selected gamma.txt
+release .
+settle
+expect selected gamma.txt

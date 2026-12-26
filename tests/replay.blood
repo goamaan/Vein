@@ -247,8 +247,14 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             continue
         }
         if op == "menu" {
-            // Input has no right button, so send what the list makes of one.
-            let msg: Msg = .Press { x: std.num.parse_f32(p[1]) ?? 0.0, y: std.num.parse_f32(p[2]) ?? 0.0, wx: std.num.parse_f32(p[1]) ?? 0.0, wy: std.num.parse_f32(p[2]) ?? 0.0, row: if p.len() > 3 { std.num.parse_u64(p[3]) ?? UNKNOWN } else { UNKNOWN }, clicks: 1, toggle: false, range: false, menu: true }
+            // Input has no right button, so send what the list makes of one, or what it would for the row given.
+            let x = std.num.parse_f32(p[1]) ?? 0.0
+            let y = std.num.parse_f32(p[2]) ?? 0.0
+            let msg: Msg = if p.len() > 3 { .Press { x, y, wx: x, wy: y, row: std.num.parse_u64(p[3]) ?? UNKNOWN, clicks: 1, toggle: false, range: false, menu: true } } else {
+                let .Some(r) = scene.rect_of(list_id()) else { assert false; return }
+                let .Send(press) = list_input(s, ui.InputEvent { kind: .Down { button: .Right, clicks: 1 }, x: x - r.x, y: y - r.y, rect: r, mods: ui.Mods {}, time_ns: 0 }) else { assert false; return }
+                move press
+            }
             provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } {
                 let cmds = ui.Cmds.new<Msg>()
                 update(mut s, move msg, mut cmds, on)

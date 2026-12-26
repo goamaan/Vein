@@ -1,0 +1,37 @@
+dir Archive
+dir Archive/Old
+file Archive/Old/deep.txt ddddddddddddddddddddddddddddd
+file Archive/Plan.txt pppppppppppppppppppppppppppppppp
+file Archive/Notes.txt nnnnnnnnnnnnnnnnnnnnnnnnnnn
+file alpha.txt aaaaaaaaaaaaaaaaaa
+file beta.txt bbbbbbbbbbb
+settle
+key 4 co
+settle
+frames 60
+settle
+# Archive itself can be selected.
+move 766 508
+down 766 508
+up 766 508
+expect selected Archive
+# Something inside it can't, and doesn't stand for it.
+move 952 416
+down 952 416
+up 952 416
+expect unselected
+frames 20
+key Back c
+frames 20
+expect file Archive/Plan.txt pppppppppppppppppppppppppppppppp
+menu 814 567
+frames 20
+expect shows Open
+key Esc
+menu 952 416
+frames 20
+# The headless text is a little wider than the real one, so the name is shortened here.
+item Show in It…older
+settle
+expect path Archive
+expect selected Plan.txt

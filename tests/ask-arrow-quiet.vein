@@ -1,0 +1,19 @@
+dir Docs
+file alpha.txt a
+file mock-1.txt m
+file mock-2.txt m
+settle
+key Home
+key \ c
+settle
+key Home
+key Down
+expect selected alpha.txt
+key k c
+type mo
+frames 20
+key Down
+key Down
+key Enter
+settle
+expect file Docs/alpha.txt a

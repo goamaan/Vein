@@ -5,6 +5,15 @@ key k c
 type open with
 key Enter
 settle
+# The pointer on one row and the selection on another
+move 500 270
+settle
+key Down
+settle
+expect shows /Demo/Editor.app
+key Up
+settle
+expect shows /Demo/Reader.app
 type Editor
 settle
 key Enter

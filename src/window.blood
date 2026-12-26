@@ -590,6 +590,16 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+/// An application's own icon, or a plain symbol in the same space until it is here, or if it has none.
+priv fn app_picture(s: State, mut v: ui.View<Msg>, path: str, on: bool) {
+    v.col("app", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
+        if s.pics.lookup("A:$path") is .Some(p) {
+            if p.image != 0 { v.image("image", ui.Size { w: 24.0, h: 24.0 }, ui.ImageId { raw: p.image }); return }
+        }
+        symbol(mut v, "icon", "app", 16.0, if on { RED_TEXT } else { SOFT })
+    }
+}
+
 priv fn finder(s: State, mut v: ui.View<Msg>) {
     if !s.finder { return }
     let list = suggestions(s)
@@ -636,7 +646,7 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                         let look = v.style(ui.Style { radius: 7.0, bg: if on { .Some(rgb(PICKED)) } else { .None }, hover_bg: .Some(rgb(if on { PICKED } else { RAISED })) })
                         v.row_ix(i, ui.Box { h: .Fixed(34.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
                             v.on_click(.AskPick(i))
-                            symbol(mut v, "icon", list[i].icon, 14.0, if on { RED_TEXT } else { SOFT })
+                            if list[i].msg is .UseApp(path) { app_picture(s, mut v, path, on) } else { symbol(mut v, "icon", list[i].icon, 14.0, if on { RED_TEXT } else { SOFT }) }
                             v.text_box("title", fit(mut v, display_name(list[i].title), 380.0, ui.Font.sized(BODY, ui.FACE_REGULAR)), .Fill, .Fixed(17.0), ink(mut v, INK, BODY, ui.FACE_REGULAR))
                             v.text("note", list[i].note, ink(mut v, if on { 0xdcc6c9 } else { FAINT }, DETAIL, ui.FACE_REGULAR))
                         }

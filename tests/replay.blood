@@ -151,6 +151,17 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             else { assert stall == target; stall = "" }
             continue
         }
+        if op == "replace" {
+            // Change a fixture outside Vein. Hold the timestamp fixed so
+            // same-size replacements can only be distinguished by identity.
+            let target = "$start/${p[1]}"
+            assert paths.contains(target) && std.sys.Fs.resolve(target)? == target
+            let original = identity_of(target)
+            std.sys.Fs.write_atomic(target, p[2])?
+            std.sys.Fs.set_times(target, .Omit, .At(stamp))?
+            assert identity_of(target) != original
+            continue
+        }
         if op == "dump" {
             assert !out.is_empty() && !p[1].contains("/")
             dump(scene, s, "$out/${p[1]}.json")?
@@ -161,6 +172,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             assert target == start || target.starts_with("$start/")
             match p[1] {
                 "path" => assert s.path == target
+                "unselected" => assert s.picks == 0
                 "selected" => assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == p[2]
                 "loading" => assert s.loading
                 "error" => assert s.toast_bad

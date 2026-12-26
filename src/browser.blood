@@ -61,7 +61,7 @@ priv enum Reply {
     Handlers { serial: u64, apps: Applications }
     Note { text: str }
     ScanProgress { serial: u64, files: u64, bytes: u64 }
-    Indexed { serial: u64, paths: Vec<str>, note: str, groups: Vec<str> = [] }
+    Indexed { serial: u64, paths: Vec<str>, note: str, groups: Vec<DuplicateRow> = [] }
     Found { gen: u64, items: Vec<Entry> }
     Sought { gen: u64 }
     Drawn { key: str, pic: Painted }
@@ -172,6 +172,7 @@ priv struct State {
     touched: bool = false
     cut: bool = false
     indexed: Indexed = Indexed {}
+    pending_duplicate: Option<Candidate> = .None
     previous_scan: Indexed = Indexed {}
     picker: AppPicker = AppPicker {}
     finder: bool = false
@@ -655,6 +656,7 @@ priv fn heading_for(s: State) -> Spot { if s.loading { s.going.clone() } else { 
 
 /// Asks for a folder. The old one stays on screen until the new one is ready.
 priv fn request(mut s: State, at: Spot) {
+    s.pending_duplicate = .None
     s.gen += 1
     // A search box still showing this folder's text is worth keeping. One already changed for a visit isn't.
     // After a slow visit has given it back, it is this folder's own again.
@@ -716,6 +718,7 @@ priv fn go(mut s: State, path: str) {
 
 /// Steps back out of a visit that failed or was cancelled, with the search and both directions as they were.
 priv fn step_back(mut s: State) {
+    s.pending_duplicate = .None
     s.loading = false
     s.want = []
     // A slow visit gave the search back already, and it may have been changed since.

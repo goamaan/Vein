@@ -628,11 +628,11 @@ priv fn folder_tail(mut v: ui.View<Msg>, path: str, room: f32) -> str {
 
 priv fn duplicate_row(s: State, mut v: ui.View<Msg>, i: u64) {
     let path = s.indexed.paths[i]
-    let group = s.indexed.groups[i]
+    let group = s.indexed.groups[i].label
     let first = i
     let end = i + 1
-    while first > 0 && s.indexed.groups[first - 1] == group { first -= 1 }
-    while end < s.indexed.groups.len() && s.indexed.groups[end] == group { end += 1 }
+    while first > 0 && s.indexed.groups[first - 1].label == group { first -= 1 }
+    while end < s.indexed.groups.len() && s.indexed.groups[end].label == group { end += 1 }
     let room = std.num.min(560.0, v.vp().w - 32.0) - 160.0
     v.col("file", ui.Box { gap: 1.0 }) { mut v =>
         v.text("name", fit(mut v, display_name(leaf(path)), room, ui.Font.sized(BODY, ui.FACE_REGULAR)), ink(mut v, INK, BODY, ui.FACE_REGULAR))

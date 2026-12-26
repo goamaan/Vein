@@ -17,6 +17,8 @@ Skip it only for mechanical changes such as typos, or a fix that a council just 
 
 Each thread runs the councils for its own work. The lead thread runs those that cross threads. Council delegates are reviewers and must not launch another council. Reviews must not grow the scope.
 
+Give reviewers a pinned commit and the relevant check results. Use read-only review by default. Request a targeted reproduction when needed. Collect related fixes before starting a fresh three-provider round. If a provider reports a quota reset, coordinate retries with the lead, give the current release priority and review the latest commit once capacity returns. A failed request never counts as clearance.
+
 ## Who does what
 
 - Claude Opus leads UX, interaction, motion, visual design and interface copy.
@@ -36,7 +38,7 @@ Each thread runs the councils for its own work. The lead thread runs those that 
 - Test behaviour end to end by driving the real app headlessly, as well as by unit tests.
 - Wall-clock time varies between machines, so gate CI on counted work, allocations and size where possible, and keep timing limits generous there. Compare timings against `main` on the same machine.
 - Local checks and GitHub CI run the same commands. CI must pass before a merge. Never weaken or skip a check to get one through.
-- Run targeted blood test while iterating. Finish with `make check` and `make app`. Keep build products and .blood out of Git.
+- Run targeted blood test while iterating. Finish with `make verify` in a Git checkout. It queues full runs across worktrees and runs `make check smoke app` in one invocation. Use that combined command directly in a clean source archive. A separate `make app` repeats the full link and signing. Keep build products and .blood out of Git.
 
 ## Shipping
 

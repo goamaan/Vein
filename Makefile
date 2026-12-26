@@ -1,4 +1,6 @@
-.PHONY: host-check budgets rules app check run smoke release e2e replay driver
+# Keep timing samples isolated from other recipes, even with inherited -j.
+.NOTPARALLEL:
+.PHONY: verify preflight host-check budgets rules app check run smoke release e2e replay driver
 
 # macOS ties permissions such as Full Disk Access to the signature. "-" changes with every build, so
 # they have to be granted again. To keep them: make app SIGN="Apple Development"
@@ -14,10 +16,19 @@ app:
 	codesign --force --sign "$(SIGN)" dist/Vein.app
 	codesign --verify --strict dist/Vein.app
 
-check: rules e2e budgets host-check
-	blood test
-	blood check
+# Local worktrees share a queue. CI and clean release archives run directly.
+# Keep all goals in one make process so the signed app is built exactly once.
+verify:
+	@echo "Queueing full checks across local Vein worktrees"
+	@common=$$(git rev-parse --git-common-dir) && \
+		exec /usr/bin/lockf -k "$$common/vein-verify.lock" $(MAKE) check smoke app
+
+check: preflight e2e budgets host-check
+
+preflight: rules
 	blood lint src/*.blood
+	blood check
+	blood test
 
 # Keep the edit and run loop fast. CI, make app and release use full LTO.
 run: RELEASE_FLAGS := --release

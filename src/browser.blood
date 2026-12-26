@@ -1462,13 +1462,14 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .AskMove(by) => {
             let n = suggestions(s).len()
-            if n > 0 && !s.tag_path.is_empty() && !s.tag_highlight && (by == 1 || by == -1) {
+            if n == 0 { return }
+            if !s.tag_path.is_empty() && !s.tag_highlight && (by == 1 || by == -1) {
                 s.tag_highlight = true
                 s.ask_at = if by == 1 { 0 } else { n - 1 }
                 return
             }
             if !s.tag_path.is_empty() { s.tag_highlight = true }
-            if n > 0 { s.ask_at = ((s.ask_at + n).to_i64() + by).to_u64() % n }
+            s.ask_at = ((s.ask_at + n).to_i64() + by).to_u64() % n
         }
         .Escape => {
             s.refocus = true

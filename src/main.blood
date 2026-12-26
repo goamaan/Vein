@@ -645,7 +645,11 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             change(mut s, move other)
         }
     }
-    if !s.finder { s.tag_path = "" }
+    if !s.finder {
+        s.tag_path = ""
+        s.tag_id = ""
+        if !s.picker.files.is_empty() { s.picker = AppPicker { serial: s.picker.serial } }
+    }
     if !s.finder && s.indexed.active { reset_indexed(mut s) }
     if s.closing && s.acting == 0 && s.tabs.len() < 2 { s.closing = false; cmds.quit() }
     if s.other.loading && s.other_gen != old_other { cmds.after(std.time.millis(SLOW_MS), .OtherLoading(s.other_gen)) }

@@ -223,3 +223,33 @@ test "revealing a local tag result cancels a slow visit and ignores its late lis
     assert s.path == "/demo/Work" && s.query.is_empty() && s.rows.len() == 3
     assert selected(s) == ["/demo/Work/file 1.txt"]
 }
+
+test "the tag picker keeps focus between result batches until its exact target returns or search ends" {
+    for returns in [true, false] {
+        let s = sample(1)
+        let items = s.items.clone()
+        change(mut s, .Query("tag:Blue"))
+        let target = found("Archive/b.txt")
+        add_found(mut s, [target.clone()])
+        show_tags(mut s)
+        inspect(mut s)
+        reload(mut s)
+        inspect(mut s)
+        answer_with(mut s, "/demo/Work", items, .None)
+        inspect(mut s)
+        assert s.finder && s.stale
+        hear(mut s, .Found { gen: s.seek, items: [found("Archive/a.txt")] })
+        inspect(mut s)
+        assert s.finder && s.picks == 0 && s.tag_path == "/demo/Work/Archive/b.txt"
+        change(mut s, .Ask("Review"))
+        assert words(drawn(s, 480.0, 320.0)).contains("Reading tags…")
+        if !returns { target.identity = "1:replacement" }
+        hear(mut s, .Found { gen: s.seek, items: [target] })
+        inspect(mut s)
+        assert s.finder && s.ask == "Review"
+        hear(mut s, .Sought { gen: s.seek })
+        inspect(mut s)
+        assert s.finder == returns && s.tag_path.is_empty() == !returns
+        if returns { assert tag_target_selected(s) && s.ask == "Review" }
+    }
+}

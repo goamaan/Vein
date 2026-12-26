@@ -15,6 +15,12 @@ priv fn inspect(mut s: State) {
     // A refresh can change the selected path or replace it in place. Never
     // retarget an open picker to the item that happened to take its place.
     if !s.tag_path.is_empty() && !s.loading && !tag_target_selected(s) {
+        // A later batch may restore this exact search result. Keep input
+        // in Tags, with no actionable choices, until it returns or search ends.
+        if s.picks == 0 && (s.stale || s.seeking) && s.wish.contains("${s.tag_id}/${std.path.relative(s.path, s.tag_path)}") {
+            s.inspection = Inspection { serial: s.inspection.serial }
+            return
+        }
         s.tag_path = ""
         s.tag_id = ""
         s.finder = false

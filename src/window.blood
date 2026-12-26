@@ -699,7 +699,7 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                 rule(mut v, "line")
                 v.col("results", ui.Box { pad: ui.Insets.all(6.0) }) { mut v =>
                     if list.is_empty() {
-                        v.row("none", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", if tagging { if s.loading || s.inspection.waiting { "Reading tags…" } else if !tags_ready(s) { "Tags are unavailable for this item." } else { "Enter a shorter tag name." } } else if indexed { index_message(s) } else if apps && s.picker.waiting { "Finding applications…" } else if apps && s.picker.apps.paths.is_empty() { "No registered app opens the selection" } else { "Nothing matches" }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
+                        v.row("none", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", if tagging { if s.loading || s.picks == 0 || s.inspection.waiting { "Reading tags…" } else if !tags_ready(s) { "Tags are unavailable for this item." } else { "Enter a shorter tag name." } } else if indexed { index_message(s) } else if apps && s.picker.waiting { "Finding applications…" } else if apps && s.picker.apps.paths.is_empty() { "No registered app opens the selection" } else { "Nothing matches" }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
                     }
                     for i in first..std.num.min(first + room, list.len()) {
                         let on = i == s.ask_at && (!tagging || s.tag_highlight)

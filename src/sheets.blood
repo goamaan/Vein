@@ -1,12 +1,12 @@
 namespace vein
 
 /// The dimmed window and centred card behind every question.
-priv fn sheet(mut v: ui.View<Msg>, key: str, wide: f32, body: |mut ui.View<Msg>| -> ()) {
+priv fn sheet(s: State, mut v: ui.View<Msg>, key: str, wide: f32, body: |mut ui.View<Msg>| -> ()) {
     v.stack(key, ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(rgb(0x0a0809).with_alpha(0.5)), fade_enter: true, transition: .Curve(ui.motion.LEAD.enter) }) }) { mut v =>
         v.col("frame", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.num.max(v.vp().h * 0.16, 16.0), left: 16.0, right: 16.0 } }) { mut v =>
             let style = v.style(ui.Style {
                 overlay: true, bg: .Some(rgb(0x231e1f)), border: .Some(rgb(0x433a3b)), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(20.0)
-                shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: -8.0, transition: .Curve(ui.motion.SWIFT.enter)
+                shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: enter_offset(s, -8.0), transition: .Curve(ui.motion.SWIFT.enter)
             })
             v.col("card", ui.Box { max_w: wide, gap: 12.0, style }) { mut v => v.key(.Escape, ui.Mods {}, .Escape); body(mut v) }
         }
@@ -38,7 +38,7 @@ priv fn clash_side(s: State, mut v: ui.View<Msg>, key: str, title: str, path: st
 /// Two things want one name. Both are shown, and nothing has been touched yet.
 priv fn clash_sheet(s: State, mut v: ui.View<Msg>) {
     if s.tangles.is_empty() { return }
-    sheet(mut v, "clash", 580.0) { mut v => clash_body(s, mut v) }
+    sheet(s, mut v, "clash", 580.0) { mut v => clash_body(s, mut v) }
 }
 
 priv fn clash_body(s: State, mut v: ui.View<Msg>) {
@@ -81,7 +81,7 @@ priv fn settle_label(how: str) -> str { match how { "skip" => "Skip", "replace" 
 /// The one thing Vein can't undo, so it always asks.
 priv fn delete_sheet(s: State, mut v: ui.View<Msg>) {
     if s.doomed.is_empty() { return }
-    sheet(mut v, "delete", 420.0) { mut v =>
+    sheet(s, mut v, "delete", 420.0) { mut v =>
         let one = s.doomed.len() == 1
         v.text("title", fit(mut v, if one { "Delete “${display_name(leaf(s.doomed[0]))}” forever?" } else { "Delete ${grouped(s.doomed.len())} items forever?" }, 380.0, ui.Font.sized(TITLE, ui.FACE_SEMIBOLD)), ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
         v.text("note", if one { "It will be gone for good. This can’t be undone." } else { "They will be gone for good. This can’t be undone." }, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
@@ -122,10 +122,10 @@ priv fn progress(s: State, mut v: ui.View<Msg>) {
     v.col("progress", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: FOOT + 16.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         let glass = v.style(ui.Style {
             overlay: true, corners: .Capsule, bg: .Some(rgb(0x1a0d10).with_alpha(0.86)), border: .Some(rgb(0x8f2a3a)), border_w: 1.0, clip_children: true, frost: 0.6
-            shadow_blur: 26.0, shadow_dy: 8.0, shadow_alpha: 0.5, fade_enter: true, fade_exit: true, enter_dy: 14.0, transition: .Curve(ui.motion.POP.enter)
+            shadow_blur: 26.0, shadow_dy: 8.0, shadow_alpha: 0.5, fade_enter: true, fade_exit: true, enter_dy: enter_offset(s, 14.0), transition: .Curve(ui.motion.POP.enter)
         })
         v.stack("vial", ui.Box { w: .Fixed(wide), h: .Fixed(tall), style: glass }) { mut v =>
-            v.canvas_styled("liquid", ui.Size { w: wide, h: tall }, v.style(ui.Style { overlay: true })) { mut c, _t => let t = (c.t_ns / 1_000_000 % 600_000).to_f32() / 1000.0; liquid(mut c, wide, tall, level, f.total == 0, t) }
+            v.canvas_styled("liquid", ui.Size { w: wide, h: tall }, v.style(ui.Style { overlay: true })) { mut c, _t => let t = if reduced(s) { 0.0 } else { (c.t_ns / 1_000_000 % 600_000).to_f32() / 1000.0 }; liquid(mut c, wide, tall, level, f.total == 0, t) }
             v.row("words", ui.Box { h: .Fill, align: .Center, gap: 10.0, pad: ui.Insets { left: 20.0, right: 9.0 } }) { mut v =>
                 v.col("text", ui.Box { h: .Fill, justify: .Center, gap: 1.0 }) { mut v =>
                     let first = if f.total > 0 { "${s.doing} ${size_text(f.done)} of ${size_text(f.total)}" } else if f.items > 0 { "${s.doing} ${grouped(f.items)} items" } else { "${s.doing}…" }
@@ -189,7 +189,7 @@ priv fn liquid(mut c: ui.canvas.Ctx, w: f32, h: f32, level: f32, loose: bool, t:
 
 /// Rings and drops where files landed.
 priv fn splash_view(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
-    if s.splash_n == 0 { return }
+    if reduced(s) || s.splash_n == 0 { return }
     let p = v.spring("splash-${s.splash_n}", if s.splashing { 0.0 } else { 1.0 }, ui.motion.DRIFT)
     if p >= 0.995 { return }
     v.canvas("splash", ui.Size { w, h }) { mut c, _t =>
@@ -242,7 +242,8 @@ priv fn seat(s: State, left: f32, top: f32) -> Tile {
 
 /// A large look at the selected file, without leaving the window. It grows out of the file and back into it.
 priv fn peek(s: State, mut v: ui.View<Msg>, left: f32, top: f32) {
-    let open = v.spring("peek", if s.peek && s.picks == 1 { 1.0 } else { 0.0 }, ui.motion.MORPH)
+    let target: f32 = if s.peek && s.picks == 1 { 1.0 } else { 0.0 }
+    let open = if reduced(s) { target } else { v.spring("peek", target, ui.motion.MORPH) }
     if open < 0.01 || s.picks != 1 { return }
     let vp = v.vp()
     let e = s.items[s.rows[chosen(s)]]

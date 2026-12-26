@@ -232,3 +232,31 @@ expect selected p160.png
 size 1120 360
 key 1 co
 expect in-view
+# Whatever comes first after the change goes by the new size. A name typed into the box that was asked for,
+size 1120 720
+frames 80
+key 2 co
+settle
+key Home
+type p110
+size 2000 1200
+key F2
+type renamed
+key Enter
+settle
+expect file renamed.png x
+expect absent p110.png
+# the wheel,
+size 1120 360
+wheel 400 200 90000
+expect fitted
+# and a second list beside the first.
+size 1120 720
+frames 80
+key 1 co
+settle
+key Home
+type p118
+size 1120 360
+key \ c
+expect in-view

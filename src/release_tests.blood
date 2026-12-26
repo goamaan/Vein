@@ -1,0 +1,52 @@
+namespace vein
+
+// Drive the actual local CLI against a disposable Git repository and offline transports.
+// The successful path pins a merge, advances main, resumes staging and stops before publish.
+test "release rehearsal refuses changed bytes, wrong refs, skipped checks and missing approvals" {
+    provide { std.sys.Host } {
+        let cmd = std.sys.command("/usr/bin/python3")
+        cmd.args = ["scripts/ship.py", "dry-run", "normal", "owner", "lost"]
+        let cases = [
+            ("draft", "release identity"), ("provenance", "local build provenance"),
+            ("untracked-build", "missing local build"), ("unprotected", "main is unprotected"),
+            ("approval", "lead approval"), ("no-lead", "lead approval"), ("manual", "complete the council"), ("council", "complete the council"),
+            ("commit", "release metadata"), ("version", "release identity"), ("off-main", "release commit"),
+            ("tag", "remote tag"), ("open", "expected merged"), ("dirty", "dirty working tree"),
+            ("asset", "draft bytes"), ("checksum", "checksum file"), ("replace", "verified release"),
+            ("extra", "unexpected assets"), ("duplicate", "ambiguous release"), ("notes", "release metadata"),
+            ("cancelled", "release CI did not pass"), ("skipped", "release-check must succeed"), ("missing", "missing release CI")
+        ]
+        for c in cases { cmd.args.push(c.0.clone()) }
+        let result = std.sys.Process.run(cmd)?
+        assert result.stdout.contains("Resuming after draft creation")
+        assert result.stdout.contains("Resuming interrupted upload")
+        assert result.stdout.contains("confirmed normal") && result.stdout.contains("confirmed owner")
+        assert result.stdout.contains("Resuming after lost response") && result.stdout.contains("confirmed lost")
+        for c in cases { assert result.stdout.contains("refused ${c.0} ${c.1}") }
+    }
+}
+
+test "the download verifier rejects AppleDouble files even when the checksum matches" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-zip")?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        for item in ["Vein.app/Contents/._Info.plist", "__MACOSX/metadata"] {
+            let file = "$root/$item"
+            let archive = "$root/archive-${leaf(item)}.zip"
+            std.sys.Fs.make_dir_all(folder_of(file))?
+            std.sys.write_text(file, "synthetic")?
+            let zip = std.sys.command("/usr/bin/zip")
+            zip.cwd = root.clone()
+            zip.args = ["-q", archive.clone(), item.clone()]
+            let _ = std.sys.Process.run(zip)?
+            let hash = std.sys.command("/usr/bin/shasum")
+            hash.args = ["-a", "256", archive.clone()]
+            let digest = std.sys.Process.run(hash)?.stdout.split(" ")[0].clone()
+            let verify = std.sys.command("/bin/bash")
+            verify.args = ["scripts/verify-download.sh", archive.clone(), digest]
+            let result = std.sys.Process.run_status(verify)?
+            assert result.status is .Code { code: 1 } && result.stderr.contains("AppleDouble metadata")
+        }
+    }
+}

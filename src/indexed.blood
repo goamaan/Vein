@@ -10,6 +10,9 @@ priv struct Indexed {
     submitted: bool = false
     note: str = ""
     paths: Vec<str> = []
+    duplicates: bool = false
+    invalidated: bool = false
+    groups: Vec<DuplicateRow> = []
 }
 
 priv fn start_indexed(mut s: State, documents: bool) {
@@ -42,8 +45,9 @@ priv fn indexed_choices(s: State) -> Vec<Choice> {
         let label = "Search for “${display_name(s.ask.trim())}”"
         list.push(Choice { title: label, note: "Return", icon: "magnifyingglass", msg: .RunIndex })
     }
-    for path in s.indexed.paths {
-        list.push(Choice { title: "${leaf(path)}  ·  ${short_path(s, folder_of(path))}", note: "Show", icon: "doc", msg: .Locate(path.clone()) })
+    for i in 0..s.indexed.paths.len() {
+        let path = s.indexed.paths[i]
+        list.push(Choice { title: "${leaf(path)}  ·  ${short_path(s, folder_of(path))}", note: if i < s.indexed.groups.len() { s.indexed.groups[i].label.clone() } else { "Show" }, icon: "doc", msg: .Locate(path.clone()) })
     }
     move list
 }
@@ -60,6 +64,12 @@ priv fn index_pick(mut s: State, i: u64) {
         return
     }
     if i >= s.indexed.paths.len() { return }
+    if s.indexed.duplicates {
+        if s.indexed.invalidated || i >= s.indexed.groups.len() { return }
+        let file = s.indexed.groups[i].file.clone()
+        reveal_duplicate(mut s, move file)
+        return
+    }
     let path = s.indexed.paths[i].clone()
     reset_indexed(mut s)
     s.finder = false
@@ -168,9 +178,13 @@ priv fn collect_indexed(cmd: std.sys.Command, folder: str, hidden: bool, going: 
     }
 }
 
-priv fn index_worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) needs { std.sys.Process } {
+priv fn index_worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) needs { std.sys.Process, Darwin, std.sys.Fs } {
     loop {
         let .Ok(job) = try jobs.recv() else { break }
+        if job is .Duplicates { serial, folder, home, hidden } {
+            let result = duplicate_files(folder, home, hidden, jobs, replies, serial)
+            let _ = replies.send(.Indexed { serial, paths: result.paths.clone(), groups: result.groups.clone(), note: result.note.clone() })
+        }
         if job is .Index { serial, folder, query, hidden } {
             if query.is_empty() || jobs.len() > 0 { continue }
             let result = indexed_results(folder, query, hidden, || jobs.len() == 0 && !jobs.is_closed())
@@ -180,7 +194,8 @@ priv fn index_worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Repl
 }
 
 priv fn index_message(s: State) -> str {
-    if s.indexed.waiting { return "Searching Spotlight…" }
+    if s.indexed.waiting && s.indexed.duplicates && !s.indexed.note.is_empty() { return s.indexed.note.clone() }
+    if s.indexed.waiting { return if s.indexed.duplicates { "Comparing files…   Esc cancels" } else { "Searching Spotlight…" } }
     if !s.indexed.note.is_empty() { return s.indexed.note.clone() }
     if s.indexed.submitted { return "No indexed matches. Some folders may be excluded." }
     if s.ask.trim().is_empty() { return "" }

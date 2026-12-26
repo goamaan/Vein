@@ -180,6 +180,7 @@ priv fn switch_pane(mut s: State) -> bool {
     s.other_gen += 1
     s.seek += 1
     s.going = spot(s)
+    s.pending_duplicate = .None
     s.want = []
     s.wish = Set.new()
     s.keep_top = false

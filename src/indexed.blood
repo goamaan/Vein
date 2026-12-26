@@ -77,9 +77,7 @@ priv fn index_pick(mut s: State, i: u64) {
     reset_indexed(mut s)
     s.finder = false
     s.refocus = true
-    let dir = folder_of(path)
-    if s.path == dir && !s.loading { change(mut s, .Show(leaf(path))) }
-    else { go(mut s, dir); s.want = [leaf(path)]; s.eager = false }
+    change(mut s, .Locate(move path))
 }
 
 priv fn allowed_result(path: str, folder: str, hidden: bool) -> bool {

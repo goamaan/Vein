@@ -133,6 +133,7 @@ priv fn show_tags(mut s: State) {
     s.ask = ""
     s.ask_at = 0
     s.ask_on = ""
+    s.ask_look = false
 }
 
 priv fn tag_target_selected(s: State) -> bool {

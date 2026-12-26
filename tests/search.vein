@@ -24,24 +24,40 @@ key Esc
 settle
 key k c
 type Search Document Contents
+settle
+expect shows PDF & Office
 key Enter
-type invoice
+settle
+expect shows Search inside documents in “Work”
+type i
+settle
+expect shows Enter at least two characters.
+type nvoice
+settle
+expect shows Search for “invoice”
 key Enter
 settle
 expect log spotlight invoice
+expect shows Return shows it in its folder
 key Enter
 settle
 expect path Archive
 expect selected Invoice.pdf
 key Up c
 settle
+size 480 320
 key k c
 type Search This Mac
+settle
+expect shows Names
 key Enter
+settle
+expect shows Search This Mac by name
 type Invoice
 key Enter
 settle
 expect log spotlight Invoice
+expect shows Return shows it in its folder
 key Enter
 settle
 expect path Archive

@@ -49,7 +49,7 @@ Give reviewers a pinned commit and the relevant check results. Use read-only rev
 - `main` must always be releasable. The lead decides when to release. The owner can call for or stop one at any time.
 - For each release, follow RELEASING.md. A successful manual `release-check` on the exact main release commit is required. Released builds are Developer ID signed, notarized and stapled, and tested as downloaded. Publishing needs the lead's explicit go for that exact version and checksum.
 - Never put credentials in the repository, logs or chat.
-- The README may only claim what the app does.
+- After every public release, revisit how we describe Vein. In the download-link PR, refresh the README’s opening, examples, screenshots and shortcuts where the release changes what people can do. Keep GitHub’s About description in sync. Lead with the file workflows that make Vein worth switching to and use speed and size as supporting evidence. Only describe features in the public download. Leave out plans and features that require building from source.
 
 ## Working on files
 

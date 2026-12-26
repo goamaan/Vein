@@ -1,64 +1,53 @@
 <p align="center"><img src="assets/Vein.svg" width="112" alt=""></p>
 <h1 align="center">Vein</h1>
-<p align="center">A fast, small Finder alternative for the Mac, written in <a href="https://blood-lang.org">Blood</a>.</p>
+<p align="center">A fast, native Finder replacement for macOS, written in <a href="https://blood-lang.org">Blood</a>.</p>
+<p align="center">Work in two folders at once. See what’s taking up space. Undo a move even after you quit.</p>
 
-![The Veins view: a folder drawn as branches, each as thick as the space it takes](assets/screenshots/veins.png)
+<p align="center"><strong><a href="https://github.com/goamaan/Vein/releases/download/v0.1.0/Vein-macOS.zip">Download Vein 0.1.0</a></strong> · Apple silicon · macOS 15 or later</p>
 
-- **Fast.** On an M1 Pro, scrolling a folder of 100,000 files takes about 1.5 ms per frame.
-- **Small.** The app is about 3 MB, and it's native: no web view and no account.
-- **Safe.** Vein asks before it replaces anything, and ⌘Z takes back almost every change, even after you quit.
-- **Private.** Vein has no network code.
+![Split View with Credits.txt selected in Studio and the Delivery folder open beside it](assets/screenshots/split.png)
 
-## Download
+## Keep both folders in sight
 
-[Download Vein 0.1.0](https://github.com/goamaan/Vein/releases/download/v0.1.0/Vein-macOS.zip) for Apple silicon Macs running macOS 15 or later.
+Select a folder and press `⌘\` to open it beside the one you’re in. **Tab** switches between the two lists. Select files and press **F5** to copy them across or **F6** to move them. The buttons at the bottom show where they’ll go.
+
+If there’s already a `Credits.txt` in Delivery, Vein shows the sizes and dates side by side. Keep both copies, skip the file or replace it. For folders, you can also merge without overwriting files.
+
+![Vein compares the two copies of Credits.txt and highlights Keep Both](assets/screenshots/replace.png)
+
+**Changed your mind?** Press ⌘Z. Vein remembers up to 100 changes, even after you quit and reopen it. Put Back restores an item from the Trash to its original folder. [Some changes can’t be undone.](#good-to-know)
+
+## See where your disk space went
+
+In **Veins** (⌥⌘4), the thicker the branch, the more space it takes. Follow the thickest branch below and you’ll find 31.9 GB of your 32.2 GB in one folder, Studio. Double-click a folder to explore it, or switch to the **size map** (⌥⌘3) to compare files and folders by area.
+
+![Veins shows the thick branch from Documents to Studio and a 12.8 GB Brand film folder inside it](assets/screenshots/veins.png)
+
+## Stay on the keyboard
+
+- **Find a file by a line you remember.** ⌘F filters the open folder as you type, then searches subfolders by name and looks inside text and code files up to 2 MB.
+- **Flip through photos.** Press Space to peek, then use the arrow keys. The last picture stays visible until the next one is ready. Space also previews text. ⌥Space opens Quick Look.
+- **Rename a whole selection.** Press F2 to replace text or number files in order. Preview the old and new names side by side before you apply the change.
+- **Jump to a folder or run a command.** Press ⌘K and type a path or a command name. Try Open With to choose an app for up to 20 files without changing the default.
+- **Paste paths into Terminal.** Choose Copy Shell-Quoted Path in ⌘K to quote each selected path separately. Copy Name and Copy Relative Path are there too. Right-click a folder to open it in Terminal.
+
+## Fast in large folders
+
+On an M1 Pro, Vein took about **0.5 ms per frame** to redraw a list while scrolling through 100,000 items in our [headless benchmark](https://github.com/goamaan/Vein/blob/v0.1.0/tests/README.md#budgets). The app is about **3.4 MB** installed. It has no network code and needs no account.
+
+## Install
 
 Open the ZIP, drag Vein to Applications, then open it there. Vein is signed with Developer ID and notarized by Apple.
 
-## Build from source
+## Keyboard shortcuts
 
-To build Vein yourself, you need an Apple Silicon Mac with macOS 15 or later, Xcode Command Line Tools 16.3 or later, and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22).
-
-```sh
-git clone https://github.com/goamaan/Vein.git
-cd Vein
-blood pkg fetch
-make run
-```
-
-This builds `dist/Vein.app` and opens it. Drag the app to Applications to keep it.
-
-## What it does
-
-**See where your space went.** The size map draws a folder by how much room each item takes, and opening one zooms into it. Veins draws the folder as branches: the thicker the branch, the more it holds.
-
-**Look without opening.** Space shows a picture, the start of a text file, or the facts about anything else. Use the arrow keys to step through pictures. The last picture stays on screen until the next is ready.
-
-**Check permissions.** ⌘I shows the selected item’s POSIX mode and the permissions for its owner, group and everyone else. With nothing selected, it shows the open folder. Access lists and macOS privacy controls can affect what you can do.
-
-**Keep folders close.** Right-click a folder and choose Add to Sidebar, or press ⌃⌘T. Edit next to Favorites lets you reorder your folders and the standard ones. In ⌘K, use Move Favorite Up or Down. Removing a shortcut leaves the folder alone.
-
-**Choose an app.** Right-click up to 20 files and choose Open With, or find it in ⌘K. Type to filter the apps macOS lists for all the selected files. This opens them once without changing the default. Terminal is offered separately for folders.
-
-**Find things.** ⌘F filters the open folder as you type, then looks through every folder below it, first at names and then inside text and code files up to 2 MB. ⌘K runs any command, jumps to a folder, or opens a path you type.
-
-**Work with paths.** Right-click to open a folder in Terminal. For a file, Terminal opens its enclosing folder. In ⌘K, try Copy Name, Copy Relative Path or Copy Shell-Quoted Path. The last one quotes each absolute path separately for pasting into a shell.
-
-**Copy without surprises.** When a name is taken, choose Replace, Merge, Keep Both or Skip, for one item or all of them. Merge never overwrites. Cancelling a copy never leaves a half-copied file.
-
-![Vein asks whether to replace, skip or keep both files](assets/screenshots/replace.png)
-
-**Change your mind.** Undo covers the last 100 changes and survives a restart. Put Back returns a file from the Trash to where it came from.
-
-**And the rest.** Tabs, list and grid views, folder sizes, renaming many files at once, a details pane, zip, and drag and drop with other apps.
-
-## Keys
-
-| Key | Does |
+| Shortcut | Action |
 | --- | --- |
 | Return, ⌘↓ | Open |
 | Space, ⌥Space | Peek, Quick Look |
-| F2 | Rename |
+| F2 | Rename one or more files |
+| `⌘\` | Open or close Split View |
+| Tab, F5, F6 | Switch panes, copy across, move across in Split View |
 | ⌘C, ⌘X, ⌘V | Copy, cut, paste |
 | ⌥⌘V | Move the copied files here |
 | ⌘D | Duplicate |
@@ -75,16 +64,30 @@ This builds `dist/Vein.app` and opens it. Drag the app to Applications to keep i
 
 ## Good to know
 
-- **Trash:** macOS hides it from apps without Full Disk Access. Until you allow that, Vein shows only what it put there itself.
-- **Permissions:** `make app` signs the app only for this Mac, so macOS asks for them again after each build. `make app SIGN="Apple Development"` signs with your own certificate instead, which should keep them.
-- **Other disks:** a file you replace on another disk goes to that disk's Trash, and Vein can't undo it.
-- **Search** doesn't read PDFs or Office documents yet, and skips your Library folder.
-- **Not built yet:** tags, editing permissions and connecting to servers. See the [roadmap](ROADMAP.md).
-- **Settings and undo history** are kept in `~/Library/Application Support/Vein`.
+- **Undo and Trash.** Permanent deletion can’t be undone. If you replace a file on another disk, the original goes to that disk’s Trash and Vein can’t restore it. Without Full Disk Access, Vein shows only the items it put in the Trash itself.
+- **Search.** ⌘F skips your Library folder and doesn’t search inside PDFs or Office documents.
+- **Favorites.** Select a folder and press ⌃⌘T to add it to the sidebar. Use Edit next to Favorites to reorder shortcuts. Removing a shortcut leaves the folder alone.
+- **Permissions.** ⌘I shows the POSIX permissions for the selection or, with nothing selected, the open folder. Access lists and macOS privacy controls also affect what you can do.
+- **Local data.** Vein keeps settings and undo history in `~/Library/Application Support/Vein`.
+
+## Build from source
+
+To build Vein yourself, you need an Apple silicon Mac with macOS 15 or later, Xcode Command Line Tools 16.3 or later, and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22).
+
+```sh
+git clone https://github.com/goamaan/Vein.git
+cd Vein
+blood pkg fetch
+make run
+```
+
+This builds `dist/Vein.app` and opens it. Drag the app to Applications to keep it.
+
+By default, `make app` signs the app only for this Mac, so macOS asks for permissions again after each build. Use `make app SIGN="Apple Development"` to sign with your own certificate instead.
 
 ## The code
 
-Everything is in `src`. `ops.blood` makes every change to your files, `folder.blood` reads folders, `browser.blood` holds what the window knows, and `window.blood`, `views.blood`, `veins.blood` and `sheets.blood` draw it. `make check` runs the tests.
+Everything is in `src`. `ops.blood` makes every change to your files, `folder.blood` reads folders, `browser.blood` holds what the window knows, and `window.blood`, `views.blood`, `veins.blood` and `sheets.blood` draw it. `make verify` runs the [full checks](tests/README.md).
 
 Vein isn't taking pull requests, but [bug reports](CONTRIBUTING.md) are welcome.
 

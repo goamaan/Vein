@@ -12,6 +12,7 @@ priv struct Inspection {
 }
 
 priv fn inspect(mut s: State) {
+    if editing_access(s) { return }
     if s.loading && s.again && s.details && s.picks == 1 {
         let selected = s.rows[chosen(s)]
         if s.inspection.id == s.items[selected].identity && s.inspection.path == full(s, selected) { return }
@@ -36,9 +37,15 @@ priv fn inspector(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)
     loop {
         let .Ok(job) = try jobs.recv() else { break }
         if jobs.len() > 0 { continue }
-        if job is .Inspect { serial, path, id } {
-            if replies.send(.Inspected { serial, mode: read_mode(path, id), tags: if id.is_empty() { Tags {} } else { read_tags(path, id) } }).is_err() { break }
-        }
+        if inspection_reply(job) is .Some(reply) && replies.send(move reply).is_err() { break }
+    }
+}
+
+priv fn inspection_reply(job: Job) -> Option<Reply> needs { std.sys.Fs, Darwin } {
+    match job {
+        .ReadAccess { serial, path, id } => .Some(.AccessReady { serial, result: read_access(path, id) })
+        .Inspect { serial, path, id } => .Some(.Inspected { serial, mode: read_mode(path, id), tags: if id.is_empty() { Tags {} } else { read_tags(path, id) } })
+        _ => .None
     }
 }
 
@@ -74,7 +81,12 @@ priv fn permission_rows(s: State, mut v: ui.View<Msg>) {
         v.space()
         let value = if info.waiting || info.path.is_empty() { "…" } else if mode == 0 { "Unavailable" } else { mode_number(mode) }
         v.text("bits", value, ink(mut v, SOFT, DETAIL, ui.FACE_MONO))
+        if can_edit_access(s) {
+            v.spacer("gap", .Fixed(10.0), .Fixed(1.0))
+            v.text("edit", "Edit…", ink(mut v, RED_TEXT, DETAIL, ui.FACE_MEDIUM))
+        }
     }
+    if can_edit_access(s) { v.on_click(.EditPermissions); v.describe(0, "Edit Permissions") }
     if mode == 0 {
         for role in ["Owner", "Group", "Others"] { fact(mut v, role, "—") }
         v.spacer("note-space", .Fixed(1.0), .Fixed(14.0))
@@ -165,4 +177,150 @@ priv fn read_access(path: str, id: str) -> AccessRead needs { Darwin } {
     let .Some(fd) = permission_fd(path) else { return AccessRead { problem: "Vein couldn’t open this item safely." } }
     defer { let _ = Darwin.close_only(fd) }
     access_on(fd, id)
+}
+
+priv struct PermissionSheet {
+    serial: u64 = 0
+    path: str = ""
+    id: str = ""
+    waiting: bool = false
+    problem: str = ""
+    before: Access = Access {}
+    draft: u64 = 0
+}
+
+priv fn editing_access(s: State) -> bool { !s.permissions.path.is_empty() }
+
+priv fn permission_message(msg: Msg) -> bool {
+    match msg {
+        .FocusPermission(_) | .TogglePermission(_) | .ApplyPermissions | .Escape | .Poll | .Tick | .Area { .. } |
+        .Slow(_) | .OtherLoading(_) | .Dismiss(_) | .Rested(_) | .Faded | .Splashed(_) | .Bloomed | .DragEnd | .DragOut => true
+        _ => false
+    }
+}
+
+priv fn can_edit_access(s: State) -> bool {
+    if s.picks != 1 || s.loading || in_trash(s) || s.path.is_empty() { return false }
+    let e = s.items[s.rows[chosen(s)]]
+    e.kind != "Link" && !e.identity.is_empty() && !e.identity.ends_with(":empty")
+}
+
+priv fn edit_permissions(mut s: State) {
+    if !can_edit_access(s) || s.renaming || s.many || s.preferences || !s.tangles.is_empty() || !s.doomed.is_empty() { return }
+    if s.acting > 0 { say(mut s, "Vein is finishing another change.", true, false); return }
+    let row = s.rows[chosen(s)]
+    let path = full(s, row)
+    let id = s.items[row].identity.clone()
+    let serial = s.permissions.serial + 1
+    s.finder = false
+    s.peek = false
+    s.permissions = PermissionSheet { path: path.clone(), id: id.clone(), serial, waiting: true }
+    s.outbox.push(.ReadAccess { path, id, serial })
+}
+
+priv fn close_permissions(mut s: State) {
+    s.permissions = PermissionSheet { serial: s.permissions.serial }
+    s.inspection = Inspection { serial: s.inspection.serial }
+    s.refocus = true
+}
+
+priv fn same_target(s: State) -> bool {
+    if !can_edit_access(s) { return false }
+    let row = s.rows[chosen(s)]
+    s.items[row].identity == s.permissions.id && full(s, row) == s.permissions.path
+}
+
+priv fn toggle_permission(mut s: State, bit: u64) {
+    if !editing_access(s) || s.permissions.waiting || !s.permissions.problem.is_empty() || bit >= 9 { return }
+    let draft = s.permissions.draft ^ (1u64 << bit)
+    if safe_bits(draft, s.permissions.before.folder) { s.permissions.draft = draft }
+}
+
+priv fn can_apply_access(s: State) -> bool {
+    let p = s.permissions
+    editing_access(s) && !p.waiting && p.problem.is_empty() && s.acting == 0 && same_target(s) &&
+        p.draft != p.before.bits && safe_bits(p.draft, p.before.folder)
+}
+
+priv fn apply_permissions(mut s: State) {
+    if !can_apply_access(s) { return }
+    let p = s.permissions.clone()
+    close_permissions(mut s)
+    act(mut s, .Permissions { path: p.path.clone(), id: p.id.clone(), edit: ModeChange { before: p.before.clone(), after: p.draft } })
+}
+
+priv fn permission_note(s: State) -> str {
+    let p = s.permissions
+    if s.acting > 0 || s.loading { return "Vein is finishing another change." }
+    if !same_target(s) { return "The selection changed. Close and try again." }
+    if (p.draft & 2) != 0 { return "Others will be able to change this item." }
+    if (p.draft & 0x80) == 0 { return "Owner Write is off. You may be unable to save changes." }
+    if p.before.folder { "Only this folder changes. Its contents keep their permissions." }
+    else { "Owner Read stays on so you can undo this." }
+}
+
+priv fn permission_grid(p: PermissionSheet, mut v: ui.View<Msg>) {
+    let columns = ["Read", "Write", if p.before.folder { "Search" } else { "Execute" }]
+    let roles = ["Owner", "Group", "Others"]
+    v.col("grid", ui.Box { gap: 2.0 }) { mut v =>
+        v.row("columns", ui.Box { h: .Fixed(18.0), align: .Center }) { mut v =>
+            v.spacer("space", .Fixed(92.0), .Fixed(1.0))
+            for title in columns {
+                v.row(title, ui.Box { justify: .Center }) { mut v => v.text("label", title, ink(mut v, SOFT, DETAIL, ui.FACE_MEDIUM)) }
+            }
+        }
+        for r in 0..3u64 {
+            let role = roles[r]
+            v.row(role, ui.Box { h: .Fixed(26.0), align: .Center }) { mut v =>
+                v.text_box("role", role, .Fixed(92.0), .Fixed(16.0), ink(mut v, INK, BODY, ui.FACE_REGULAR))
+                for c in 0..3u64 {
+                    let bit = 8 - r * 3 - c
+                    let checked = (p.draft & (1u64 << bit)) != 0
+                    let locked = bit == 8 || (p.before.folder && bit == 6)
+                    let style = v.style(ui.Style { radius: 5.0, hover_bg: if locked { .None } else { .Some(rgb(0x363031)) } })
+                    v.row(columns[c], ui.Box { h: .Fixed(26.0), align: .Center, justify: .Center, style }) { mut v =>
+                        let box = v.style(ui.Style { radius: 4.0, bg: .Some(rgb(if locked { 0x4a4143 } else if checked { RED_FILL } else { CANVAS })), border_w: 1.0, border: .Some(rgb(if checked { if locked { 0x655a5c } else { RED } } else { 0x817477 })) })
+                        v.row("box", ui.Box { w: .Fixed(17.0), h: .Fixed(17.0), align: .Center, justify: .Center, style: box }) { mut v =>
+                            if checked { symbol(mut v, "tick", if locked { "lock.fill" } else { "checkmark" }, 10.0, 0xffffff) }
+                        }
+                    }
+                    if !locked {
+                        v.on_click(.TogglePermission(bit))
+                        v.on_key(.Space, ui.Mods {}, .TogglePermission(bit))
+                    }
+                    let state = if locked { "on, locked" } else if checked { "on" } else { "off" }
+                    v.describe(if checked { ui.SELECTED } else { 0 }, "$role ${columns[c]}, $state")
+                }
+            }
+        }
+    }
+}
+
+priv fn permissions_sheet(s: State, mut v: ui.View<Msg>) {
+    if !editing_access(s) { return }
+    sheet(s, mut v, "permissions", 468.0) { mut v => permission_body(s, mut v) }
+}
+
+priv fn permission_body(s: State, mut v: ui.View<Msg>) {
+    let p = s.permissions
+    let name = fit(mut v, display_name(leaf(p.path)), std.num.min(424.0, v.vp().w - 76.0) - 142.0, ui.Font.sized(TITLE, ui.FACE_SEMIBOLD))
+    v.text("title", "Permissions for “$name”", ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
+    if p.waiting || !p.problem.is_empty() {
+        v.text("reason", if p.waiting { "Reading permissions…" } else { p.problem.clone() }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR))
+        v.key(.Enter, ui.Mods {}, .Escape)
+        button(mut v, "close", if p.waiting { "Cancel" } else { "Close" }, false, true, .Escape)
+        return
+    }
+    v.key(.Enter, ui.Mods {}, .ApplyPermissions)
+    permission_grid(p, mut v)
+    let warn = !same_target(s) || (p.draft & 2) != 0 || (p.draft & 0x80) == 0
+    v.text("note", permission_note(s), ink(mut v, if warn { AMBER } else { SOFT }, DETAIL, ui.FACE_REGULAR))
+    v.row("foot", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0 }) { mut v =>
+        let before = mode_number(p.before.bits)
+        v.text("change", if p.before.bits == p.draft { before } else { "$before → ${mode_number(p.draft)}" }, ink(mut v, INK, BODY, ui.FACE_MONO))
+        v.space()
+        button(mut v, "cancel", "Cancel", false, true, .Escape)
+        v.on_key(.Enter, ui.Mods {}, .Escape)
+        button(mut v, "apply", "Apply", true, can_apply_access(s), .ApplyPermissions)
+    }
 }

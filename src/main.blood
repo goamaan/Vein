@@ -253,6 +253,14 @@ priv fn acted(mut s: State) {
 
 priv fn hear(mut s: State, move reply: Reply) {
     match move reply {
+        .AccessReady { serial, result } => {
+            if s.permissions.waiting && serial == s.permissions.serial {
+                s.permissions.waiting = false
+                s.permissions.draft = result.access.bits
+                s.permissions.before = move result.access
+                s.permissions.problem = move result.problem
+            }
+        }
         .Inspected { serial, mode, tags } => {
             if s.inspection.waiting && s.inspection.serial == serial {
                 s.inspection.waiting = false
@@ -293,6 +301,7 @@ priv fn hear(mut s: State, move reply: Reply) {
             s.peek = false
             s.finder = false
             s.preferences = false
+            if editing_access(s) { close_permissions(mut s) }
             s.many = false
             s.closing = false
             // Answers already given still stand, or two names could be asked about in turn forever.
@@ -561,6 +570,8 @@ priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
 priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) needs { std.sys.Clock, Mac, Darwin, ui.WindowHost } {
     // Until the new picture arrives, only allow stepping, closing and housekeeping.
     if s.holding && !during_handoff(msg) { return }
+    if editing_access(s) && !permission_message(msg) { return }
+    let reading_access = s.permissions.waiting
     if s.host != 0 && (msg is .Start || msg is .Tick) {
         s.system_reduced = Mac.reduce_motion(Mac.workspace(Mac.space_class())) != 0
     }
@@ -600,6 +611,11 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             }
         }
         .Find => {}
+        .FocusPermission(serial) => {
+            if editing_access(s) && s.permissions.serial == serial {
+                cmds.focus(ui.key("vein").child("permissions").child("frame").child("card").child("grid").child("Owner").child("Write"))
+            }
+        }
         .TabClose(i) => if s.tabs.len() > 1 { change(mut s, .TabClose(i)) } else if close_window(mut s) { cmds.quit() }
         .Stop => gauge_set(s.meter, GAUGE_STOP, 1)
         .Paste(move_here) => { read_clipboard(mut s); change(mut s, .Paste(move_here)) }
@@ -665,19 +681,23 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             .Thumb { key, .. } => if key.starts_with("P") { on.enlarge.try_send(job.clone()) } else { on.paint.try_send(job.clone()) }
             .Act { .. } => on.work.try_send(job.clone())
             .Grow { .. } => on.grow.try_send(job.clone())
-            .Inspect { .. } => on.info.try_send(job.clone())
+            .ReadAccess { .. } | .Inspect { .. } => on.info.try_send(job.clone())
             .Read { .. } => on.read.try_send(job.clone())
             _ => on.help.try_send(job.clone())
         }
     }
-    if s.renaming && s.edit_focus && !s.preferences { cmds.focus(rename_id(s)); s.edit_focus = false; s.refocus = false }
+    if reading_access && editing_access(s) && !s.permissions.waiting && s.permissions.problem.is_empty() {
+        // The inspector reply replaces the loading row. Focus only after the grid exists.
+        cmds.after(std.time.millis(1), .FocusPermission(s.permissions.serial))
+    }
+    if s.renaming && s.edit_focus && !s.preferences && !editing_access(s) { cmds.focus(rename_id(s)); s.edit_focus = false; s.refocus = false }
     if s.finder && !old_scope { cmds.focus(ask_id()) }
     else if s.many && !was_many || (s.many && number) { cmds.focus(many_id(s)) }
     else if find { cmds.focus(search_id()) }
-    else if s.refocus && !s.preferences && !s.renaming && !s.many && !s.finder { cmds.focus(list_id()) }
+    else if s.refocus && !editing_access(s) && !s.preferences && !s.renaming && !s.many && !s.finder { cmds.focus(list_id()) }
     s.refocus = false
     if s.toast_n != old_toast { cmds.after(std.time.millis(if s.toast_bad { 7000 } else { 4500 }), .Dismiss(s.toast_n)) }
-    if !s.polling && (s.indexed.waiting || s.other.loading || s.inspection.waiting || (s.finder && s.picker.waiting) || s.loading || s.acting > 0 || s.sizing || s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0) {
+    if !s.polling && (s.permissions.waiting || s.indexed.waiting || s.other.loading || s.inspection.waiting || (s.finder && s.picker.waiting) || s.loading || s.acting > 0 || s.sizing || s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0) {
         s.polling = true
         cmds.after(std.time.millis(if s.loading && !s.slow { 4 } else if flowing(s) || s.growing > 0 { 16 } else if s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0 { 16 } else { 40 }), .Poll)
     }

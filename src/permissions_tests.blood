@@ -132,3 +132,68 @@ test "permissions require plain owner access and a local disk that enforces owne
         assert (read_mode(path, id) & 0xfff) == 0x1c0
     }
 }
+
+test "permission editor pins one selection and ignores late replies and background shortcuts" {
+    let s = sample(2)
+    change(mut s, .EditPermissions)
+    assert !editing_access(s)
+    pick(mut s, 1, false, false)
+    change(mut s, .EditPermissions)
+    let first = s.permissions.serial
+    assert s.permissions.waiting && !can_apply_access(s)
+    change(mut s, .Escape)
+    change(mut s, .EditPermissions)
+    let serial = s.permissions.serial
+    let path = s.permissions.path.clone()
+    let id = s.permissions.id.clone()
+    let value = AccessRead { access: Access { owner: 7, bits: 0x180 } }
+    hear(mut s, .AccessReady { serial: first, result: value.clone() })
+    assert s.permissions.waiting
+    hear(mut s, .AccessReady { serial, result: value.clone() })
+    assert !s.permissions.waiting && !can_apply_access(s)
+    s.outbox = []
+    for m in [Msg.Open, Msg.Trash, Msg.Rename, Msg.Finder, Msg.Preferences, Msg.Undo, Msg.TabNew, Msg.ApplyPermissions] { change(mut s, m.clone()) }
+    assert s.outbox.is_empty() && editing_access(s) && !s.preferences && !s.renaming
+    change(mut s, .TogglePermission(8))
+    assert !can_apply_access(s)
+    change(mut s, .TogglePermission(6))
+    hear(mut s, .AccessReady { serial, result: value.clone() })
+    assert can_apply_access(s) && s.permissions.draft == 0x1c0
+    s.acting = 1
+    change(mut s, .ApplyPermissions)
+    assert editing_access(s) && s.outbox.is_empty()
+    s.acting = 0
+    pick(mut s, 2, false, false)
+    change(mut s, .ApplyPermissions)
+    assert s.outbox.is_empty() && !can_apply_access(s)
+    pick(mut s, 1, false, false)
+    change(mut s, .ApplyPermissions)
+    change(mut s, .ApplyPermissions)
+    assert !editing_access(s) && s.outbox.len() == 1
+    assert s.outbox[0] is .Act { op: .Permissions { path: selected, id: expected, edit } } &&
+        selected == path && id == expected && edit.before.bits == 0x180 && edit.after == 0x1c0
+}
+
+test "permission history rejects invalid or mixed changes and keeps old steps readable" {
+    let old = std.json.decode<Step>("{\"from\":\"a\",\"to\":\"b\",\"identity\":\"1:7\"}")?
+    assert old.permissions.is_none()
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-bad-permissions")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let path = "${b.root}/A/item"
+        std.sys.write_text(path, "same")?
+        fixture_mode(path, 0x180)
+        let id = identity_of(path)
+        let valid = read_access(path, id).access
+        for bits in [0x980u64, 0x80, 0x100] {
+            let before = valid.clone()
+            before.bits = bits
+            let edit = ModeChange { before, after: 0x180 }
+            let step = Step { from: path.clone(), to: path.clone(), identity: id.clone(), permissions: .Some(edit), made: bits == 0x100 }
+            let h = History { done: [Deed { title: "Permissions", steps: [step] }] }
+            assert perform(.Undo, mut h, b.root, b.store).problem && h.undone.is_empty()
+            assert (read_mode(path, id) & 0xfff) == 0x180
+        }
+    }
+}

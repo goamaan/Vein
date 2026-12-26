@@ -1,0 +1,60 @@
+# The first minute: a slow folder, a paste called off, and closing the window.
+dir Near
+dir Far
+dir Shut
+file a.txt one
+file Near/a.txt two
+settle
+# A quick folder never says it is opening. A slow one does, and the old one keeps working.
+stall Far
+key Home
+key Enter
+frames 10
+expect loading
+expect path .
+frames 10
+expect opening
+key Down
+expect selected Near
+key Esc
+settle
+expect path .
+expect selected Near
+# The late answer changes nothing.
+release Far
+settle
+expect path .
+# A refused folder opens as an explanation, and Back leaves it.
+refuse Shut
+key Down
+key Enter
+settle
+expect refused
+expect path Shut
+key [ c
+settle
+expect path .
+# Calling off a paste says that nothing was copied.
+key End
+expect selected a.txt
+key c c
+key Home
+key Down
+key Enter
+settle
+expect path Near
+key v c
+settle
+expect clash
+key Esc
+settle
+expect says Nothing was copied.
+expect file Near/a.txt two
+# The last tab closes the window.
+key t c
+settle
+key w c
+settle
+key w c
+frames 2
+expect quit

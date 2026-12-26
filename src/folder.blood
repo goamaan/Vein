@@ -28,6 +28,8 @@ priv shareable extern service Darwin {
     fn listxattr(path: std.ffi.CStr, mut into: [u8], options: i32) -> i64 fails { std.os.Errno } = "listxattr"
     fn getxattr(path: std.ffi.CStr, name: std.ffi.CStr, mut into: [u8], at: u32, options: i32) -> i64 fails { std.os.Errno } = "getxattr"
     fn rmdir(path: std.ffi.CStr) -> i32 fails { std.os.Errno } = "rmdir"
+    fn open_only(path: std.ffi.CStr, flags: i32) -> i32 fails { std.os.Errno } = "open"
+    fn close_only(fd: i32) -> i32 = "close"
     fn opendir(path: std.ffi.CStr) -> u64 = "opendir"
     fn dirfd(dir: u64) -> i32 = "dirfd"
     fn closedir(dir: u64) -> i32 = "closedir"
@@ -205,6 +207,38 @@ priv fn scan_fast(dir: str, hidden: bool) -> Vec<Entry> needs { Darwin, std.sys.
     if ok { return move entries }
     scan(dir, hidden)?
 }
+
+/// Why a folder could not be listed.
+@derive(Copy)
+priv enum Unread {
+    None
+    /// Nothing is there, or it isn't a folder.
+    Gone
+    /// macOS keeps it from Vein until Vein is allowed in Privacy & Security.
+    Private
+    /// The account itself may not look inside.
+    Denied
+    /// The disk or server failed.
+    Broken
+}
+
+/// macOS refuses protected folders with "not permitted" and ordinary ones with "access denied". The standard
+/// library reports both the same way, so the folder is opened once more to tell them apart.
+priv fn why_unread(path: str, e: std.sys.IoError) -> Unread needs { Darwin } {
+    match e.kind {
+        .NotFound | .NotDir => .Gone
+        .Denied => provide { std.mem.Arena } {
+            let .Ok(p) = try std.ffi.CStr.from_str(path) else { return .Denied }
+            // Read only, folders only, without waiting, and closed again if another program starts.
+            match try Darwin.open_only(p, 0x1100004) {
+                .Ok(fd) => { let _ = Darwin.close_only(fd); .Broken }
+                .Err(no) => refusal(no.code)
+            }
+        }
+        _ => .Broken
+    }
+}
+priv fn refusal(errno: i32) -> Unread { if errno == 1 { .Private } else if errno == 2 || errno == 20 { .Gone } else { .Denied } }
 
 /// Adds up a folder without following links or leaving its disk. None when it was cancelled.
 priv fn folder_bytes(root: str, going: || -> bool) -> Option<u64> needs { Darwin } {

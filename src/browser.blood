@@ -1,7 +1,9 @@
 namespace vein
 
 priv struct Spot { path: str, query: str = "", top: f32 = 0.0, name: str = "" }
-priv struct Tab { here: Spot, back: Vec<Spot> = [], forward: Vec<Spot> = [], sort: str = "Name", down: bool = false }
+priv struct Tab { here: Spot, back: Vec<Spot> = [], forward: Vec<Spot> = [], sort: str = "Name", down: bool = false, went: bool = false, was_back: Vec<Spot> = [], was_forward: Vec<Spot> = [] }
+/// A folder still being read, and how it was asked for.
+priv struct Waiting { gen: u64, path: str, hidden: bool, sort: str, down: bool }
 priv struct Place { title: str, path: str, icon: str, eject: bool = false, pin: bool = false }
 
 /// What Vein remembers between launches.
@@ -48,7 +50,7 @@ priv enum Reply {
     Tangled { op: Op, list: Vec<Clash> }
     Grown { gen: u64, twig: Twig }
     Page { key: str, lines: Vec<str> }
-    Listed { gen: u64, path: str, items: Vec<Entry>, ok: bool, stamp: i64, locked: bool, took: u64, directory: str = "", other: bool = false }
+    Listed { gen: u64, path: str, items: Vec<Entry>, ok: bool, stamp: i64, locked: bool, took: u64, directory: str = "", other: bool = false, why: Unread = .None }
     Checked { path: str, stamp: i64, places: Vec<Place>, other: str = "", other_stamp: i64 = 0 }
     Sized { gen: u64, name: str, bytes: u64 }
     Counted { gen: u64 }
@@ -66,7 +68,8 @@ priv struct State {
     home: str
     directory: str = ""
     other: Pane = Pane {}
-    other_gen: u64 = 0
+    // Disjoint generations let either side adopt a read from the other.
+    other_gen: u64 = 0x4000_0000_0000_0000
     right: bool = false
     previous_view: str = "List"
     places: Vec<Place> = []
@@ -113,6 +116,25 @@ priv struct State {
     was_query: str = ""
     was_back: Vec<Spot> = []
     was_forward: Vec<Spot> = []
+    /// Why the open folder can't be shown.
+    unread: Unread = .None
+    /// The folder on its way has taken long enough to say so.
+    slow: bool = false
+    /// Folders still being read, even ones no longer wanted. None is read twice at once, or a single server that
+    /// has stopped answering could keep every other folder from opening.
+    waiting: Vec<Waiting> = []
+    /// The older reading that will answer for the folder on its way. Zero when it has its own.
+    adopted: u64 = 0
+    /// Someone asked to read it again, so failing again needs an answer.
+    retry: bool = false
+    /// It did fail again.
+    still: bool = false
+    /// The tab whose folder is on screen. Another one may be on its way.
+    shown: u64 = 0
+    /// Waiting for a name to be saved before the window closes.
+    closing: bool = false
+    /// Changes still to finish, up to and including the last rename. They finish in order.
+    saving: u64 = 0
     /// When this folder last changed on disk, to notice changes made elsewhere.
     stamp: i64 = 0
     /// Names to select once the folder has been read.
@@ -206,6 +228,7 @@ priv struct State {
     meter: u64 = 0
     doing: str = ""
     began: u64 = 0
+    flow_now: u64 = 0
     flow: Flow = Flow {}
     tangles: Vec<Tangle> = []
     clash_all: bool = false
@@ -253,7 +276,7 @@ priv struct State {
 }
 
 priv enum Msg {
-    Split, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
+    Split, CancelOther, RetryOther, OtherPrivacy, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
     Tags, Tag(str), SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
@@ -267,6 +290,7 @@ priv enum Msg {
     OpenWith, UseApp(str), Finder, Ask(str), AskMove(i64), AskPick(u64), Escape, CloseMenu
     TabNew, TabClose(u64), TabPick(u64), TabStep(i64), Eject(str), Dismiss(u64)
     Settle(str), SettleAll(bool), Stop, PutBack, Delete, DeleteGo, EmptyTrash, Privacy, OpenTrash
+    Slow(u64), StopOpening, ClearSearch
     Peek, Twig { row: u64, path: str }, Count, Bloomed, Faded, Splashed(u64), Rested(u64)
 }
 
@@ -536,7 +560,7 @@ priv fn drop_found(mut s: State) {
 /// Searches below this folder too. Asking again stops the search before it.
 priv fn look_deeper(mut s: State) {
     let q = std.text.lower(s.query)
-    let wanted = q.trim().len() > 1 && complete_query(s)
+    let wanted = q.trim().len() > 1 && s.unread is .None && complete_query(s)
     if !wanted { s.stale = false; if !s.seeking { return } }
     s.seek += 1
     s.seeking = wanted
@@ -611,8 +635,11 @@ priv fn heading_for(s: State) -> Spot { if s.loading { s.going.clone() } else { 
 priv fn request(mut s: State, at: Spot) {
     s.gen += 1
     // A search box still showing this folder's text is worth keeping. One already changed for a visit isn't.
-    if !s.loading || s.going.path == s.path { s.was_query = s.query.clone() }
+    // After a slow visit has given it back, it is this folder's own again.
+    if !s.loading || s.slow || s.going.path == s.path { s.was_query = s.query.clone() }
     s.loading = true
+    s.slow = false
+    s.retry = false
     s.went = false
     s.again = false
     s.renaming = false
@@ -627,7 +654,15 @@ priv fn request(mut s: State, at: Spot) {
     s.going = at.clone()
     // Stop counting the last folder.
     s.outbox.push(.Size { gen: s.gen, dir: "", names: [] })
-    s.outbox.push(.List { path: at.path.clone(), gen: s.gen, hidden: s.hidden, sort: s.sort.clone(), down: s.down })
+    s.adopted = for w in s.waiting { if w.path == at.path { break w.gen } } else { 0 }
+    if s.adopted == 0 { read_now(mut s) }
+}
+
+/// Reads the folder that is on its way, with nothing else about the visit changed.
+priv fn read_now(mut s: State) {
+    let path = s.going.path.clone()
+    s.waiting.push(Waiting { gen: s.gen, path: path.clone(), hidden: s.hidden, sort: s.sort.clone(), down: s.down })
+    s.outbox.push(.List { path: move path, gen: s.gen, hidden: s.hidden, sort: s.sort.clone(), down: s.down })
 }
 
 /// Remembers the way back before leaving this folder.
@@ -639,14 +674,61 @@ priv fn depart(mut s: State) {
 
 priv fn go(mut s: State, path: str) {
     commit_edit(mut s)
-    if path == s.path && !s.loading { reload(mut s); return }
+    if path == s.path && !leaving(s) { reload(mut s); return }
+    // Clicking again on a folder that is on its way doesn't start over.
+    if s.loading && path == s.going.path && path != s.path { s.refocus = true; return }
+    // Choosing the folder on screen while another one opens means staying here.
+    if path == s.path && leaving(s) && s.shown == s.tab { stop_opening(mut s); return }
+    let tab_waits = leaving(s) && s.shown != s.tab
+    let first = !s.went
     depart(mut s)
     // Changing your mind while a folder loads shouldn't list this one twice.
     let again = s.back.len() > 0 && s.loading && s.back[s.back.len() - 1].path == s.path
-    if !s.path.is_empty() && !again { s.back.push(spot(s)) }
+    // The folder on screen belongs to another tab when this one hasn’t opened yet.
+    if tab_waits { if first { s.back.push(s.going.clone()) } }
+    else if !s.path.is_empty() && !again { s.back.push(spot(s)) }
     s.forward = []
     request(mut s, Spot { path: path.clone() })
     s.went = true
+}
+
+/// Steps back out of a visit that failed or was cancelled, with the search and both directions as they were.
+priv fn step_back(mut s: State) {
+    s.loading = false
+    s.want = []
+    // A slow visit gave the search back already, and it may have been changed since.
+    if !s.slow { s.query = s.was_query.clone() }
+    s.slow = false
+    if s.went { s.back = std.mem.replace(mut s.was_back, []); s.forward = std.mem.replace(mut s.was_forward, []) }
+    s.going.path = s.path.clone()
+    s.again = false
+    s.went = false
+}
+
+/// Another folder is on its way and this one is still on screen.
+priv fn leaving(s: State) -> bool { s.loading && !s.path.is_empty() && s.going.path != s.path }
+
+/// Gives up on a folder that is slow to open. A late answer no longer matters.
+priv fn stop_opening(mut s: State) {
+    if !leaving(s) { return }
+    s.gen += 1
+    s.refocus = true
+    if s.shown != s.tab && s.shown < s.tabs.len() {
+        // The slow tab keeps its place. The one on screen gets its own history and sorting back.
+        let slow = Tab { here: s.going.clone(), back: s.back.clone(), forward: s.forward.clone(), sort: s.sort.clone(), down: s.down }
+        let _ = try std.Vec.replace(mut s.tabs, s.tab, move slow)
+        s.tab = s.shown
+        let tab = s.tabs[s.shown].clone()
+        // It may itself have been on its way somewhere when it was left.
+        s.back = if tab.went { tab.was_back.clone() } else { tab.back.clone() }
+        s.forward = if tab.went { tab.was_forward.clone() } else { tab.forward.clone() }
+        s.sort = tab.sort.clone()
+        s.down = tab.down
+        s.went = false
+    }
+    step_back(mut s)
+    // Files may have been moved or deleted here meanwhile.
+    reload(mut s)
 }
 
 priv fn reload(mut s: State) {
@@ -700,6 +782,7 @@ priv fn arrive(mut s: State, path: str, move items: Vec<Entry>, stamp: i64) {
     if searching { for e in s.items { if e.found { items.push(e.clone()) } } }
     s.path = path.clone()
     s.going.path = path.clone()
+    s.shown = s.tab
     s.items = move items
     s.stale = searching
     s.stamp = stamp
@@ -799,9 +882,10 @@ priv fn cut_again(mut s: State, left: Vec<str>, ids: Vec<str>) {
     s.cut = true
 }
 
-/// Puts a cut that didn't happen back on the clipboard.
+/// Puts a cut that didn't happen back on the clipboard, and says that nothing happened.
 priv fn untangle(mut s: State) {
     let .Ok(t) = try s.tangles.remove(0) else { return }
+    say(mut s, if t.op is .Transfer { copy: false, .. } { "Nothing was moved." } else { "Nothing was copied." }, false, false)
     s.clash_all = false
     s.refocus = true
     if t.op is .Transfer { paths, ids, cut, .. } { if cut { cut_again(mut s, paths, ids) } }
@@ -835,6 +919,8 @@ priv fn act(mut s: State, move op: Op) {
     if s.acting == 0 { s.doing = ""; s.began = 0 }
     s.acting += 1
     s.refocus = true
+    // "Copied 4 items" from the clipboard would read as if this change had already finished.
+    if !s.toast_bad { s.toast = ""; s.toast_undo = false }
     s.outbox.push(.Act { op: move op })
 }
 
@@ -842,6 +928,7 @@ priv fn stash_tab(mut s: State) {
     commit_edit(mut s)
     if s.tabs.is_empty() { s.tabs.push(Tab { here: Spot { path: "" } }) }
     let tab = Tab { here: heading_for(s), back: s.back.clone(), forward: s.forward.clone(), sort: s.sort.clone(), down: s.down }
+    if leaving(s) && s.went && s.shown == s.tab { tab.went = true; tab.was_back = s.was_back.clone(); tab.was_forward = s.was_forward.clone() }
     let _ = try std.Vec.replace(mut s.tabs, s.tab, move tab)
 }
 
@@ -853,6 +940,8 @@ priv fn load_tab(mut s: State, at: u64) {
     s.sort = tab.sort.clone()
     s.down = tab.down
     request(mut s, tab.here)
+    // Coming back to the tab on screen, still on its way somewhere.
+    if tab.went && at == s.shown { s.went = true; s.was_back = tab.was_back.clone(); s.was_forward = tab.was_forward.clone() }
 }
 
 priv fn commit_edit(mut s: State) {
@@ -862,7 +951,7 @@ priv fn commit_edit(mut s: State) {
     let path = s.edit_path.clone()
     let id = s.edit_id.clone()
     let name = s.edit.value.clone()
-    if name != leaf(path) { act(mut s, .Rename { path: move path, id: move id, name: move name }) }
+    if name != leaf(path) { act(mut s, .Rename { path: move path, id: move id, name: move name }); s.saving = s.acting }
 }
 
 /// Where a drop would land: a sidebar place, the folder under the pointer, or the open folder.
@@ -980,9 +1069,48 @@ priv fn open_picked(mut s: State) {
     if !paths.is_empty() { s.outbox.push(.Launch { paths: move paths, app: "" }) }
 }
 
+/// Closing the last tab closes the window. False while a name just typed is still being saved, because the
+/// window has to stay open if that fails.
+priv fn close_window(mut s: State) -> bool {
+    commit_edit(mut s)
+    s.closing = s.saving > 0
+    !s.closing
+}
+
+/// Clears the search and keeps its selected item selected.
+priv fn clear_search(mut s: State) {
+    let name = spot(s).name
+    s.query = ""
+    drop_found(mut s)
+    look_deeper(mut s)
+    choose_names(mut s, if name.is_empty() { [] } else { [move name] })
+    if s.picks > 0 { show_row(mut s, s.cursor) }
+}
+
+/// Places macOS asks about one at a time, under Files & Folders. Everything else needs Full Disk Access.
+priv fn asked_for(s: State) -> bool { asks_for_access(s.home, s.path) }
+
+priv fn asks_for_access(home: str, path: str) -> bool {
+    for name in ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"] {
+        let at = std.path.join(home, name)
+        if path == at || path.starts_with("$at/") { return true }
+    }
+    path.starts_with("/Volumes/")
+}
+
+priv fn privacy_job(home: str, path: str, why: Unread) -> Job {
+    let page = if why is .Private && asks_for_access(home, path) { "Privacy_FilesAndFolders" } else { "Privacy_AllFiles" }
+    Job.Launch { paths: ["x-apple.systempreferences:com.apple.preference.security?$page"], app: "" }
+}
+
 priv fn change(mut s: State, move msg: Msg) {
-    let keep_menu = msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. }
+    let keep_menu = msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_)
+    let menu = s.menu
     if !keep_menu { s.menu = false }
+    // Carrying on in the window means it shouldn't close by itself later.
+    if !keep_menu || msg is .Press { .. } { s.closing = false }
+    // At launch there may be no folder yet, and so nowhere for these to happen.
+    if s.path.is_empty() && (msg is .NewFolder || msg is .Paste(_) || msg is .TabNew || msg is .Up || msg is .Terminal || msg is .Reveal || msg is .CopyPath || msg is .CopyAs(_)) { return }
     match move msg {
         .Go(path) => { s.finder = false; go(mut s, path) }
         .GoTab(path) => {
@@ -1005,6 +1133,8 @@ priv fn change(mut s: State, move msg: Msg) {
         .Forget(saved) => forget_search(mut s, saved)
         .Recall(saved) => recall_search(mut s, saved)
         .Split => toggle_split(mut s)
+        .CancelOther => cancel_other(mut s)
+        .RetryOther => { if s.other.failed && !s.other.loading { refresh_other(mut s) } }
         .OtherLoading(gen) => { if s.other_gen == gen && s.other.loading { s.other.slow = true } }
         .SwitchPane => { let _ = switch_pane(mut s) }
         .OtherSort(key) => { if switch_pane(mut s) { change(mut s, .Sort(move key)) } }
@@ -1016,7 +1146,15 @@ priv fn change(mut s: State, move msg: Msg) {
                 if menu { s.menu = true; s.menu_x = x; s.menu_y = y }
             }
         }
-        .Refresh => { reload(mut s); refresh_other(mut s) }
+        .Refresh => { reload(mut s); refresh_other(mut s); s.retry = s.again && !(s.unread is .None) }
+        .Slow(gen) => {
+            if gen != s.gen || !s.loading { return }
+            s.slow = true
+            // The old folder is in use for a while longer, so its search box matches its list again.
+            if leaving(s) && s.query == s.going.query { s.query = s.was_query.clone() }
+        }
+        .StopOpening => stop_opening(mut s)
+        .ClearSearch => { s.refocus = true; clear_search(mut s) }
         .Query(q) => { commit_edit(mut s); s.refocus = false; s.query = move q; drop_found(mut s); filter(mut s); look_deeper(mut s); if s.query.is_empty() { s.eager = false } else if !s.rows.is_empty() { pick(mut s, 0, false, false) } else { s.eager = true } }
         .Sort(key) => {
             s.down = if key == s.sort { !s.down } else { key == "Size" || key == "Date Modified" }
@@ -1118,7 +1256,8 @@ priv fn change(mut s: State, move msg: Msg) {
             let ids = std.mem.replace(mut s.doomed_ids, [])
             act(mut s, .Delete { paths: move paths, ids: move ids })
         }
-        .Privacy => s.outbox.push(.Launch { paths: ["x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"], app: "" })
+        .Privacy => s.outbox.push(privacy_job(s.home, s.path, s.unread))
+        .OtherPrivacy => if s.other.failed && s.other.unread is .Private { s.outbox.push(privacy_job(s.home, s.other.path, s.other.unread)) }
         .OpenTrash => s.outbox.push(.Launch { paths: [trash_dir(s.home)], app: "" })
         .Peek => { s.refocus = true; if s.peek { s.peek = false } else if s.picks > 0 { s.peek = true; if s.picks > 1 { let one = chosen(s); pick(mut s, one, false, false) } } }
         .Count => { s.allowed = s.path.clone(); s.refocus = true; count_folders(mut s) }
@@ -1157,6 +1296,7 @@ priv fn change(mut s: State, move msg: Msg) {
         .Rename => {
             if s.picks > 1 { change(mut s, .Many); return }
             // Another folder is on its way, so this list is about to go.
+            if leaving(s) && s.slow && s.picks == 1 { say(mut s, "Can’t rename while “${display_name(title_of(s, s.going.path))}” is opening. Press Esc to stay here.", false, false) }
             if s.renaming || s.picks != 1 || (s.loading && s.going.path != s.path) { return }
             begin_edit(mut s, chosen(s))
         }
@@ -1177,6 +1317,7 @@ priv fn change(mut s: State, move msg: Msg) {
             for e in s.many_items { paths.push(std.path.join(s.many_dir, e.name)); ids.push(e.identity.clone()) }
             s.many = false
             act(mut s, .RenameMany { paths: move paths, ids: move ids, names: move names })
+            s.saving = s.acting
         }
         .Compress => { if s.picks > 0 { let paths = selected(s); let ids = selected_ids(s); let dir = s.path.clone(); act(mut s, .Compress { paths: move paths, ids: move ids, dir: move dir }) } }
         .Enclose => {
@@ -1257,22 +1398,17 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .Escape => {
             s.refocus = true
-            if s.menu { s.menu = false }
+            if menu {}
             else if !s.doomed.is_empty() { s.doomed = []; s.doomed_ids = [] }
             else if !s.tangles.is_empty() { untangle(mut s) }
             else if s.finder { s.finder = false; s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial } }
             else if s.many { s.many = false }
             else if s.renaming { s.renaming = false }
             else if s.peek { s.peek = false }
+            else if s.slow && leaving(s) { stop_opening(mut s) }
+            else if opening_other(s) { cancel_other(mut s) }
             else if s.arranging { s.arranging = false }
-            else if !s.query.is_empty() {
-                let name = spot(s).name
-                s.query = ""
-                drop_found(mut s)
-                look_deeper(mut s)
-                choose_names(mut s, if name.is_empty() { [] } else { [name.clone()] })
-                if s.picks > 0 { show_row(mut s, s.cursor) }
-            }
+            else if !s.query.is_empty() { clear_search(mut s) }
             else if s.cut { s.cut = false; s.clip = [] }
             else { clear_picks(mut s) }
         }
@@ -1296,6 +1432,7 @@ priv fn change(mut s: State, move msg: Msg) {
             if s.tabs.len() < 2 || i >= s.tabs.len() { return }
             stash_tab(mut s)
             let _ = try s.tabs.remove(i)
+            if i == s.shown { s.shown = UNKNOWN } else if s.shown != UNKNOWN && i < s.shown { s.shown -= 1 }
             let next = if i < s.tab || s.tab >= s.tabs.len() { s.tab - 1 } else { s.tab }
             if i == s.tab { load_tab(mut s, next) } else { s.tab = next }
         }

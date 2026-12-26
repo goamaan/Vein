@@ -75,16 +75,7 @@ priv fn index_pick(mut s: State, i: u64) {
     reset_indexed(mut s)
     s.finder = false
     s.refocus = true
-    let dir = folder_of(path)
-    if can_show_here(s, dir) { change(mut s, .Show(leaf(path))) }
-    else {
-        go(mut s, dir)
-        s.want = [leaf(path)]
-        // That folder may have been on its way already, with something else typed in its search field.
-        // Once it is slow, the field belongs to the list still on screen again.
-        if !(s.slow && leaving(s)) { s.query = "" }
-        s.going.query = ""
-    }
+    reveal(mut s, path, .None)
 }
 
 priv fn allowed_result(path: str, folder: str, hidden: bool) -> bool {

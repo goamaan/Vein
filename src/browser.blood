@@ -757,8 +757,41 @@ priv fn step_back(mut s: State) {
 /// Another folder is on its way and this one is still on screen.
 priv fn leaving(s: State) -> bool { s.loading && !s.path.is_empty() && s.going.path != s.path }
 
-/// This tab shows a folder, so a file in it can be chosen without going anywhere.
-priv fn can_show_here(s: State, dir: str) -> bool { s.path == dir && (!leaving(s) || s.shown == s.tab) }
+/// The one way to find an item by its path and select it, wherever it is. The latest choice wins: over an earlier
+/// one still on its way, over a folder that is opening and over what a refresh would bring back. Anything selected by
+/// hand afterwards wins over this. With `file`, only that very file will do, as it was when it was found.
+priv fn reveal(mut s: State, path: str, move file: Option<Candidate>) {
+    let dir = folder_of(path)
+    let name = leaf(path)
+    if s.path != dir || (leaving(s) && s.shown != s.tab) {
+        let gen = s.gen
+        go(mut s, dir)
+        // Read from now on, not when it was first asked for.
+        if file.is_some() && s.gen == gen { s.gen += 1; s.adopted = 0; read_now(mut s) }
+        // That folder may have been on its way already, with its own search. Once it is slow, the search field belongs
+        // to the list still on screen again.
+        if !(s.slow && leaving(s)) { s.query = "" }
+        s.going.query = ""
+        s.want = if file.is_some() { [] } else { [move name] }
+    } else if file.is_some() {
+        // Even the folder on screen can be out of date. Nothing is selected until it has been read again.
+        stop_opening(mut s)
+        clear_picks(mut s)
+        request(mut s, Spot { path: move dir, top: s.top })
+        s.again = true
+        s.touched = false
+    } else {
+        // Choosing something in the folder on screen means staying there.
+        stop_opening(mut s)
+        if !s.query.is_empty() { s.query = ""; drop_found(mut s); look_deeper(mut s) }
+        choose_names(mut s, [name.clone()])
+        s.touched = s.picks > 0
+        if s.picks > 0 { show_row(mut s, s.cursor) }
+        // The refresh under way may be what lists it.
+        if s.loading { s.again = true; s.want = [move name]; s.naming = "" }
+    }
+    s.pending_duplicate = move file
+}
 
 /// Gives up on a folder that is slow to open. A late answer no longer matters.
 priv fn stop_opening(mut s: State) {
@@ -1222,10 +1255,8 @@ priv fn change(mut s: State, move msg: Msg) {
         .Forward => { commit_edit(mut s); depart(mut s); let now = heading_for(s); if (try s.forward.pop()) is .Ok(at) { s.back.push(move now); request(mut s, at); s.went = true } }
         .Up => {
             if s.path == "/" { return }
-            let child = leaf(s.path)
-            let parent = folder_of(s.path)
-            go(mut s, parent)
-            s.want = [move child]
+            let folder = s.path.clone()
+            reveal(mut s, folder, .None)
         }
         .RememberSearch => remember_search(mut s)
         .Forget(saved) => forget_search(mut s, saved)
@@ -1444,20 +1475,9 @@ priv fn change(mut s: State, move msg: Msg) {
         .Enclose => {
             if s.picks == 0 { return }
             let path = full(s, s.rows[chosen(s)])
-            let dir = folder_of(path)
-            if can_show_here(s, dir) { change(mut s, .Show(leaf(path))) }
-            else { go(mut s, dir); s.want = [leaf(path)] }
+            reveal(mut s, path, .None)
         }
-        .Show(name) => {
-            // Choosing something in the folder on screen means staying there.
-            stop_opening(mut s)
-            s.pending_duplicate = .None
-            if !s.query.is_empty() { s.query = ""; drop_found(mut s); look_deeper(mut s) }
-            choose_names(mut s, [name.clone()])
-            if s.picks > 0 { s.touched = true; show_row(mut s, s.cursor) }
-            // A refresh on its way must not bring back what was selected before. It may also be what lists this.
-            if s.loading { s.touched = s.picks > 0; s.want = [move name]; s.naming = "" }
-        }
+        .Show(name) => { let path = std.path.join(s.path, name); reveal(mut s, path, .None) }
         .NewFolder => {
             // It would be made in the folder on screen, which is about to go.
             if leaving(s) && !under_trash(s) { say(mut s, "Can’t make a folder while “${display_name(title_of(s, s.going.path))}” is opening.", false, false); return }
@@ -1564,7 +1584,7 @@ priv fn change(mut s: State, move msg: Msg) {
             else if s.arranging { s.arranging = false }
             else if !s.query.is_empty() { clear_search(mut s) }
             else if s.cut { s.cut = false; s.clip = []; if !s.toast_bad && !s.toast_undo { s.toast = "" } }
-            else { clear_picks(mut s) }
+            else { clear_picks(mut s); s.touched = true }
         }
         .CloseMenu => s.refocus = true
         .TabNew => {

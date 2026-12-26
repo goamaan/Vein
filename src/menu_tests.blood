@@ -407,6 +407,16 @@ test "a choice that came too late says so, and the message goes away by itself" 
     }
 }
 
+test "nothing in the Trash is offered tags, however deep it is" {
+    for path in ["/demo/.Trash", "/demo/.Trash/Old", "/demo/Work"] {
+        let s = plain()
+        s.path = path.clone()
+        pick(mut s, 1, false, false)
+        let listed = for c in commands(s) { if c.msg is .Tags { break true } } else { false }
+        assert listed == (path == "/demo/Work")
+    }
+}
+
 test "Rename is only offered where there is a name to type over" {
     let wrong = ""
     for (name, s) in situations() {

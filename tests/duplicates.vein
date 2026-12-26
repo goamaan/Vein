@@ -1,0 +1,46 @@
+dir Archive
+file Archive/copy.txt identical
+file report.txt identical
+file separate.txt different
+size 480 320
+settle
+key k c
+type Find Duplicates
+settle
+expect shows Find Duplicates
+key Enter
+settle
+expect shows Duplicates in “Work”
+expect shows Copy 1 of 2
+expect shows Copy 2 of 2
+expect shows ~/Work/Archive
+expect shows Set 1 · 9 B
+key Enter
+settle
+expect path Archive
+expect selected copy.txt
+expect file Archive/copy.txt identical
+expect file report.txt identical
+expect file separate.txt different
+key k c
+type Show Duplicates
+settle
+expect shows Show Duplicates in “Work”
+expect shows Last scan
+key Enter
+settle
+key Down
+key Enter
+settle
+expect path .
+expect selected report.txt
+# Only one item remains in view when scanning Archive on its own.
+key Home
+key Enter
+settle
+expect path Archive
+key k c
+type Find Duplicates
+key Enter
+settle
+expect shows No duplicates found

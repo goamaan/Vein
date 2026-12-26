@@ -61,6 +61,7 @@ priv shareable extern service Mac {
     @objc("initWithPasteboardWriter:") fn item(i: Obj, writer: Obj) -> Obj
     @objc("autorelease") fn later(o: Obj) -> Obj
     @objc("setDraggingFrame:contents:") fn face(i: Obj, move frame: Area, image: Obj)
+    @objc("accessibilityDisplayShouldReduceMotion") fn reduce_motion(w: Obj) -> u8
     @objc("sharedWorkspace") fn workspace(c: Obj) -> Obj
     @objc("URLsForApplicationsToOpenURL:") fn handlers(w: Obj, url: Obj) -> Obj
     @objc("URLForApplicationToOpenURL:") fn preferred(w: Obj, url: Obj) -> Option<Obj>

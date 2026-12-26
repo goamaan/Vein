@@ -1,0 +1,43 @@
+dir Archive
+file Archive/first.txt identical
+file second.txt identical
+settle
+key End
+expect selected second.txt
+key k c
+type Find Duplicates
+key Enter
+settle
+expect shows Copy 2 of 2
+key Esc
+settle
+# Same length and timestamp. The watcher is absent, so the open list is stale.
+replace second.txt different
+key k c
+type Show Duplicates
+key Enter
+settle
+key Down
+key Enter
+settle
+expect unselected
+expect says File changed or disappeared. Run Find Duplicates again.
+key Back c
+settle
+expect file second.txt different
+# A new scan, this time with the replacement in the other folder.
+replace second.txt identical
+key k c
+type Find Duplicates
+key Enter
+settle
+expect shows Copy 1 of 2
+replace Archive/first.txt different
+key Enter
+settle
+expect path Archive
+expect unselected
+expect says File changed or disappeared. Run Find Duplicates again.
+key Back c
+settle
+expect file Archive/first.txt different

@@ -130,7 +130,8 @@ priv fn answer_choice(mut s: State, code: u64, seen: i64) -> Option<Msg> {
     let .Some(msg) = chosen_item(s, code) else { return .None }
     // Closing Peek is the same whatever is in it.
     if !(msg is .Peek && s.peek) && moved_on(mut s, msg, seen) { return .None }
-    .Some(msg)
+    // The name being typed keeps the keyboard, as with ⌘I.
+    .Some(if s.renaming && msg is .Details { Msg.Beside(false) } else { move msg })
 }
 
 /// What an item does. Asked again when it is chosen, because a menu can stay open while a copy finishes.

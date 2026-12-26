@@ -175,7 +175,12 @@ priv fn toolbar(s: State, mut v: ui.View<Msg>, width: f32, rail: bool) {
                 bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), caret_ink: .Some(rgb(RED))
                 font: ui.Font.sized(BODY, ui.FACE_REGULAR), color: .Some(rgb(if empty { FAINT } else { INK }))
             })
-            v.field("filter", "Search", s.query, ui.FieldSpec { h: .Fixed(24.0), style: field }, |move q| .Query(move q))
+            if s.renaming {
+                // The field would take the keyboard without the name being kept. A click here does what ⌘F does.
+                v.row("still", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v => v.text_box("text", if empty { "Search" } else { s.query }, .Fill, .Fixed(16.0), field) }
+                v.on_click(.Find)
+                v.describe(0, "Search")
+            } else { v.field("filter", "Search", s.query, ui.FieldSpec { h: .Fixed(24.0), style: field }, |move q| .Query(move q)) }
             if search >= 220.0 && !empty && !s.loading && !s.query.trim().is_empty() && complete_query(s) {
                 let saved = saved_index(s) != UNKNOWN
                 tool(mut v, if saved { "Remove Saved Search" } else { "Save Search" }, if saved { "bookmark.fill" } else { "bookmark" }, true, .RememberSearch)

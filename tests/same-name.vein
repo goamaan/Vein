@@ -1,0 +1,16 @@
+# The other pane shows an ordinary folder called Trash, so two items in the right-click menu say Move to Trash. Each does its own.
+dir Trash
+file alpha.txt a
+file beta.txt b
+settle
+key Home
+key \ c
+settle
+menu 300 200 1
+frames 20
+expect selected alpha.txt
+item Move to Trash
+settle
+expect absent alpha.txt
+expect absent Trash/alpha.txt
+expect file beta.txt b

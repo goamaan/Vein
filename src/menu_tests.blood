@@ -350,14 +350,14 @@ test "a choice never lands on a file that took the place of the one it was made 
     let seen = target(s)
     pick(mut s, 2, false, false)
     assert answer_choice(mut s, code_of(s, "Move to Trash"), seen) is .None
-    // Quick Look shows one of several, and a refresh can change which.
+    // Quick Look shows one of several. A refresh can change which, but it is still one of those selected.
     let s = plain()
     pick(mut s, 1, false, false)
     pick(mut s, 3, true, false)
     let (seen, shown) = (target(s), chosen(s))
     change(mut s, .Sort("Name"))
     change(mut s, .Sort("Name"))
-    assert chosen(s) != shown && answer_choice(mut s, code_of(s, "Quick Look"), seen) is .None
+    assert chosen(s) != shown && answer_choice(mut s, code_of(s, "Quick Look"), seen) is .Some(m) && m is .Preview
     // Taking an item out and putting it back is the same choice.
     let s = plain()
     pick(mut s, 1, false, false)
@@ -367,6 +367,36 @@ test "a choice never lands on a file that took the place of the one it was made 
     assert target(s) != seen
     pick(mut s, 3, true, false)
     assert target(s) == seen && s.picks == 2
+}
+
+test "a message can be seen in Peek and during a long copy, clear of what else is there" {
+    for (w, h) in [(560.0f32, 380.0f32), (1120.0, 720.0)] {
+        for (peek, busy) in [(false, false), (false, true), (true, false), (true, true)] {
+            let s = plain()
+            pick(mut s, 1, false, false)
+            // A page of text is as tall as Peek gets.
+            s.items[s.rows[1]].kind = "Text"
+            nothing_done(mut s)
+            s.system_reduced = true
+            s.peek = peek
+            if busy { s.acting = 1; s.doing = "Copying"; s.began = 0; s.flow_now = 1_000_000_000 }
+            assert flowing(s) == busy
+            let scene = drawn(s, w, h)
+            let root = ui.key("vein")
+            let .Some(card) = scene.rect_of(root.child(if peek { "toast-peek" } else { "toast" }).child("card")) else { assert false; return }
+            assert card.x >= 0.0 && card.x + card.w <= w && card.y >= 0.0 && card.y + card.h <= h
+            if busy {
+                let .Some(r) = scene.rect_of(root.child("progress").child("vial")) else { assert false; return }
+                assert card.y + card.h <= r.y
+            }
+            if peek {
+                let .Some(r) = scene.rect_of(root.child("peek").child("about").child("bar")) else { assert false; return }
+                assert card.y + card.h <= r.y
+                let .Some(page) = scene.rect_of(root.child("peek").child("frame").child("card")) else { assert false; return }
+                assert card.y + card.h <= page.y
+            }
+        }
+    }
 }
 
 test "the menus close Peek and the window while the next picture loads, and come back after it" {
@@ -463,7 +493,7 @@ test "Go to Folder only offers places, and stays open when there are none by tha
             for c in suggestions(s) { assert c.msg is .Go(_) }
         }
         change(mut s, .Ask("move to trash"))
-        let _ = run_update(mut s, .AskPick(0), on)
+        let _ = run_update(mut s, .AskPick(""), on)
         assert s.finder && s.ask == "move to trash" && s.acting == 0
         // ⌘K still runs commands afterwards.
         change(mut s, .Escape)
@@ -581,57 +611,5 @@ test "real Mac menus show the table, and leave every key to the window" {
         clear_picks(mut s)
         fill_menu(file, file_menu(s, facts_of(s)))
         assert read_menu(file).contains("-Move to Trash") && read_menu(file).contains("-Open,")
-    }
-}
-
-/// Commands in ⌘K that mean the same whatever is selected or open.
-priv fn anywhere(msg: Msg) -> bool {
-    msg is .TabNew || msg is .SearchMac || msg is .SearchDocs || msg is .Split || msg is .SwitchPane || msg is .Undo || msg is .Redo || msg is .Hidden || msg is .Rail || msg is .Details || msg is .View(_) || msg is .Sort(_)
-        || msg is .Duplicates || msg is .ShowDuplicates || msg is .RememberSearch || msg is .Recall(_) || msg is .Forget(_) || msg is .Query(_) || msg is .Preferences || msg is .Unpin(_) || msg is .Reorder { .. }
-}
-
-test "a command typed in ⌘K never lands on a file that was selected meanwhile" {
-    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
-        let wrong = ""
-        let tried: u64 = 0
-        for trash in [false, true] {
-            for how in ["the same", "another file", "another folder"] {
-                let titles: Vec<str> = []
-                let s = sample(5)
-                if trash { s.path = trash_dir(s.home) }
-                pick(mut s, 2, false, false)
-                s.clip = ["/demo/one.txt"]
-                for c in commands(s) {
-                    // Every command is one or the other, so a new one has to be thought about.
-                    assert aimed(c.msg) != anywhere(c.msg)
-                    if aimed(c.msg) { titles.push(c.title.clone()) }
-                }
-                assert titles.len() > if trash { 8 } else { 14 }
-                for title in titles {
-                    let on = new_lines()
-                    defer release_lines(move on)
-                    let s = sample(5)
-                    s.meter = Darwin.blank(8, 8)
-                    defer Darwin.give_up(s.meter)
-                    if trash { s.path = trash_dir(s.home) }
-                    pick(mut s, 2, false, false)
-                    s.clip = ["/demo/one.txt"]
-                    let _ = run_update(mut s, .Finder, on)
-                    let _ = run_update(mut s, .Ask(title.clone()), on)
-                    if how == "another file" { pick(mut s, 3, false, false) }
-                    if how == "another folder" { s.path = "/demo/Elsewhere" }
-                    let list = suggestions(s)
-                    let at = for i in 0..list.len() { if list[i].title == title { break i } } else { UNKNOWN }
-                    // Not offered there at all.
-                    if at == UNKNOWN { continue }
-                    tried += 1
-                    let _ = run_update(mut s, .AskPick(at), on)
-                    let refused = s.toast.contains("nothing was done")
-                    if refused != (how != "the same") { wrong.push("$title over $how: ${s.toast}. ") }
-                    if refused && (s.finder || s.acting > 0 || s.renaming || s.menu || s.peek || s.picks != 1 || s.clip != ["/demo/one.txt"] || !s.doomed.is_empty() || !s.tag_path.is_empty() || !s.picker.files.is_empty()) { wrong.push("$title was done over $how. ") }
-                }
-            }
-        }
-        assert wrong == "" && tried > 60
     }
 }

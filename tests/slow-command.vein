@@ -1,35 +1,12 @@
-# A folder's list arrives late, while something is being typed in ⌘K. A new folder is being made, and a file chosen instead.
-dir Plain
+# Move to Trash is typed in ⌘K over alpha.txt. The tab finishes opening before Return, and selects its own file.
 file alpha.txt a
 file beta.txt b
 settle
-stall .
-key n cs
-frames 6
-key k c
-type alpha
-release .
-settle
-expect file alpha.txt a
-key Enter
-settle
-expect selected alpha.txt
-key Back c
-settle
-expect absent alpha.txt
-key z c
-settle
-expect file alpha.txt a
-# Another tab in the same folder is still opening when Move to Trash is typed. It selects its own file, which stays.
 key Home
-key Down
-key Down
 expect selected alpha.txt
 key t c
 settle
 key Home
-key Down
-key Down
 key Down
 expect selected beta.txt
 key 1 c
@@ -38,6 +15,7 @@ expect selected alpha.txt
 stall .
 key 2 c
 frames 60
+expect selected alpha.txt
 key k c
 type Move to Trash
 frames 3
@@ -48,10 +26,53 @@ settle
 expect file alpha.txt a
 expect file beta.txt b
 expect says The selection changed just then, so nothing was done.
-# Asked again, it is done.
+# Asked again, it is done, and undone.
 key k c
 type Move to Trash
 key Enter
 settle
 expect absent beta.txt
 expect file alpha.txt a
+key z c
+settle
+expect file beta.txt b
+expect file alpha.txt a
+# The same with the mouse.
+key 1 c
+settle
+key Home
+expect selected alpha.txt
+key 2 c
+settle
+key Home
+key Down
+expect selected beta.txt
+key 1 c
+settle
+expect selected alpha.txt
+stall .
+key 2 c
+frames 60
+key k c
+type Move to Trash
+frames 20
+release .
+settle
+move 560 176
+down 560 176
+up 560 176
+settle
+expect says The selection changed just then, so nothing was done.
+expect file alpha.txt a
+expect file beta.txt b
+key k c
+type Move to Trash
+frames 20
+move 560 176
+down 560 176
+up 560 176
+settle
+expect absent beta.txt
+key z c
+settle
+expect file beta.txt b

@@ -20,6 +20,7 @@ priv fn start_indexed(mut s: State, documents: bool) {
     s.finder = true
     s.going_to = false
     s.ask_at = 0
+    s.ask_on = ""
     s.ask = ""
 }
 
@@ -60,6 +61,8 @@ priv fn index_pick(mut s: State, i: u64) {
         if !valid_index_text(q) { return }
         s.indexed.waiting = true
         s.indexed.submitted = true
+        // The first result is highlighted when they arrive.
+        s.ask_on = ""
         s.indexed.serial += 1
         s.outbox.push(.Index { serial: s.indexed.serial, folder: s.indexed.folder.clone(), query: q, hidden: s.hidden })
         return

@@ -187,9 +187,14 @@ priv struct State {
     going_to: bool = false
     ask: str = ""
     ask_at: u64 = 0
+    /// The highlighted row in ⌘K, by what it does. Set when it is first seen, and forgotten when the highlight is moved
+    /// on purpose, so a list that changes by itself never puts another command under Return.
+    ask_on: str = ""
     /// What ⌘K was opened over.
     ask_aim: i64 = 0
     menu: bool = false
+    /// What the right-click menu was opened over.
+    menu_aim: i64 = 0
     menu_x: f32 = 0.0
     menu_y: f32 = 0.0
     toast: str = ""
@@ -317,7 +322,7 @@ priv enum Msg {
     Hover(u64), Wheel(f32), ScrollTo(f32), Grab(f32), Move { by: i64, extend: bool }, Edge { end: bool, extend: bool }
     SelectAll, Type { text: str, at: u64 }, Open, Preview, Rename, Edit(ui.FieldChange), CommitEdit, NewFolder, Trash
     Copy, Cut, Paste(bool), Duplicate, Undo, Redo, CopyPath, CopyAs(PathStyle), Reveal, Terminal
-    OpenWith, UseApp(str), Chosen(u64), CloseWindow, Finder, GoTo, Ask(str), AskMove(i64), AskPick(u64), Escape, CloseMenu
+    OpenWith, UseApp(str), Chosen(u64), CloseWindow, Finder, GoTo, Ask(str), AskMove(i64), AskPick(str), Escape, CloseMenu, MenuPick { name: str, aim: i64 }
     TabNew, TabClose(u64), TabPick(u64), TabStep(i64), Eject(str), Dismiss(u64)
     Settle(str), SettleAll(bool), Stop, PutBack, Delete, DeleteGo, EmptyTrash, Privacy, OpenTrash
     Slow(u64), StopOpening, ClearSearch
@@ -435,15 +440,15 @@ priv fn pick(mut s: State, row: u64, toggle: bool, range: bool) {
     by_hand(mut s)
 }
 
-/// The selection on screen is now what was chosen last. Whatever was still to be found and selected no longer is.
+/// Whatever is selected or cleared by hand ends everything still waiting to be selected: the best match of a search,
+/// results a refresh would select again, what a listing was to select, and a new folder's name box.
 priv fn by_hand(mut s: State) {
     s.touched = true
-    s.want = []
-    s.naming = ""
-    s.pending_duplicate = .None
-    // Nor is the best match chosen, or what was selected among the results before a refresh.
     s.eager = ""
     if s.wish.len() > 0 { s.wish = Set.new() }
+    s.want = []
+    s.pending_duplicate = .None
+    s.naming = ""
     // The folder on screen is only being read again, so the selection stays when it arrives.
     if s.loading && s.going.path == s.path { s.again = true }
 }
@@ -1324,7 +1329,7 @@ priv fn change(mut s: State, move msg: Msg) {
         .OtherPress { row, toggle, range, menu, x, y } => {
             if switch_pane(mut s) && row < s.rows.len() {
                 if !menu || !s.picked[s.rows[row]] { pick(mut s, row, toggle, range) }
-                if menu { s.menu = true; s.menu_x = x; s.menu_y = y }
+                if menu { open_menu(mut s, x, y) }
             }
         }
         .Refresh => { reload(mut s); refresh_other(mut s); s.retry = s.again && !(s.unread is .None) }
@@ -1406,7 +1411,7 @@ priv fn change(mut s: State, move msg: Msg) {
             } else if clicks == 2 && !toggle && !range { pick(mut s, row, false, false); s.held = false; open_picked(mut s) }
             else if !toggle && !range && s.picks > 1 && s.picked[s.rows[row]] { s.narrow = true; s.cursor = row }
             else { pick(mut s, row, toggle, range) }
-            if menu { s.menu = true; s.menu_x = wx; s.menu_y = wy }
+            if menu { open_menu(mut s, wx, wy) }
         }
         .Drag { x, y } => {
             if s.band { band_to(mut s, x, y) }
@@ -1599,7 +1604,7 @@ priv fn change(mut s: State, move msg: Msg) {
         .ShowDuplicates => show_duplicates(mut s)
         .SearchMac => start_indexed(mut s, false)
         .SearchDocs => start_indexed(mut s, true)
-        .Finder => { s.preferences = false; s.tag_path = ""; reset_indexed(mut s); s.going_to = false; s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
+        .Finder => { s.preferences = false; s.tag_path = ""; reset_indexed(mut s); s.going_to = false; s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; s.ask_on = ""; if !s.finder { s.refocus = true } }
         .GoTo => { s.finder = false; change(mut s, .Finder); s.going_to = true }
         .Ask(q) => {
             if s.indexed.active && s.indexed.submitted {
@@ -1611,17 +1616,23 @@ priv fn change(mut s: State, move msg: Msg) {
             if !s.tag_path.is_empty() { s.tag_highlight = !q.trim().is_empty() }
             s.ask = move q
             s.ask_at = 0
+            s.ask_on = ""
         }
         .AskMove(by) => {
-            let n = suggestions(s).len()
+            let list = suggestions(s)
+            let n = list.len()
             if n == 0 { return }
+            let from = ask_row(s, list)
+            s.ask_on = ""
             if !s.tag_path.is_empty() && !s.tag_highlight && (by == 1 || by == -1) {
                 s.tag_highlight = true
                 s.ask_at = if by == 1 { 0 } else { n - 1 }
                 return
             }
             if !s.tag_path.is_empty() { s.tag_highlight = true }
-            s.ask_at = ((s.ask_at + n).to_i64() + by).to_u64() % n
+            // The highlighted row has gone, so start again from the end the arrow comes from.
+            if from == UNKNOWN && by == 1 { s.ask_at = 0; return }
+            s.ask_at = (((if from == UNKNOWN { 0 } else { from }) + n).to_i64() + by).to_u64() % n
         }
         .Escape => {
             s.refocus = true
@@ -1709,8 +1720,10 @@ priv fn commands(s: State) -> Vec<Choice> {
     }
     if can_empty(s) { list.push(Choice { title: "Empty Trash…", note: "", icon: "trash.slash", msg: .EmptyTrash }) }
     if !s.clip.is_empty() { list.push(Choice { title: "Paste ${count_of(s.clip.len())}", note: "⌘V", icon: "doc.on.clipboard", msg: .Paste(false) }) }
-    if !s.undo.is_empty() { list.push(Choice { title: "Undo ${s.undo}", note: "⌘Z", icon: "arrow.uturn.backward", msg: .Undo }) }
-    if !s.redo.is_empty() { list.push(Choice { title: "Redo ${s.redo}", note: "⇧⌘Z", icon: "arrow.uturn.forward", msg: .Redo }) }
+    // While something is still being done, they would act on whatever is newest by the time their turn comes.
+    let still = s.acting == 0
+    if still && !s.undo.is_empty() { list.push(Choice { title: "Undo ${s.undo}", note: "⌘Z", icon: "arrow.uturn.backward", msg: .Undo }) }
+    if still && !s.redo.is_empty() { list.push(Choice { title: "Redo ${s.redo}", note: "⇧⌘Z", icon: "arrow.uturn.forward", msg: .Redo }) }
     list.push(Choice { title: "Copy Path", note: "⌥⌘C", icon: "link", msg: .CopyPath })
     list.push(Choice { title: "Copy Name", note: "", icon: "doc", msg: .CopyAs(.Name) })
     list.push(Choice { title: "Copy Shell-Quoted Path", note: "", icon: "terminal", msg: .CopyAs(.Shell) })
@@ -1763,6 +1776,73 @@ priv fn resolve(s: State, text: str) -> str {
     if low == ".trash" || low.starts_with(".trash/") { "$bin${rest[6..rest.len()]}" } else { path }
 }
 
+priv fn open_menu(mut s: State, x: f32, y: f32) {
+    s.menu = true
+    s.menu_aim = target(s)
+    s.menu_x = x
+    s.menu_y = y
+}
+
+/// Tells one selection or folder from another. The menu bar carries it as a tag, which has no room for a sign.
+priv fn target(s: State) -> i64 {
+    // Another folder can take this one's place at the same path.
+    ((std.hash.mix64(s.path.hash() ^ std.hash.mix64(s.directory.hash()) ^ s.picks) ^ s.pick_sum) >> 1).to_i64()
+}
+
+/// Whether a menu item or a command acts on the selection or the open folder, rather than on the window or on a place it names.
+priv fn aimed(msg: Msg) -> bool {
+    msg is .NewFolder || msg is .Open || msg is .OpenWith || msg is .Peek || msg is .Preview || msg is .Rename || msg is .Duplicate || msg is .Compress || msg is .Pin || msg is .PutBack || msg is .Trash || msg is .EmptyTrash
+        || msg is .Copy || msg is .Cut || msg is .Paste(_) || msg is .CopyPath || msg is .CopyAs(_) || msg is .Tags || msg is .Delete || msg is .Enclose || msg is .Terminal || msg is .Reveal || msg is .Across(_)
+        || msg is .Duplicates || msg is .SearchDocs || msg is .RememberSearch
+        // The folder these name is the selected or open one.
+        || msg is .Unpin(_) || msg is .Reorder { .. }
+        // These come up in place of a command by a similar name that has just gone.
+        || msg is .Undo || msg is .Redo || msg is .Forget(_)
+}
+
+/// Says so when what was chosen is no longer about what was on screen.
+priv fn moved_on(mut s: State, msg: Msg, seen: i64) -> bool {
+    if !aimed(msg) || seen == target(s) { return false }
+    nothing_done(mut s)
+    true
+}
+priv fn nothing_done(mut s: State) { say(mut s, "The selection changed just then, so nothing was done.", false, false) }
+
+/// Tells one row of ⌘K or the right-click menu from another by what it does. Its title isn’t enough: two recent folders
+/// can share a name, and with a folder called Trash in the other pane, two items say Move to Trash. The note says whether
+/// a tag is on, and tells a recent folder from the same one in the list.
+priv fn row_id(s: State, c: Choice) -> str {
+    let what = match c.msg {
+        .Go(path) | .Locate(path) | .UseApp(path) => path.clone()
+        .Show(name) => std.path.join(s.path, name)
+        .Recall(q) | .Forget(q) => "${q.path} ${q.query}"
+        .Tag(tag) => tag.clone()
+        .Across(_) => "${s.other.path} ${s.other.directory}"
+        _ => ""
+    }
+    std.text.join([c.title.clone(), c.note.clone(), move what], " ").trim().clone()
+}
+
+priv fn row_of(s: State, list: Vec<Choice>, id: str) -> u64 {
+    for i in 0..list.len() { if row_id(s, list[i]) == id { return i } }
+    UNKNOWN
+}
+
+/// Where the highlighted row is now, if it is still there.
+priv fn ask_row(s: State, list: Vec<Choice>) -> u64 {
+    if s.ask_on.is_empty() { return if s.ask_at < list.len() { s.ask_at } else { UNKNOWN } }
+    row_of(s, list, s.ask_on)
+}
+
+/// The command chosen in the right-click menu, if the menu still has it and it is still about the same thing. A click
+/// can already be on its way when the menu closes.
+priv fn menu_choice(mut s: State, name: str, seen: i64) -> Option<Msg> {
+    s.menu = false
+    for c in menu_items(s) { if row_id(s, c) == name { return if moved_on(mut s, c.msg, seen) { .None } else { .Some(c.msg.clone()) } } }
+    nothing_done(mut s)
+    .None
+}
+
 priv fn suggestions(s: State) -> Vec<Choice> {
     let q = std.text.lower(s.ask.trim())
     if !s.tag_path.is_empty() { return tag_choices(s) }
@@ -1773,6 +1853,8 @@ priv fn suggestions(s: State) -> Vec<Choice> {
     let ranked: Vec<(u64, Choice)> = []
     if !s.going_to {
         for c in commands(s) {
+            // "Redo Move to Trash" isn't an answer to "Move to Trash", so these are found only by how their own names begin.
+            if (c.msg is .Undo || c.msg is .Redo || c.msg is .Forget(_)) && !std.text.lower(c.title).starts_with(q) { continue }
             let rank = if q.is_empty() { 1 } else if c.msg is .Query(_) && (q == "filter" || q == "search") { 2800 } else { score(c.title, q) }
             if rank > 0 { ranked.push((rank, c.clone())) }
         }

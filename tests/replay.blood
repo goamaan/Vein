@@ -103,6 +103,9 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
     let shell = ui.FakeShell {}
     let width = 1120.0f32
     let height = 720.0f32
+    // What macOS says the size is. As in the app, nothing else tells Vein about it until the pointer moves.
+    s.window_w = width
+    s.window_h = height
     let log: Vec<str> = []
     let stamp = std.time.Timestamp { ns: 1_700_000_000_000_000_000 }
     std.sys.Clock.Test.advance(std.time.nanos(1_700_086_400_000_000_000))
@@ -155,6 +158,8 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             match p[1] {
                 "path" => assert s.path == target
                 "selected" => assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == p[2]
+                "in-view" => assert in_view(scene, s)
+                "previews" => assert previews_missing(scene, s) == 0
                 "loading" => assert s.loading
                 "error" => assert s.toast_bad
                 "refused" => assert s.unread is .Private && s.rows.is_empty() && s.still == (p.len() > 2)
@@ -186,6 +191,8 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
         if op == "size" {
             width = std.num.parse_f32(p[1]) ?? 0.0
             height = std.num.parse_f32(p[2]) ?? 0.0
+            s.window_w = width
+            s.window_h = height
         }
         if op == "shot" {
             assert !p[1].contains("/") && !out.is_empty()
@@ -261,6 +268,26 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         }
     }
     0
+}
+
+/// Whether all of the selected row can be seen, going by where the list was drawn.
+priv fn in_view(scene: ui.Scene<Msg>, s: State) -> bool {
+    let .Some(list) = scene.rect_of(list_id()) else { return false }
+    let across = lanes(s.view, list.w)
+    let y = (chosen(s) / across).to_f32() * line_h(s.view) - s.top
+    s.picks > 0 && y >= 0.0 && y + line_h(s.view) <= list.h
+}
+
+/// How many pictures that can be seen in the Grid were never asked for.
+priv fn previews_missing(scene: ui.Scene<Msg>, s: State) -> u64 {
+    let .Some(list) = scene.rect_of(list_id()) else { return UNKNOWN }
+    let across = lanes("Grid", list.w)
+    let n: u64 = 0
+    for r in 0..s.rows.len() {
+        let y = (r / across).to_f32() * CELL_H - s.top
+        if y + CELL_H > 0.0 && y < list.h && !s.pics.contains(picture_key(s.path, s.items[s.rows[r]], false)) { n += 1 }
+    }
+    n
 }
 
 priv fn blank_thumbs(q: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) {

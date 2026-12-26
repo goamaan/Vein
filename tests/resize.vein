@@ -1,0 +1,183 @@
+# The window changes size from the keyboard, as when tiling it. The pointer never comes near the list.
+file p100.png x
+file p101.png x
+file p102.png x
+file p103.png x
+file p104.png x
+file p105.png x
+file p106.png x
+file p107.png x
+file p108.png x
+file p109.png x
+file p110.png x
+file p111.png x
+file p112.png x
+file p113.png x
+file p114.png x
+file p115.png x
+file p116.png x
+file p117.png x
+file p118.png x
+file p119.png x
+file p120.png x
+file p121.png x
+file p122.png x
+file p123.png x
+file p124.png x
+file p125.png x
+file p126.png x
+file p127.png x
+file p128.png x
+file p129.png x
+file p130.png x
+file p131.png x
+file p132.png x
+file p133.png x
+file p134.png x
+file p135.png x
+file p136.png x
+file p137.png x
+file p138.png x
+file p139.png x
+file p140.png x
+file p141.png x
+file p142.png x
+file p143.png x
+file p144.png x
+file p145.png x
+file p146.png x
+file p147.png x
+file p148.png x
+file p149.png x
+file p150.png x
+file p151.png x
+file p152.png x
+file p153.png x
+file p154.png x
+file p155.png x
+file p156.png x
+file p157.png x
+file p158.png x
+file p159.png x
+file p160.png x
+file p161.png x
+file p162.png x
+file p163.png x
+file p164.png x
+file p165.png x
+file p166.png x
+file p167.png x
+file p168.png x
+file p169.png x
+file p170.png x
+file p171.png x
+file p172.png x
+file p173.png x
+file p174.png x
+file p175.png x
+file p176.png x
+file p177.png x
+file p178.png x
+file p179.png x
+file p180.png x
+file p181.png x
+file p182.png x
+file p183.png x
+file p184.png x
+file p185.png x
+file p186.png x
+file p187.png x
+file p188.png x
+file p189.png x
+file p190.png x
+file p191.png x
+file p192.png x
+file p193.png x
+file p194.png x
+file p195.png x
+file p196.png x
+file p197.png x
+file p198.png x
+file p199.png x
+file p200.png x
+file p201.png x
+file p202.png x
+file p203.png x
+file p204.png x
+file p205.png x
+file p206.png x
+file p207.png x
+file p208.png x
+file p209.png x
+file p210.png x
+file p211.png x
+file p212.png x
+file p213.png x
+file p214.png x
+file p215.png x
+file p216.png x
+file p217.png x
+file p218.png x
+file p219.png x
+settle
+motion reduced
+key 2 co
+settle
+expect view Grid
+expect previews
+# Six across, then thirteen.
+key Home
+key Down
+expect selected p106.png
+# Hiding the sidebar uncovers more at once.
+size 1400 720
+frames 70
+expect previews
+key b c
+frames 3
+expect previews
+key b c
+key Home
+size 2000 1200
+key Down
+expect selected p113.png
+frames 70
+expect previews
+size 560 420
+key Down
+expect in-view
+key End
+expect in-view
+frames 70
+expect previews
+# The sidebar goes and comes back.
+size 1120 720
+key b c
+settle
+key Home
+key Down
+expect selected p108.png
+key b c
+settle
+# A list half as tall still shows what is selected.
+key 1 co
+settle
+key Home
+size 1120 360
+key Down
+key Down
+key Down
+key Down
+key Down
+key Down
+key Down
+key Down
+key Down
+expect in-view
+key End
+expect in-view
+size 1120 720
+settle
+frames 70
+key Home
+expect in-view

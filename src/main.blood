@@ -543,6 +543,13 @@ priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
     for e in mut s.items { if e.folder && !e.found { if sizes.lookup(e.name) is .Some(n) { e.bytes = n } } }
 }
 
+/// Gives the list the size it has in the window.
+priv fn fit_list(mut s: State) {
+    if s.window_w <= 0.0 { return }
+    let f = frame_of(s, s.window_w, s.window_h)
+    if f.width != s.wide || f.page != s.page { change(mut s, .Area { w: f.width, h: f.page }) }
+}
+
 priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) needs { std.sys.Clock, Mac, Darwin, ui.WindowHost } {
     // Until the new picture arrives, only allow stepping, closing and housekeeping.
     if s.holding && !during_handoff(msg) { return }
@@ -558,6 +565,14 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     let old_scope = s.finder
     let find = msg is .Find
     let number = msg is .ManyNumber(_)
+    // The window can change size without the pointer coming over the list to say so.
+    if s.host != 0 && (msg is .Start || msg is .Tick || msg is .Area { .. } || msg is .Move { .. } || msg is .Edge { .. }) {
+        let (w, h) = window_size(s.host)
+        s.window_w = w
+        s.window_h = h
+    }
+    // Before, so a key goes by what is on screen. And after, as panels may have come or gone.
+    fit_list(mut s)
     match move msg {
         .Start => {
             clock(mut s)
@@ -624,6 +639,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     if s.save { s.save = false; s.outbox.push(.Save { text: std.json.encode(settings_of(s)) }) }
     if s.peek && s.picks != 1 { s.peek = false }
     inspect(mut s)
+    fit_list(mut s)
     want_pictures(mut s)
     gauge_set(s.meter, GAUGE_GROW, s.gen)
     if s.blooming { cmds.after(std.time.millis(1), .Bloomed) }

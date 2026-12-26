@@ -88,6 +88,9 @@ priv struct State {
     /// Where the scroll bar was when it was picked up.
     grab: f32 = 0.0
     wide: f32 = 911.0
+    /// The size of the window, once there is one.
+    window_w: f32 = 0.0
+    window_h: f32 = 0.0
     /// "List", "Grid" or "Sizes".
     view: str = "List"
     details: bool = false

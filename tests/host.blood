@@ -69,6 +69,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         assert Mac.add_end(cls, Mac.sel(c"draggingSession:endedAtPoint:operation:"), Mac.end_cb(), c"v@:@{CGPoint=dd}Q") != 0
         let instance = Probe.init(Mac.alloc(cls), Area { x: 0.0, y: 0.0, w: 880.0, h: 610.0 })
         Probe.set_host(instance, window.core.host_handle())
+        // How the list learns its size.
+        let size = Mac.bounds(instance)
+        assert size.w == 880.0 && size.h == 610.0
         // Supply only the event fields Vein reads. No pasteboard or other app is involved.
         assert Probe.add_point(cls, Mac.sel(c"locationInWindow"), Probe.point(), c"{CGPoint=dd}@:") != 0
         assert Probe.add_point(cls, Mac.sel(c"draggingLocation"), Probe.point(), c"{CGPoint=dd}@:") != 0

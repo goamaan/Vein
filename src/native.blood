@@ -35,6 +35,7 @@ priv shareable extern service Mac {
     @objc("windows") fn windows(a: Obj) -> Obj
     @objc("currentEvent") fn event(a: Obj) -> Option<Obj>
     @objc("contentView") fn content(w: Obj) -> Option<Obj>
+    @objc("bounds") fn bounds(v: Obj) -> Area
     @objc("subviews") fn children(v: Obj) -> Obj
     @objc("isKindOfClass:") fn is_a(o: Obj, c: Obj) -> u8
     @objc("shellHandle") fn host(v: Obj) -> u64
@@ -175,6 +176,15 @@ priv fn window_view(host: u64) -> Option<Obj> needs { Mac } {
         if Mac.content(Mac.at(all, i)) is .Some(root) { if find_view(root, cls) is .Some(v) { if Mac.host(v) == host { return .Some(v) } } }
     }
     .None
+}
+
+/// The size of the window's contents, in points.
+priv fn window_size(host: u64) -> (f32, f32) needs { Mac } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let .Some(view) = window_view(host) else { return (0.0, 0.0) }
+    let b = Mac.bounds(view)
+    (b.w.to_f32(), b.h.to_f32())
 }
 
 /// Teaches the window about right-click and file drags. Answers false when there is no real window.

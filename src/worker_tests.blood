@@ -175,3 +175,60 @@ test "cancelling a staged replacement after one child leaves both originals inta
         for n in 0..4u64 { assert std.sys.Fs.read_text("$r/A/Folder/$n")? == "new" }
     }
 }
+
+test "the keys and the previews know the size of the list, wherever the pointer is" {
+    provide { Darwin, Mac, ui.WindowHost, std.sys.Clock.Test } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let wrong = ""
+        for (w, h) in [(480.0f32, 320.0f32), (640.0, 400.0), (700.0, 500.0), (960.0, 600.0), (1120.0, 720.0), (2560.0, 1400.0)] {
+            for n in 0..64u64 {
+                let s = sample(1)
+                s.view = if n & 1 == 0 { "Grid" } else { "List" }
+                s.rail = n & 2 == 0
+                s.details = n & 4 != 0
+                if n & 8 != 0 { for _ in 0..2 { s.tabs.push(Tab { here: Spot { path: s.path.clone() } }) } }
+                if n & 16 != 0 { s.path = trash_dir(s.home) }
+                if n & 32 != 0 { toggle_split(mut s) }
+                s.window_w = w
+                s.window_h = h
+                provide { std.sys.Clock.Fixed } { let cmds = ui.Cmds.new<Msg>(); update(mut s, .Poll, mut cmds, on); while cmds.pop() is .Some(_) {} }
+                let scene = ui.Scene.new<Msg>(w, h)
+                let shell = ui.FakeShell {}
+                let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+                let r = scene.rect_of(list_id()) ?? ui.Rect.zero()
+                if r.w != s.wide || r.h != s.page { wrong.push("$w x $h, $n: ${s.wide} x ${s.page}, drawn ${r.w} x ${r.h}. ") }
+            }
+        }
+        assert wrong == ""
+    }
+}
+
+test "a bigger window asks for the pictures it uncovers, and a smaller one keeps the list in place" {
+    provide { Darwin, Mac, ui.WindowHost, std.sys.Clock.Test } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(1)
+        s.view = "Grid"
+        s.items = []
+        for i in 0..600u64 { s.items.push(Entry { name: "p$i.png", kind: "Image", identity: "1:$i", bytes: 1, modified: 1 }) }
+        s.picked = Vec.filled(s.items.len(), false)
+        s.picks = 0
+        filter(mut s)
+        for i in 0..600u64 { if i < 30 { s.pics.insert(picture_key(s.path, s.items[s.rows[i]], false), Pic { image: 1, w: 1.0, h: 1.0 }) } }
+        s.window_w = 2560.0
+        s.window_h = 1400.0
+        provide { std.sys.Clock.Fixed } { let cmds = ui.Cmds.new<Msg>(); update(mut s, .Tick, mut cmds, on); while cmds.pop() is .Some(_) {} }
+        assert s.asked.contains(picture_key(s.path, s.items[s.rows[30]], false))
+        // At the very end, a taller window has less to scroll.
+        s.window_w = 700.0
+        s.window_h = 400.0
+        provide { std.sys.Clock.Fixed } { let cmds = ui.Cmds.new<Msg>(); update(mut s, .Tick, mut cmds, on); while cmds.pop() is .Some(_) {} }
+        scroll(mut s, 1000000.0)
+        let low = s.top
+        s.window_w = 2560.0
+        s.window_h = 1400.0
+        provide { std.sys.Clock.Fixed } { let cmds = ui.Cmds.new<Msg>(); update(mut s, .Tick, mut cmds, on); while cmds.pop() is .Some(_) {} }
+        assert s.top == limit(s) && s.top < low
+    }
+}

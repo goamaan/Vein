@@ -71,8 +71,11 @@ priv fn resume_other(mut s: State, gen: u64) {
     if s.other.loading && s.other.adopted != 0 && s.other.adopted == gen { refresh_other(mut s) }
 }
 
+/// A first visit or retry has no usable listing. A background refresh does.
+priv fn opening_other(s: State) -> bool { s.other.loading && s.other.directory.is_empty() }
+
 priv fn cancel_other(mut s: State) {
-    if !s.other.loading { return }
+    if !opening_other(s) { return }
     if s.other.tabs.is_empty() && !s.other.failed { toggle_split(mut s); return }
     s.other_gen += 1
     s.other.loading = false
@@ -154,8 +157,9 @@ priv fn switch_pane(mut s: State) -> bool {
     commit_edit(mut s)
     // Tab must take effect immediately during background refresh. Otherwise
     // the following keystroke could act on the side the user just left.
-    if (s.loading && !s.again) || (s.other.loading && s.other.directory.is_empty()) {
-        say(mut s, "Waiting for the folder to open…", false, false)
+    if (s.loading && !s.again) || opening_other(s) {
+        let cancellable = opening_other(s) || (s.slow && leaving(s))
+        say(mut s, if cancellable { "Waiting for the folder to open. Press Esc to cancel." } else { "Waiting for the folder to open…" }, false, false)
         return false
     }
     let refresh_left = s.loading

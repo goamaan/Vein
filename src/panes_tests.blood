@@ -311,3 +311,51 @@ test "split cancelled retry leaves refused tabs reachable and ignores its late a
     answer_with(mut s, "/demo/Work/Archive", one_file("ok"), .None)
     assert s.unread is .None && s.shown == 0 && s.rows.len() == 1
 }
+
+test "split slow refresh retains visible rows and an empty folder stays identifiable" {
+    let s = split_sample()
+    change(mut s, .Refresh)
+    change(mut s, .OtherLoading(s.other_gen))
+    let scene = drawn(s, 1120.0, 720.0)
+    let text = words(scene)
+    assert text.contains("note 0") && text.contains("Loading…") && !text.contains("Cancel")
+    change(mut s, .Escape)
+    assert s.other.loading && s.other.slow
+    s.other.rows = []
+    s.other.items = []
+    s.other.picked = []
+    assert words(drawn(s, 1120.0, 720.0)).contains("Empty folder")
+}
+
+test "split refused pane has separate open, retry and privacy actions" {
+    let s = split_sample()
+    let target = "/demo/Documents/Project"
+    s.other.path = target.clone()
+    refresh_other(mut s)
+    hear(mut s, .Listed { gen: s.other_gen, other: true, path: target.clone(), items: [], ok: false, stamp: 0, locked: false, took: 1, why: .Private })
+    let empty = browser_id().child("body").child("other").child("contents").child("empty")
+    let ways = empty.child("ways")
+    let compact = drawn(s, 480.0, 320.0)
+    let .Some(button) = compact.rect_of(ways.child("allow")) else { assert false; return }
+    assert button.x >= 240.0 && button.x + button.w <= 480.0 && button.y + button.h <= 288.0
+    let scene = drawn(s, 1120.0, 720.0)
+    assert words(scene).contains("Open Privacy & Security")
+    let .Some(allow) = scene.rect_of(ways.child("allow")) else { assert false; return }
+    s.outbox = []
+    pane_input(mut s, mut scene, .Down { x: allow.x + 5.0, y: allow.y + 5.0 })
+    pane_input(mut s, mut scene, .Up { x: allow.x + 5.0, y: allow.y + 5.0 })
+    assert !s.right && !s.other.loading && s.outbox.len() == 1
+    assert s.outbox[0] is .Launch { paths, .. } && paths[0].ends_with("?Privacy_FilesAndFolders")
+    s.outbox = []
+    s.other.path = "/demo/Library/Mail"
+    activate(mut s, ways.child("allow"))
+    assert s.outbox[0] is .Launch { paths, .. } && paths[0].ends_with("?Privacy_AllFiles")
+    s.other.path = target.clone()
+    let .Some(body) = scene.rect_of(empty) else { assert false; return }
+    pane_input(mut s, mut scene, .Down { x: body.x + 16.0, y: body.y + 14.0 })
+    pane_input(mut s, mut scene, .Up { x: body.x + 16.0, y: body.y + 14.0 })
+    assert s.right && s.unread is .Private && s.path == target && s.rows.is_empty()
+    change(mut s, .SwitchPane)
+    activate(mut s, ways.child("retry"))
+    assert !s.right && s.other.loading
+}

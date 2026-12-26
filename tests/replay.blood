@@ -147,6 +147,11 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "refused" => assert s.unread is .Private && s.rows.is_empty() && s.still == (p.len() > 2)
                 "opening" => assert s.slow
                 "other-opening" => assert split(s) && s.other.slow && s.other.loading
+                "other-refresh" => {
+                    let contents = browser_id().child("body").child("other").child("contents")
+                    assert s.other.slow && s.other.loading && scene.rect_of(contents.child("rows")).is_some()
+                    assert scene.rect_of(contents.child("waiting")).is_none()
+                }
                 "other-refused" => assert split(s) && s.other.failed && s.other.unread is .Private && !can_send_across(s)
                 "single" => assert !split(s)
                 "says" => assert s.toast == line[12..]

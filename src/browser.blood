@@ -269,7 +269,7 @@ priv struct State {
 }
 
 priv enum Msg {
-    Split, CancelOther, RetryOther, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
+    Split, CancelOther, RetryOther, OtherPrivacy, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
     Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
@@ -1081,9 +1081,19 @@ priv fn clear_search(mut s: State) {
 }
 
 /// Places macOS asks about one at a time, under Files & Folders. Everything else needs Full Disk Access.
-priv fn asked_for(s: State) -> bool {
-    for name in ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"] { let at = std.path.join(s.home, name); if s.path == at || s.path.starts_with("$at/") { return true } }
-    s.path.starts_with("/Volumes/")
+priv fn asked_for(s: State) -> bool { asks_for_access(s.home, s.path) }
+
+priv fn asks_for_access(home: str, path: str) -> bool {
+    for name in ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"] {
+        let at = std.path.join(home, name)
+        if path == at || path.starts_with("$at/") { return true }
+    }
+    path.starts_with("/Volumes/")
+}
+
+priv fn privacy_job(home: str, path: str, why: Unread) -> Job {
+    let page = if why is .Private && asks_for_access(home, path) { "Privacy_FilesAndFolders" } else { "Privacy_AllFiles" }
+    Job.Launch { paths: ["x-apple.systempreferences:com.apple.preference.security?$page"], app: "" }
 }
 
 priv fn change(mut s: State, move msg: Msg) {
@@ -1236,7 +1246,8 @@ priv fn change(mut s: State, move msg: Msg) {
             let ids = std.mem.replace(mut s.doomed_ids, [])
             act(mut s, .Delete { paths: move paths, ids: move ids })
         }
-        .Privacy => s.outbox.push(.Launch { paths: ["x-apple.systempreferences:com.apple.preference.security?${if s.unread is .Private && asked_for(s) { "Privacy_FilesAndFolders" } else { "Privacy_AllFiles" }}"], app: "" })
+        .Privacy => s.outbox.push(privacy_job(s.home, s.path, s.unread))
+        .OtherPrivacy => if s.other.failed && s.other.unread is .Private { s.outbox.push(privacy_job(s.home, s.other.path, s.other.unread)) }
         .OpenTrash => s.outbox.push(.Launch { paths: [trash_dir(s.home)], app: "" })
         .Peek => { s.refocus = true; if s.peek { s.peek = false } else if s.picks > 0 { s.peek = true; if s.picks > 1 { let one = chosen(s); pick(mut s, one, false, false) } } }
         .Count => { s.allowed = s.path.clone(); s.refocus = true; count_folders(mut s) }
@@ -1365,7 +1376,7 @@ priv fn change(mut s: State, move msg: Msg) {
             else if s.renaming { s.renaming = false }
             else if s.peek { s.peek = false }
             else if s.slow && leaving(s) { stop_opening(mut s) }
-            else if s.other.slow { cancel_other(mut s) }
+            else if opening_other(s) { cancel_other(mut s) }
             else if s.arranging { s.arranging = false }
             else if !s.query.is_empty() { clear_search(mut s) }
             else if s.cut { s.cut = false; s.clip = [] }

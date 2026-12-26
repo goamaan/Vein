@@ -1,0 +1,655 @@
+namespace vein
+
+// The File and Go menus: what they say, when they are dimmed, and that choosing an item can't end up in a text field.
+
+/// Reads back what the tests put in a real NSMenu. Vein itself only writes them.
+priv shareable extern service Read {
+    @objc("target") fn target(i: Obj) -> Option<Obj>
+    @objc("isEnabled") fn on(i: Obj) -> u8
+    @objc("isHidden") fn hidden(i: Obj) -> u8
+    @objc("keyEquivalent") fn key(i: Obj) -> Obj
+    @objc("keyEquivalentModifierMask") fn mods(i: Obj) -> u64
+    @objc("isSeparatorItem") fn line(i: Obj) -> u8
+    @objc("performKeyEquivalent:") fn answers(m: Obj, e: Option<Obj>) -> u8
+    @objc_class("NSEvent") fn event_class() -> Obj
+    @objc("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
+    fn press(c: Obj, kind: u64, move at: Dot, mods: u64, time: f64, window: i64, context: Option<Obj>, text: Obj, plain: Obj, again: u8, code: u16) -> Option<Obj>
+    @objc("autoenablesItems") fn auto(m: Obj) -> u8
+}
+
+/// A few letters for each thing a menu can do, so two routes to it can be compared.
+priv fn spelled(msg: Msg) -> str {
+    match msg {
+        .NewFolder => "folder", .TabNew => "tab", .Open => "open", .OpenWith => "with", .CloseWindow => "close window", .TabClose(i) => "close $i"
+        .Details => "info", .Peek => "peek", .Preview => "look", .Rename => "rename", .Duplicate => "duplicate", .Compress => "compress", .Pin => "pin"
+        .PutBack => "back in place", .Trash => "trash", .EmptyTrash => "empty", .Find => "find", .Back => "back", .Forward => "forward", .Up => "up"
+        .Go(path) => "go $path", .GoTo => "go to", .Finder => "finder", .Chosen(_) => "chosen", _ => "something else"
+    }
+}
+
+priv fn plain() -> State {
+    let s = sample(5)
+    s.back = [Spot { path: "/demo/Before" }]
+    s.forward = [Spot { path: "/demo/After" }]
+    move s
+}
+
+/// Every situation the menus have to be right in.
+priv fn situations() -> Vec<(str, State)> {
+    let out: Vec<(str, State)> = []
+    out.push(("nothing selected", plain()))
+    let s = plain(); pick(mut s, 1, false, false); out.push(("one file", s))
+    let s = plain(); pick(mut s, 0, false, false); out.push(("one folder", s))
+    let s = plain(); change(mut s, .SelectAll); out.push(("everything", s))
+    let s = plain(); pick(mut s, 1, false, false); s.view = "Sizes"; out.push(("by size", s))
+    let s = plain(); pick(mut s, 1, false, false); change(mut s, .Rename); s.outbox = []; assert s.renaming; out.push(("typing a name", s))
+    let s = plain(); change(mut s, .SelectAll); change(mut s, .Rename); assert s.many; out.push(("renaming many", s))
+    let s = plain(); change(mut s, .Finder); out.push(("commands open", s))
+    let s = plain(); pick(mut s, 1, false, false); change(mut s, .Preferences); assert s.preferences; out.push(("Settings open", s))
+    let s = plain(); pick(mut s, 1, false, false); change(mut s, .Tags); assert !s.tag_path.is_empty(); s.outbox = []; out.push(("choosing a tag", s))
+    let s = plain(); pick(mut s, 1, false, false); s.query = "file"; out.push(("searching", s))
+    let s = plain(); change(mut s, .TabNew); s.loading = false; pick(mut s, 1, false, false); s.outbox = []; out.push(("two tabs", s))
+    let s = plain(); s.unread = .Private; s.rows = []; s.items = []; s.picked = []; out.push(("a folder macOS keeps", s))
+    let s = plain(); s.path = "/"; out.push(("the whole disk", s))
+    let s = plain(); s.path = "/demo/.Trash"; pick(mut s, 1, false, false); out.push(("the Trash", s))
+    let s = plain(); s.path = "/demo/.Trash"; pick(mut s, 1, false, false); change(mut s, .Delete); assert !s.doomed.is_empty(); out.push(("deleting for good", s))
+    let s = plain(); change(mut s, .TabNew); s.loading = false; pick(mut s, 1, false, false); s.outbox = []; s.peek = true; s.holding = true; out.push(("Peek waiting for a picture", s))
+    let s = plain(); s.path = "/demo/.Trash"; s.query = "file"; add_found(mut s, [Entry { name: "Old/file.txt", search: "file.txt", kind: "Text", identity: "8:8", found: true }]); pick(mut s, s.rows.len() - 1, false, false); out.push(("inside something in the Trash", s))
+    let s = plain(); s.path = "/demo/.Trash/Old"; pick(mut s, 1, false, false); out.push(("in a folder in the Trash", s))
+    let s = plain(); pick(mut s, 1, false, false); change(mut s, .Go("/Volumes/Server")); let gen = s.gen; change(mut s, .Slow(gen)); s.outbox = []; assert s.slow && leaving(s); out.push(("a slow folder opening", s))
+    out.push(("starting up", State { home: "/demo" }))
+    // The other pane had a folder selected. Its files, not the ones just left, are what the menus act on.
+    let s = split_sample(); assert s.pick_folders == 1; let _ = switch_pane(mut s); pick(mut s, 1, false, false); s.outbox = []; out.push(("the other pane", s))
+    out
+}
+
+priv fn both(s: State) -> Vec<(u64, Item)> {
+    let f = facts_of(s)
+    let out: Vec<(u64, Item)> = []
+    let i: u64 = 0
+    for item in file_menu(s, f) { out.push((i, item.clone())); i += 1 }
+    i = GO
+    for item in go_menu(s, f) { out.push((i, item.clone())); i += 1 }
+    out
+}
+
+test "every menu item has a code, and no two things share a shortcut" {
+    let wrong = ""
+    for (name, s) in situations() {
+        let f = facts_of(s)
+        assert file_menu(s, f).len() == FILE_ITEMS && go_menu(s, f).len() == GO_ITEMS && FILE_ITEMS <= GO
+        // The toolkit's own: Hide, Hide Others, Quit, Minimize, Full Screen, and Edit.
+        let used: Set<str> = Set.new()
+        for taken in ["h $COMMAND", "h ${COMMAND | OPTION}", "q $COMMAND", "m $COMMAND", "f ${COMMAND | CONTROL}", "z $COMMAND", "z ${COMMAND | SHIFT}", "x $COMMAND", "c $COMMAND", "v $COMMAND", "a $COMMAND"] { let _ = used.insert(taken.clone()) }
+        for (_, item) in both(s) {
+            if item.key.is_empty() || !item.shown { continue }
+            if !used.insert("${item.key} ${item.mods}") { wrong.push("$name: ${item.title} shares its shortcut. ") }
+        }
+    }
+    assert wrong == ""
+}
+
+/// Sends a key to the window and lists what it asked for.
+priv fn heard(s: State, focus: ui.Id, key: ui.KeyIn, mods: ui.Mods) -> str {
+    let s = s.clone()
+    let scene = drawn(s, 1120.0, 720.0)
+    scene.input_with(mut s, .Key { key: .Char(KEY_START), mods: ui.Mods {} }, draw, |mut _s, move msg, move cmds| { let _ = msg; cmds.focus(focus); move cmds })
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    s.toast = ""
+    scene.input_with(mut s, .Key { key, mods }, draw, |mut s, move msg, move cmds| { s.toast.push(spelled(msg)); move cmds })
+    s.toast.clone()
+}
+
+test "the keys shown beside an item do the same as the item" {
+    let wrong = ""
+    for (name, s) in situations() {
+        if s.renaming { continue }
+        for (code, item) in both(s) {
+            if item.key.is_empty() || !item.on || !item.shown { continue }
+            let key: ui.KeyIn = match item.key { "\u{8}" => .Backspace, "\u{F700}" => .Up, "\u{F705}" => .F { n: 2 }, " " => .Space, _ => .Char(item.key.byte(0).to_u32()) }
+            let mods = ui.Mods { cmd: (item.mods & COMMAND) != 0, shift: (item.mods & SHIFT) != 0, opt: (item.mods & OPTION) != 0, ctrl: (item.mods & CONTROL) != 0 }
+            let pressed = heard(s, list_id(), key, mods)
+            let picked = heard(s, list_id(), .Char(KEY_MENU + code.to_u32()), ui.Mods { cmd: true })
+            if picked != "chosen" { wrong.push("$name: ${item.title} isn’t heard. ") }
+            // With one tab, closing it closes the window.
+            if pressed == "close 0" && item.msg is .CloseWindow && s.tabs.len() < 2 { continue }
+            if pressed != spelled(item.msg) { wrong.push("$name: ${item.title} is ${spelled(item.msg)}, but its keys are $pressed. ") }
+        }
+    }
+    assert wrong == ""
+}
+
+/// What a person could notice after something was chosen.
+priv fn traces(s: State, on: Lines, quit: bool) -> str {
+    "${s.path} ${s.going.path} ${s.loading} ${s.picks} ${s.peek} ${s.finder} ${s.many} ${s.renaming} ${s.details} ${s.tabs.len()} ${s.tab} ${s.doomed.len()} ${s.acting} ${s.favorites.len()} ${s.toast} ${s.picker.files.len()} ${on.looks.len()} ${on.help.len()} ${on.work.len()} $quit"
+}
+
+test "an item that can be chosen does something, and a dimmed one does nothing" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let wrong = ""
+        for (name, start) in situations() {
+            for (code, item) in both(start) {
+                if item.title.is_empty() { continue }
+                let on = new_lines()
+                defer release_lines(move on)
+                let s = start.clone()
+                s.meter = Darwin.blank(8, 8)
+                defer Darwin.give_up(s.meter)
+                let before = traces(s, on, false)
+                let next = chosen_item(s, code)
+                if next.is_some() != (item.on && item.shown) { wrong.push("$name: ${item.title} disagrees with itself. ") }
+                let .Some(msg) = next else { continue }
+                // Find only moves the cursor to the search field.
+                if msg is .Find { continue }
+                let quit = run_update(mut s, move msg, on)
+                if traces(s, on, quit) == before { wrong.push("$name: ${item.title} does nothing. ") }
+            }
+        }
+        assert wrong == ""
+    }
+}
+
+/// The items that can be chosen, without the ones that always can once a folder is open.
+priv fn enabled(s: State) -> str {
+    let always: Vec<str> = ["New Tab", "Close Window", "Get Info", "Find", "Home", "Desktop", "Documents", "Downloads", "Trash", "Go to Folder…"]
+    let out: Vec<str> = []
+    let there: u64 = 0
+    for (_, item) in both(s) {
+        if !item.on || !item.shown { continue }
+        if always.contains(item.title) { there += 1 } else { out.push(item.title.clone()) }
+    }
+    if there == 0 && out.is_empty() { return "nothing" }
+    "${if there == always.len() { "" } else { "ONLY $there OF THE USUAL: " }}${std.text.join(out, ", ")}"
+}
+
+test "each situation offers what makes sense in it, and dims the rest" {
+    let one = "Peek, Quick Look, Rename, Duplicate, Compress"
+    let way = "Back, Forward, Enclosing Folder"
+    let want: Vec<(str, str)> = [
+        ("nothing selected", "New Folder, Add This Folder to Sidebar, $way")
+        ("one file", "New Folder, Open, Open With…, $one, Add This Folder to Sidebar, Move to Trash, $way")
+        ("one folder", "New Folder, Open, $one, Add to Sidebar, Move to Trash, $way")
+        ("everything", "New Folder, Open, Peek, Quick Look, Rename 6 Items…, Duplicate, Compress, Add This Folder to Sidebar, Move to Trash, $way")
+        // The map has no name to type over.
+        ("by size", "New Folder, Open, Open With…, Peek, Quick Look, Duplicate, Compress, Add This Folder to Sidebar, Move to Trash, $way")
+        ("typing a name", "New Folder, $way")
+        ("renaming many", "nothing")
+        ("commands open", "nothing")
+        ("Settings open", "nothing")
+        ("choosing a tag", "nothing")
+        ("searching", "New Folder, Open, Open With…, $one, Add This Folder to Sidebar, Move to Trash, $way")
+        ("two tabs", "New Folder, Open, Open With…, Close Tab, $one, Add This Folder to Sidebar, Move to Trash, Enclosing Folder")
+        ("a folder macOS keeps", "Add This Folder to Sidebar, $way")
+        ("the whole disk", "New Folder, Add This Folder to Sidebar, Back, Forward")
+        ("the Trash", "Open, Open With…, Peek, Quick Look, Put Back, Delete Forever…, Empty Trash…, $way")
+        ("deleting for good", "nothing")
+        ("Peek waiting for a picture", "ONLY 1 OF THE USUAL: Close Tab, Close Peek")
+        ("inside something in the Trash", "Open, Open With…, Peek, Quick Look, $way")
+        ("in a folder in the Trash", "Open, Open With…, Peek, Quick Look, $way")
+        ("a slow folder opening", "Open, Open With…, Peek, Quick Look, Duplicate, Compress, Add This Folder to Sidebar, Move to Trash, Back, Enclosing Folder")
+        // The first folder can be slow. The window can still be closed, and other places opened.
+        ("starting up", "ONLY 9 OF THE USUAL: ")
+        ("the other pane", "New Folder, Open, Open With…, $one, Add This Folder to Sidebar, Move to Trash, Enclosing Folder")
+    ]
+    let wrong = ""
+    let all = situations()
+    assert all.len() == want.len()
+    for i in 0..all.len() {
+        assert all[i].0 == want[i].0
+        let got = enabled(all[i].1)
+        if got != want[i].1 { wrong.push("${want[i].0}: $got. ") }
+    }
+    assert wrong == ""
+}
+
+/// What is known about the selection, counted again from the list.
+priv fn recount(s: State) -> (u64, u64, u64, u64) {
+    let all: (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for i in 0..s.items.len() {
+        if !s.picked[i] { continue }
+        all.0 += 1
+        if s.items[i].folder { all.1 += 1 }
+        if inside(s.items[i]) { all.2 += 1 }
+        all.3 = all.3 ^ pick_hash(s.items[i])
+    }
+    all
+}
+
+test "each pane keeps the facts about its own selection" {
+    let s = split_sample()
+    for turn in 0..6u64 {
+        if turn == 2 { pick(mut s, 3, false, true) } else if turn == 3 { change(mut s, .SelectAll) }
+        let parked = State { home: "" }
+        std.mem.swap(mut parked.items, mut s.other.items)
+        std.mem.swap(mut parked.picked, mut s.other.picked)
+        assert recount(s) == (s.picks, s.pick_folders, s.pick_deep, s.pick_sum)
+        assert recount(parked) == (s.other.picks, s.other.pick_folders, s.other.pick_deep, s.other.pick_sum)
+        std.mem.swap(mut parked.items, mut s.other.items)
+        std.mem.swap(mut parked.picked, mut s.other.picked)
+        assert switch_pane(mut s)
+    }
+}
+
+test "what went wrong leaves when the next change starts, unless that one was already waiting" {
+    let s = plain()
+    pick(mut s, 1, false, false)
+    say(mut s, "“a.txt” already exists here.", true, false)
+    change(mut s, .Duplicate)
+    assert s.toast == ""
+    say(mut s, "“a.txt” already exists here.", true, false)
+    change(mut s, .Duplicate)
+    assert s.acting == 2 && s.toast == "“a.txt” already exists here."
+}
+
+test "giving up a cut takes its message away too" {
+    let s = plain()
+    pick(mut s, 1, false, false)
+    change(mut s, .Cut)
+    assert s.toast.starts_with("Cut 1 item")
+    change(mut s, .Escape)
+    assert !s.cut && s.toast == ""
+}
+
+test "the Trash is the Trash however it is spelled" {
+    let s = plain()
+    for (typed, path) in [("~/.trash", "/demo/.Trash"), ("/demo/.TRASH/Old/a", "/demo/.Trash/Old/a"), ("~/.trashy", "/demo/.trashy"), ("~/Work/.trash", "/demo/Work/.trash"), ("~", "/demo")] { assert resolve(s, typed) == path }
+}
+
+test "nothing is said to work that can't, and keys say why" {
+    let s = plain(); s.path = "/demo/.Trash"
+    change(mut s, .NewFolder); assert s.toast == "Folders can’t be made in the Trash." && s.outbox.is_empty()
+    pick(mut s, 0, false, false)
+    change(mut s, .Pin); assert s.toast == "Folders in the Trash can’t be added to the sidebar." && s.favorites.is_empty()
+    let s = plain(); s.unread = .Private
+    change(mut s, .NewFolder); assert s.toast.starts_with("A folder can’t be made here") && s.outbox.is_empty()
+    let s = plain(); s.unread = .Gone
+    change(mut s, .Pin); assert s.toast == "This folder is no longer there." && s.favorites.is_empty()
+    // A list about to be replaced can't be renamed, one item or many.
+    let s = plain(); change(mut s, .SelectAll); change(mut s, .Go("/Volumes/Server"))
+    assert !can_rename(s)
+    change(mut s, .Rename); assert !s.many && !s.renaming
+    // Open With lists apps after Go to Folder listed places.
+    let s = plain(); change(mut s, .GoTo); change(mut s, .Finder); s.going_to = true
+    pick(mut s, 1, false, false); change(mut s, .OpenWith)
+    assert s.finder && !s.going_to
+    let s = plain(); pick(mut s, 1, false, false); s.going_to = true; show_tags(mut s)
+    assert s.finder && !s.going_to
+    let s = plain(); change(mut s, .GoTo); change(mut s, .Escape)
+    assert !s.finder && !s.going_to
+}
+
+test "choosing an item never types or deletes in a field" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        defer release_lines(move on)
+        // ⌘⌫ would delete the search. The menu trashes the file.
+        let s = sample(5)
+        s.meter = Darwin.blank(8, 8)
+        defer Darwin.give_up(s.meter)
+        change(mut s, .Query("file"))
+        assert s.picks == 1
+        let trash = for (code, item) in both(s) { if item.title == "Move to Trash" { break code } } else { UNKNOWN }
+        assert heard(s, search_id(), .Backspace, ui.Mods { cmd: true }) != "trash"
+        assert heard(s, search_id(), .Char(KEY_MENU + trash.to_u32()), ui.Mods { cmd: true }) == "chosen"
+        let .Some(msg) = chosen_item(s, trash) else { assert false; return }
+        let _ = run_update(mut s, move msg, on)
+        assert s.query == "file" && s.acting == 1
+        // Behind a sheet, or while ⌘K is open, the codes go nowhere.
+        let s = plain()
+        change(mut s, .SelectAll)
+        change(mut s, .Rename)
+        assert heard(s, many_id(s), .Char(KEY_MENU + trash.to_u32()), ui.Mods { cmd: true }).is_empty()
+        let s = plain()
+        change(mut s, .Finder)
+        assert heard(s, ask_id(), .Char(KEY_MENU + trash.to_u32()), ui.Mods { cmd: true }).is_empty()
+        // A right-click menu in the way is closed by the choice.
+        let s = plain()
+        change(mut s, .Press { x: 10.0, y: 40.0, wx: 300.0, wy: 200.0, row: 1, clicks: 1, toggle: false, range: false, menu: true })
+        assert s.menu && heard(s, list_id(), .Char(KEY_MENU + trash.to_u32()), ui.Mods { cmd: true }) == "chosen"
+        s.meter = Darwin.blank(8, 8)
+        defer Darwin.give_up(s.meter)
+        let _ = run_update(mut s, .Chosen(FILE_ITEMS - 1), on)
+        assert !s.menu
+    }
+}
+
+/// Where an item is, by name.
+priv fn code_of(s: State, title: str) -> u64 { for (code, item) in both(s) { if item.title == title { return code } } else { UNKNOWN } }
+
+test "a choice never lands on a file that took the place of the one it was made for" {
+    // A duplicate finishes as Move to Trash is chosen, and the copy is selected instead.
+    let s = plain()
+    pick(mut s, 1, false, false)
+    let seen = target(s)
+    let f = facts_of(s)
+    assert answer_choice(mut s, code_of(s, "Move to Trash"), seen) is .Some(m) && m is .Trash
+    pick(mut s, 2, false, false)
+    assert facts_of(s) == f && target(s) != seen
+    assert answer_choice(mut s, code_of(s, "Move to Trash"), seen) is .None && !s.toast.is_empty()
+    // What isn't about the selection still works.
+    for title in ["Home", "Back", "New Tab", "Find", "Get Info", "Close Window"] { assert answer_choice(mut s, code_of(s, title), seen) is .Some(_) }
+    // Close Peek closes it, whatever it shows by then.
+    let s = plain()
+    pick(mut s, 1, false, false)
+    s.peek = true
+    let seen = target(s)
+    pick(mut s, 2, false, false)
+    assert answer_choice(mut s, code_of(s, "Close Peek"), seen) is .Some(m) && m is .Peek
+    // Delete Forever… is chosen as a slow Back leaves the Trash.
+    let s = plain()
+    s.path = trash_dir(s.home)
+    pick(mut s, 1, false, false)
+    let seen = target(s)
+    s.path = "/demo"
+    assert answer_choice(mut s, 17, seen) is .None
+    // Two names for one file are two choices.
+    let s = plain()
+    s.items[2].identity = s.items[1].identity.clone()
+    pick(mut s, 1, false, false)
+    let seen = target(s)
+    pick(mut s, 2, false, false)
+    assert answer_choice(mut s, code_of(s, "Move to Trash"), seen) is .None
+    // Quick Look shows one of several. A refresh can change which, but it is still one of those selected.
+    let s = plain()
+    pick(mut s, 1, false, false)
+    pick(mut s, 3, true, false)
+    let (seen, shown) = (target(s), chosen(s))
+    change(mut s, .Sort("Name"))
+    change(mut s, .Sort("Name"))
+    assert chosen(s) != shown && answer_choice(mut s, code_of(s, "Quick Look"), seen) is .Some(m) && m is .Preview
+    // Taking an item out and putting it back is the same choice.
+    let s = plain()
+    pick(mut s, 1, false, false)
+    pick(mut s, 3, true, false)
+    let seen = target(s)
+    pick(mut s, 3, true, false)
+    assert target(s) != seen
+    pick(mut s, 3, true, false)
+    assert target(s) == seen && s.picks == 2
+}
+
+test "a message can be seen in Peek and during a long copy, clear of what else is there" {
+    for (w, h) in [(560.0f32, 380.0f32), (1120.0, 720.0)] {
+        for (peek, busy) in [(false, false), (false, true), (true, false), (true, true)] {
+            let s = plain()
+            pick(mut s, 1, false, false)
+            // A page of text is as tall as Peek gets.
+            s.items[s.rows[1]].kind = "Text"
+            nothing_done(mut s)
+            s.system_reduced = true
+            s.peek = peek
+            if busy { s.acting = 1; s.doing = "Copying"; s.began = 0; s.flow_now = 1_000_000_000 }
+            assert flowing(s) == busy
+            let scene = drawn(s, w, h)
+            let root = ui.key("vein")
+            let .Some(card) = scene.rect_of(root.child(if peek { "toast-peek" } else { "toast" }).child("card")) else { assert false; return }
+            assert card.x >= 0.0 && card.x + card.w <= w && card.y >= 0.0 && card.y + card.h <= h
+            if busy {
+                let .Some(r) = scene.rect_of(root.child("progress").child("vial")) else { assert false; return }
+                assert card.y + card.h <= r.y
+            }
+            if peek {
+                let .Some(r) = scene.rect_of(root.child("peek").child("about").child("bar")) else { assert false; return }
+                assert card.y + card.h <= r.y
+                let .Some(page) = scene.rect_of(root.child("peek").child("frame").child("card")) else { assert false; return }
+                assert card.y + card.h <= page.y
+            }
+        }
+    }
+}
+
+test "the menus close Peek and the window while the next picture loads, and come back after it" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(5)
+        s.meter = Darwin.blank(8, 8)
+        defer Darwin.give_up(s.meter)
+        for e in mut s.items { if !e.folder { e.kind = "Image" } }
+        s.pics.insert(peek_key(s.path, s.items[1]), Pic { image: 5, w: 800.0, h: 600.0 })
+        pick(mut s, 1, false, false)
+        let _ = run_update(mut s, .Peek, on)
+        assert !s.holding && s.menus.free
+        let _ = run_update(mut s, .Move { by: 1, extend: false }, on)
+        assert s.holding && s.menus == facts_of(s) && s.menus.holding && !s.menus.free
+        assert chosen_item(s, code_of(s, "Close Peek")) is .Some(_) && chosen_item(s, code_of(s, "Close Window")) is .Some(_)
+        // Closing Peek from the menu ends the wait, and everything is on offer again.
+        let _ = run_update(mut s, .Chosen(code_of(s, "Close Peek")), on)
+        assert !s.peek && !s.holding && s.menus == facts_of(s) && s.menus.free
+    }
+}
+
+test "a choice that came too late says so, and the message goes away by itself" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(5)
+        s.meter = Darwin.blank(8, 8)
+        defer Darwin.give_up(s.meter)
+        let _ = run_update(mut s, .Move { by: 1, extend: false }, on)
+        pick(mut s, 3, false, false)
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut s, .Chosen(code_of(s, "Move to Trash")), mut cmds, on)
+        assert s.acting == 0 && s.toast.contains("nothing was done")
+        let leaves = false
+        while (cmds.pop()) is .Some(e) { if e is .After { msg, .. } { if msg is .Dismiss(_) { leaves = true } } }
+        assert leaves
+        // Chosen again, it goes ahead.
+        let _ = run_update(mut s, .Chosen(code_of(s, "Move to Trash")), on)
+        assert s.acting == 1
+    }
+}
+
+test "a choice whose file is gone by then says so too, though nothing is on offer any more" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for how in ["the refresh lost it", "another folder opened"] {
+            let on = new_lines()
+            defer release_lines(move on)
+            let s = sample(5)
+            s.meter = Darwin.blank(8, 8)
+            defer Darwin.give_up(s.meter)
+            let _ = run_update(mut s, .Move { by: 1, extend: false }, on)
+            assert s.menus.pick && s.picks == 1
+            let code = code_of(s, "Move to Trash")
+            if how == "the refresh lost it" { reload(mut s); answer_with(mut s, s.path.clone(), one_file("other.txt"), .None) }
+            else { change(mut s, .Go("/demo/Slow")); answer_with(mut s, "/demo/Slow", one_file("other.txt"), .None) }
+            assert s.picks == 0 && !facts_of(s).pick
+            let _ = run_update(mut s, .Chosen(code), on)
+            assert s.acting == 0 && s.toast.contains("nothing was done")
+        }
+    }
+}
+
+test "whatever is in front of the list dims what is about the list" {
+    for front in ["nothing", "⌘K", "Settings", "Rename Items", "same names", "Delete Forever", "Permissions"] {
+        let s = plain()
+        pick(mut s, 1, false, false)
+        match front {
+            "⌘K" => s.finder = true
+            "Settings" => s.preferences = true
+            "Rename Items" => s.many = true
+            "same names" => s.tangles = [Tangle { op: .MakeFolder { dir: "/demo/Work" }, list: [one_clash("/demo/Work/x", false)] }]
+            "Delete Forever" => s.doomed = ["/demo/.Trash/a"]
+            "Permissions" => { change(mut s, .EditPermissions); assert editing_access(s) }
+            _ => {}
+        }
+        assert overlay_open(s) == (front != "nothing")
+        assert facts_of(s).free != overlay_open(s) && facts_of(s).pick != overlay_open(s)
+    }
+}
+
+test "nothing in the Trash is offered tags or permissions, however deep it is" {
+    for path in ["/demo/.Trash", "/demo/.Trash/Old", "/demo/Work"] {
+        let s = plain()
+        s.path = path.clone()
+        pick(mut s, 1, false, false)
+        let tags = for c in commands(s) { if c.msg is .Tags { break true } } else { false }
+        let access = for c in commands(s) { if c.msg is .EditPermissions { break true } } else { false }
+        change(mut s, .EditPermissions)
+        assert [tags, access, editing_access(s)] == Vec.filled(3, path == "/demo/Work")
+    }
+}
+
+test "Rename is only offered where there is a name to type over" {
+    let wrong = ""
+    for (name, s) in situations() {
+        if s.path.is_empty() || s.finder || s.preferences || s.many || !s.doomed.is_empty() || s.renaming || s.holding || s.picks == 0 { continue }
+        let listed = for c in commands(s) { if c.msg is .Rename { break true } } else { false }
+        if listed != facts_of(s).rename { wrong.push("$name lists it wrongly. ") }
+    }
+    assert wrong == ""
+}
+
+test "New Folder is dimmed or left out wherever it can't be made" {
+    let wrong = ""
+    for (name, s) in situations() {
+        if s.path.is_empty() || s.finder || s.preferences || s.many || !s.doomed.is_empty() { continue }
+        let listed = for c in commands(s) { if c.title == "New Folder" { break true } } else { false }
+        if listed != can_make_folder(s) { wrong.push("$name lists it wrongly. ") }
+        let scene = drawn(s, 1120.0, 720.0)
+        if (scene.control(browser_id().child("tools").child("New Folder")) is .Some(_)) != can_make_folder(s) { wrong.push("$name has the wrong button. ") }
+    }
+    assert wrong == ""
+}
+
+test "Go to Folder only offers places, and stays open when there are none by that name" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = plain()
+        s.meter = Darwin.blank(8, 8)
+        defer Darwin.give_up(s.meter)
+        s.places = [Place { title: "Downloads", path: "/demo/Downloads", icon: "folder" }]
+        pick(mut s, 1, false, false)
+        let file = s.items[s.rows[1]].name.clone()
+        let _ = run_update(mut s, .Chosen(code_of(s, "Go to Folder…")), on)
+        assert s.finder && !suggestions(s).is_empty()
+        // Every letter, and the names of commands and files, only ever lead to folders.
+        let words: Vec<str> = ["", "move", "move to trash", "duplicate", "empty", "new folder", "before", "down", "~/x", file]
+        for one in "a b c d e f g h i j k l m n o p q r s t u v w x y z".split(" ") { words.push(one.clone()) }
+        for w in words {
+            change(mut s, .Ask(w.clone()))
+            for c in suggestions(s) { assert c.msg is .Go(_) }
+        }
+        change(mut s, .Ask("move to trash"))
+        let _ = run_update(mut s, .AskPick(""), on)
+        assert s.finder && s.ask == "move to trash" && s.acting == 0
+        // ⌘K still runs commands afterwards.
+        change(mut s, .Escape)
+        change(mut s, .Finder)
+        change(mut s, .Ask("move to trash"))
+        assert suggestions(s)[0].msg is .Trash
+    }
+}
+
+test "a new folder is named in the list, whatever view it was made from" {
+    for view in ["List", "Grid", "Sizes", "Veins"] {
+        let s = plain()
+        s.view = view.clone()
+        let items = s.items.clone()
+        let path = s.path.clone()
+        s.naming = full(s, 0)
+        arrive(mut s, path, items, 0)
+        assert s.renaming && s.view == (if mapped(view) { "List" } else { view })
+    }
+    // Peek, opened while the folder was being read, makes room for the name.
+    let s = plain()
+    pick(mut s, 1, false, false)
+    change(mut s, .Peek)
+    let items = s.items.clone()
+    let path = s.path.clone()
+    s.naming = full(s, 0)
+    arrive(mut s, path, items, 0)
+    assert s.renaming && !s.peek
+}
+
+test "scrolling and pointing never touch the menus, and moving between files changes nothing in them" {
+    assert passes_by(.Wheel(4.0)) && passes_by(.OtherWheel { dy: 4.0, height: 200.0 }) && passes_by(.Hover(2)) && passes_by(.Rested(1)) && !passes_by(.Trash) && !passes_by(.Poll)
+    let s = sample(5)
+    pick(mut s, 1, false, false)
+    let before = facts_of(s)
+    change(mut s, .Move { by: 1, extend: false })
+    assert facts_of(s) == before
+    change(mut s, .Move { by: 1, extend: true })
+    assert facts_of(s) != before
+}
+
+priv fn read_menu(menu: Obj) -> str needs { Mac, Read } {
+    let out: Vec<str> = []
+    for i in 0..Mac.length(menu) {
+        let item = Mac.entry_at(menu, i)
+        if Read.line(item) != 0 { out.push("—"); continue }
+        if Read.hidden(item) != 0 { continue }
+        out.push("${if Read.on(item) != 0 { "" } else { "-" }}${Mac.utf8(Mac.title(item)) ?? ""}")
+    }
+    std.text.join(out, ", ")
+}
+
+test "real Mac menus show the table, and leave every key to the window" {
+    provide { Mac, Read } {
+        let pool = Mac.pool_push()
+        defer Mac.pool_pop(pool)
+        // A menu bar like the toolkit's: the app, Edit, View and Window.
+        let blank = ns("") ?? Mac.string_class()
+        let bar = Mac.later(Mac.titled(Mac.alloc(Mac.menu_class()), blank))
+        for name in ["Vein", "Edit", "View", "Window"] {
+            let title = ns(name) ?? blank
+            let menu = Mac.later(Mac.titled(Mac.alloc(Mac.menu_class()), title))
+            if name == "Window" {
+                for (t, act) in [("Minimize", c"performMiniaturize:"), ("Close Window", c"performClose:")] { Mac.insert(menu, Mac.later(Mac.entry(Mac.alloc(Mac.entry_class()), ns(t) ?? blank, Mac.sel(act), blank)), Mac.length(menu)) }
+            }
+            let top = Mac.later(Mac.entry(Mac.alloc(Mac.entry_class()), title, Mac.sel(c"veinPick:"), blank))
+            Mac.set_submenu(top, menu)
+            Mac.insert(bar, top, Mac.length(bar))
+        }
+        add_menus(bar, bar)
+        add_menus(bar, bar)
+        assert read_menu(bar) == "Vein, File, Edit, View, Go, Window"
+        // With no target of its own, a title is dimmed while the window is minimized.
+        for i in [1i64, 4i64] { assert Read.target(Mac.entry_at(bar, i)) is .Some(_) }
+        assert !(Read.target(Mac.entry_at(bar, 2)) is .Some(_))
+        let .Some(window) = Mac.submenu(Mac.entry_at(bar, 5)) else { assert false; return }
+        assert read_menu(window) == "Minimize"
+        let .Some(file) = own_menu(bar, 0) else { assert false; return }
+        let .Some(go) = own_menu(bar, 1) else { assert false; return }
+        assert Read.auto(file) == 0
+
+        let s = plain()
+        pick(mut s, 1, false, false)
+        s.details = true
+        let f = facts_of(s)
+        fill_menu(file, file_menu(s, f))
+        fill_menu(go, go_menu(s, f))
+        assert read_menu(file) == "New Folder, New Tab, —, Open, Open With…, Close Window, —, Hide Details, Peek, Quick Look, Rename, Duplicate, Compress, Add This Folder to Sidebar, —, Move to Trash, —, Find"
+        // An ordinary Mac menu would take ⌘⌫ and ⌘F. Vein's say no, so the keys go on to whatever has focus.
+        let same = Mac.later(Mac.titled(Mac.alloc(Mac.menu_class()), blank))
+        Mac.set_auto(same, 0)
+        for item in file_menu(s, f) {
+            Mac.insert(same, if item.title.is_empty() { Mac.line(Mac.entry_class()) } else { Mac.later(Mac.entry(Mac.alloc(Mac.entry_class()), blank, Mac.sel(c"veinPick:"), blank)) }, Mac.length(same))
+        }
+        fill_menu(same, file_menu(s, f))
+        for (text, code) in [("\u{8}", 51u16), ("f", 3u16)] {
+            let typed = ns(text) ?? blank
+            let .Some(key) = Read.press(Read.event_class(), 10, Dot { x: 0.0, y: 0.0 }, COMMAND, 0.0, 0, .None, typed, typed, 0, code) else { assert false; return }
+            assert Read.answers(same, .Some(key)) != 0
+            assert Read.answers(file, .Some(key)) == 0
+        }
+        assert read_menu(go) == "Back, Forward, Enclosing Folder, —, Home, Desktop, Documents, Downloads, Trash, —, Go to Folder…"
+        let trash = Mac.entry_at(file, 17)
+        assert Mac.utf8(Read.key(trash)) == .Some("\u{8}") && Read.mods(trash) == COMMAND && Mac.tag(trash) == 17
+        assert Mac.tag(Mac.entry_at(go, 0)) == GO.to_i64()
+        // A choice remembers what the menus showed when it was made, whatever they show later.
+        set_aim(bar, target(s))
+        note_choice(bar)
+        let then = target(s)
+        pick(mut s, 2, false, false)
+        set_aim(bar, target(s))
+        assert noted_aim(bar) == then && then != target(s)
+        note_choice(bar)
+        assert noted_aim(bar) == target(s)
+        clear_picks(mut s)
+        fill_menu(file, file_menu(s, facts_of(s)))
+        assert read_menu(file).contains("-Move to Trash") && read_menu(file).contains("-Open,")
+    }
+}

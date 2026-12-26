@@ -28,8 +28,6 @@ key Space
 settle
 expect peek hello
 key Esc
-# Immediate F2 during Peek dismissal loses focus. Remove this wait with the focus fix.
-settle
 key F2
 settle
 type beta

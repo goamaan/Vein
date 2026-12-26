@@ -700,6 +700,9 @@ priv fn transfer(paths: Vec<str>, ids: Vec<str>, dir: str, copy: bool, plan: Vec
     let kept: u64 = 0
     let done: u64 = 0
     let here: u64 = 0
+    // Copies made next to the original, and those made somewhere else.
+    let twins: u64 = 0
+    let away: u64 = 0
     let skipped: u64 = 0
     let home_id = identity_of(dir)
     let w = Haul { copy, dir: dir.clone(), disk: home_id.split(":")[0].clone(), home: home.clone(), meter, step: Darwin.copy_step_cb(), deed: Deed { title: if copy { "Copy" } else { "Move" } } }
@@ -728,6 +731,7 @@ priv fn transfer(paths: Vec<str>, ids: Vec<str>, dir: str, copy: bool, plan: Vec
         // An earlier item in this group may have taken the name since. Skip still means skip.
         if how.is_empty() { for a in plan { if a.path == path && a.how == "skip" { how = "skip" } } }
         if how == "skip" { if !copy { let _ = try out.left.pop() }; skipped += 1; continue }
+        if own { twins += 1 } else { away += 1 }
         // Something inside a folder can't take that folder's place.
         if (how == "replace" || how == "merge") && is_within(path, old) { continue }
         let to = if how == "merge" { if merge(mut w, path, there) { there.clone() } else { "" } }
@@ -739,18 +743,24 @@ priv fn transfer(paths: Vec<str>, ids: Vec<str>, dir: str, copy: bool, plan: Vec
         done += 1
     }
     if !w.stage.is_empty() { drop_stage(w.stage, home) }
-    let verb = if copy { "Copied" } else { "Moved" }
+    // With nothing done, go by what was asked.
+    if copy && twins + away == 0 { for path in paths { if folder_of(path) == dir { twins += 1 } else { away += 1 } } }
+    let twin = copy && twins > 0 && away == 0
+    let verb = if twin { "Duplicated" } else if copy { "Copied" } else { "Moved" }
+    let done_to = if twin { "duplicated" } else if copy { "copied" } else { "moved" }
+    // Undo and Redo name it by the same word.
+    if twin { w.deed.title = "Duplicate" }
     let wanted = paths.len() - skipped
     if done == 0 && wanted > 0 && (!w.deed.steps.is_empty() || w.far > 0 || w.deed.beyond > 0) {
         // A merge that ended early has already brought some things over.
         out.problem = true
-        out.notice = "${if stopped(meter) { "Stopped partway." } else { "Only part of it was ${if copy { "copied" } else { "moved" }}." }} What had already arrived is still there."
-    } else if stopped(meter) && done < wanted { out.notice = if done == 0 { "Stopped. Nothing more was ${if copy { "copied" } else { "moved" }}." } else { "Stopped after ${count_of(done)} of $wanted." } }
+        out.notice = "${if stopped(meter) { "Stopped partway." } else { "Only part of it was $done_to." }} What had already arrived is still there."
+    } else if stopped(meter) && done < wanted { out.notice = if done == 0 { "Stopped. Nothing more was $done_to." } else { "Stopped after ${count_of(done)} of $wanted." } }
     else if done < wanted {
         out.problem = true
-        out.notice = "$verb $done of $wanted. The rest changed or couldn’t be ${if copy { "copied" } else { "moved" }}."
+        out.notice = "$verb $done of $wanted. The rest changed or couldn’t be $done_to."
     } else if w.left > 0 { out.problem = true; out.notice = "Copied, but ${count_of(w.left)} stayed in the old place too, because it changed or couldn’t be removed." }
-    else if wanted == 0 { out.notice = "Nothing was ${if copy { "copied" } else { "moved" }}." }
+    else if wanted == 0 { out.notice = "Nothing was $done_to." }
     else if here == paths.len() { out.notice = if here == 1 { "It’s already here." } else { "They’re already here." } }
     else if w.same > 0 && w.far <= w.same { out.notice = "Merged. ${count_of(w.same)} already there, exactly the same." }
     else if w.far > 0 { out.notice = "Moved ${count_of(done)}. ${if w.far == 1 { "The original is" } else { "The originals are" }} in the old disk’s Trash." }

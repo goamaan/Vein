@@ -625,3 +625,34 @@ test "a merge keeps odd names, and undo never fills a stranger's folder" {
         assert std.sys.Fs.list("$r/A/P")?.is_empty() && std.sys.Fs.read_text("$r/B/P/x")? == "A/P/x" && std.sys.Fs.read_text("$r/B/P/sub/y")? == "A/P/sub/y"
     }
 }
+
+test "a copy made next to the original is called a duplicate, also by Undo and Redo" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-ops")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        std.sys.write_text("$r/A/one.txt", "one")?
+        std.sys.write_text("$r/A/two.txt", "two")?
+        let h = History {}
+        let twin = perform(.Transfer { paths: ["$r/A/one.txt", "$r/A/two.txt"], ids: [], dir: "$r/A", copy: true, cut: false, ask: true, plan: [] }, mut h, r, b.store)
+        assert twin.notice == "Duplicated 2 items" && twin.undo == "Duplicate"
+        assert perform(.Undo, mut h, r, b.store).redo == "Duplicate"
+        assert perform(.Redo, mut h, r, b.store).undo == "Duplicate"
+        // One that has gone since.
+        let part = perform(.Transfer { paths: ["$r/A/one.txt", "$r/A/gone.txt"], ids: [], dir: "$r/A", copy: true, cut: false, ask: true, plan: [] }, mut h, r, b.store)
+        assert part.problem && part.notice == "Duplicated 1 of 2. The rest changed or couldn’t be duplicated."
+        // Anywhere else it is a copy.
+        let copy = perform(.Transfer { paths: ["$r/A/one.txt"], ids: [], dir: "$r/B", copy: true, cut: false, ask: true, plan: [] }, mut h, r, b.store)
+        assert copy.notice == "Copied 1 item" && copy.undo == "Copy"
+        // Two from different folders, and the one from elsewhere is skipped.
+        std.sys.write_text("$r/B/two.txt", "another")?
+        let asked = perform(haul(["$r/A/one.txt", "$r/B/two.txt"], "$r/A", true, []), mut h, r, b.store)
+        assert asked.clashes.len() == 1
+        let some = perform(haul(["$r/A/one.txt", "$r/B/two.txt"], "$r/A", true, [Ruling { path: "$r/B/two.txt", how: "skip", seen: asked.clashes[0].seen.clone() }]), mut h, r, b.store)
+        assert some.notice == "Duplicated 1 item" && some.undo == "Duplicate"
+        // Nothing was there any more.
+        let none = perform(.Transfer { paths: ["$r/A/gone.txt"], ids: [], dir: "$r/A", copy: true, cut: false, ask: true, plan: [] }, mut h, r, b.store)
+        assert none.problem && none.notice.starts_with("Duplicated 0 of 1.")
+    }
+}

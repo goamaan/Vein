@@ -1,0 +1,22 @@
+# A folder's list arrives late, while something is being typed in ⌘K. A new folder is being made, and a file chosen instead.
+dir Plain
+file alpha.txt a
+file beta.txt b
+settle
+stall .
+key n cs
+frames 6
+key k c
+type alpha
+release .
+settle
+expect file alpha.txt a
+key Enter
+settle
+expect selected alpha.txt
+key Back c
+settle
+expect absent alpha.txt
+key z c
+settle
+expect file alpha.txt a

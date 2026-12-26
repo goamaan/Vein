@@ -44,7 +44,8 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
         }
         if job is .Index { serial, folder, query, .. } && !query.is_empty() {
             log.push("spotlight $query")
-            let fixture = if folder.is_empty() { "${s.home}/Work/Archive/Invoice.pdf" } else { "$folder/Archive/Invoice.pdf" }
+            // A search for a text file finds it in Work.
+            let fixture = if query.ends_with(".txt") { "${s.home}/Work/$query" } else if folder.is_empty() { "${s.home}/Work/Archive/Invoice.pdf" } else { "$folder/Archive/Invoice.pdf" }
             assert on.replies.try_send(.Indexed { serial, paths: [fixture], note: "" }).is_ok()
         }
     }
@@ -69,6 +70,13 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
     }
 }
 
+/// Vein's own `update`, told the size of the window first, as macOS would tell it.
+priv fn heard(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines, size: (f32, f32)) needs { std.sys.Clock, Mac, Darwin, ui.WindowHost } {
+    s.window_w = size.0
+    s.window_h = size.1
+    update(mut s, move msg, mut cmds, on)
+}
+
 priv fn press(words: Vec<str>) -> ui.Input {
     let mods = if words.len() > 2 { words[2] } else { "" }
     let name = words[1]
@@ -81,8 +89,20 @@ priv fn press(words: Vec<str>) -> ui.Input {
     .Key { key, mods: ui.Mods { cmd: mods.contains("c"), opt: mods.contains("o"), shift: mods.contains("s") } }
 }
 
+/// The code the menu bar sends for an item that can be chosen now.
+priv fn menu_code(s: State, title: str) -> u32 {
+    let f = facts_of(s)
+    let file = file_menu(s, f)
+    for i in 0..file.len() { if file[i].title == title { assert file[i].on && file[i].shown; return KEY_MENU + i.to_u32() } }
+    let go = go_menu(s, f)
+    for i in 0..go.len() { if go[i].title == title { assert go[i].on && go[i].shown; return KEY_MENU + (GO + i).to_u32() } }
+    assert false
+    0
+}
+
 priv fn event(s: State, line: str, p: Vec<str>) -> ui.Input {
     if p[0] == "key" { return press(p) }
+    if p[0] == "choose" { return .Key { key: .Char(menu_code(s, line[7..])), mods: ui.Mods { cmd: true } } }
     if p[0] == "type" { return .Commit { text: line[5..].clone() } }
     if p[0] == "button" { return .Activate { id: ui.key("vein").child("clash").child("frame").child("card").child(foot_key(s.tangles[0])).child(p[1]) } }
     let x = std.num.parse_f32(p[1]) ?? -1.0
@@ -143,7 +163,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             request(mut s, Spot { path: start.clone() })
             let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
             scene.input_with(mut s, .Key { key: .Char(KEY_START) }, draw, |mut state, move msg, move cmds| {
-                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { update(mut state, move msg, mut cmds, on) }
+                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { heard(mut state, move msg, mut cmds, on, (width, height)) }
                 move cmds
             })
             begun = true
@@ -212,8 +232,11 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 }
                 "held-selection" => assert s.held && s.narrow && !s.band && !s.lifting
                 "no-drag" => assert !s.lifting && s.lift.is_empty() && s.lift_ids.is_empty()
+                "fitted" => assert scene.rect_of(list_id()) is .Some(r) && (r.w - s.wide).abs() < 0.2 && (r.h - s.page).abs() < 0.2
+                "in-view" => assert in_view(scene, s)
+                "previews" => assert previews_missing(scene, s) == 0
                 "loading" => assert s.loading
-                "error" => assert s.toast_bad
+                "error" => assert s.toast_bad && !s.toast.is_empty()
                 "refused" => assert s.unread is .Private && s.rows.is_empty() && s.still == (p.len() > 2)
                 "opening" => assert s.slow
                 "other-opening" => assert split(s) && s.other.slow && s.other.loading
@@ -228,6 +251,13 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "quit" => assert scene.quit
                 "view" => assert s.view == p[2]
                 "hovering" => assert s.hover != UNKNOWN
+                "dimmed" => {
+                    let f = facts_of(s)
+                    let seen = false
+                    for item in file_menu(s, f) { if item.title == line[14..] { assert !item.on; seen = true } }
+                    for item in go_menu(s, f) { if item.title == line[14..] { assert !item.on; seen = true } }
+                    assert seen
+                }
                 "cut" => assert s.cut && s.picks == (std.num.parse_u64(p[2]) ?? UNKNOWN)
                 "shows" => stop_at(shows(scene, line[13..]))
                 "rows" => assert "${s.rows.len()}" == p[2]
@@ -283,7 +313,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             }
             provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } {
                 let cmds = ui.Cmds.new<Msg>()
-                update(mut s, move msg, mut cmds, on)
+                heard(mut s, move msg, mut cmds, on, (width, height))
             }
             scene.invalidate()
             continue
@@ -308,13 +338,13 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
         assert frames > 0
         if !settle && op != "frames" {
             scene.input_with(mut s, if op == "hold" || op == "item" { ui.Input.Down { x: held_x, y: held_y } } else if op == "let-go" { ui.Input.Up { x: held_x, y: held_y } } else { event(s, line, p) }, draw, |mut state, move msg, move cmds| {
-                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { update(mut state, move msg, mut cmds, on) }
+                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { heard(mut state, move msg, mut cmds, on, (width, height)) }
                 move cmds
             })
         }
         if op == "item" {
             scene.input_with(mut s, ui.Input.Up { x: held_x, y: held_y }, draw, |mut state, move msg, move cmds| {
-                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { update(mut state, move msg, mut cmds, on) }
+                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { heard(mut state, move msg, mut cmds, on, (width, height)) }
                 move cmds
             })
         }
@@ -323,7 +353,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             pump(on, s, store, stall, refuse, mut log)
             std.sys.Clock.Test.advance(std.time.nanos(16_666_667))
             scene.input_with(mut s, .Tick { now_ns: std.sys.Clock.Test.reading() }, draw, |mut state, move msg, move cmds| {
-                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { update(mut state, move msg, mut cmds, on) }
+                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { heard(mut state, move msg, mut cmds, on, (width, height)) }
                 move cmds
             })
             let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
@@ -356,6 +386,26 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         }
     }
     0
+}
+
+/// Whether all of the selected row can be seen, going by where the list was drawn.
+priv fn in_view(scene: ui.Scene<Msg>, s: State) -> bool {
+    let .Some(list) = scene.rect_of(list_id()) else { return false }
+    let across = lanes(s.view, list.w)
+    let y = (chosen(s) / across).to_f32() * line_h(s.view) - s.top
+    s.picks > 0 && y >= 0.0 && y + line_h(s.view) <= list.h
+}
+
+/// How many pictures that can be seen in the Grid were never asked for.
+priv fn previews_missing(scene: ui.Scene<Msg>, s: State) -> u64 {
+    let .Some(list) = scene.rect_of(list_id()) else { return UNKNOWN }
+    let across = lanes("Grid", list.w)
+    let n: u64 = 0
+    for r in 0..s.rows.len() {
+        let y = (r / across).to_f32() * CELL_H - s.top
+        if y + CELL_H > 0.0 && y < list.h && !s.pics.contains(picture_key(s.path, s.items[s.rows[r]], false)) { n += 1 }
+    }
+    n
 }
 
 priv fn blank_thumbs(q: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) {

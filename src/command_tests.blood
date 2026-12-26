@@ -28,8 +28,9 @@ priv fn swap(mut s: State, how: str) {
         "one more file" => pick(mut s, 3, true, false)
         "nothing" => clear_picks(mut s)
         "another folder" => s.path = "/demo/Elsewhere"
-        "a new file by that name" => s.items[s.rows[2]].identity = "9:9"
-        "another name for that file" => s.items[s.rows[2]].name = "file 9.txt"
+        // A listing takes the selection over by name, or lets go of it, so what is selected is counted again.
+        "a new file by that name" => { let i = s.rows[2]; let on = s.picked[i]; mark(mut s, i, false); s.items[i].identity = "9:9"; mark(mut s, i, on) }
+        "another name for that file" => { let i = s.rows[2]; let on = s.picked[i]; mark(mut s, i, false); s.items[i].name = "file 9.txt"; mark(mut s, i, on) }
         _ => {}
     }
 }
@@ -192,7 +193,7 @@ test "what an earlier search had selected doesn't come back in a new one" {
         s.wish = Set.new()
         let _ = s.wish.insert("1:Archive/zebra/Archive/zebra")
         if by == "a new search" { change(mut s, .Query("zeb")) }
-        else { change(mut s, .Recall(SavedSearch { path: "/demo/Slow", query: "zeb" })); answer_with(mut s, "/demo/Slow", [], .None); s.eager = false }
+        else { change(mut s, .Recall(SavedSearch { path: "/demo/Slow", query: "zeb" })); answer_with(mut s, "/demo/Slow", [], .None); s.eager = "" }
         hear(mut s, .Found { gen: s.seek, items: [found("Archive/zeb"), found("Archive/zebra")] })
         assert s.items.len() > 1 && s.picks == if by == "a new search" { 1 } else { 0 }
         assert !selected(s).contains("${s.path}/Archive/zebra")
@@ -601,7 +602,7 @@ priv fn all_titles() -> Vec<str> {
 }
 
 /// No file was changed, nor anything begun that would lead to it, and no saved search was removed.
-priv fn kept(s: State) -> bool { !editing_access(s) && s.acting == 0 && !s.renaming && !s.many && s.doomed.is_empty() && s.clip == ["/demo/one.txt"] && s.saved.len() == 1 }
+priv fn all_kept(s: State) -> bool { !editing_access(s) && s.acting == 0 && !s.renaming && !s.many && s.doomed.is_empty() && s.clip == ["/demo/one.txt"] && s.saved.len() == 1 }
 
 test "typing the name of a command that isn't offered never changes a file by another command" {
     provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
@@ -634,7 +635,7 @@ test "typing the name of a command that isn't offered never changes a file by an
                         let offered = for c in suggestions(s) { if c.title == title || (c.msg is .Forget(_) && c.title.starts_with(title)) { break true } } else { false }
                         if !offered { let _ = missing.insert(title.clone()) }
                         let _ = run_update(mut s, .AskPick(""), on)
-                        if (how != "from the start" || !offered) && !kept(s) { wrong.push("$title, $place, $how, $at: ${s.doing} ${s.saved.len()}. ") }
+                        if (how != "from the start" || !offered) && !all_kept(s) { wrong.push("$title, $place, $how, $at: ${s.doing} ${s.saved.len()}. ") }
                     }
                 }
             }
@@ -921,7 +922,7 @@ test "the name of the other folder never finds another command that changes some
                     let job = on.work.try_recv()
                     let sent = job is .Ok(.Act { op }) && op is .Transfer { copy, dir, .. } && copy == (verb == "Copy") && dir == "/demo/Work/$name"
                     if state == "ready" { if !sent || s.acting != 1 { wrong.push("$verb to $name wasn't done. ") } }
-                    else if !kept(s) { wrong.push("$verb to $name, $state. ") }
+                    else if !all_kept(s) { wrong.push("$verb to $name, $state. ") }
                     if state == "busy" && s.toast != "Wait for both folders to open." { wrong.push("$verb to $name said ${s.toast}. ") }
                 }
             }
@@ -1131,7 +1132,11 @@ test "Return only highlights a command that came up by itself, and does it the n
             }
             let _ = run_update(mut s, .AskPick(""), on)
             if how != "nothing" && how != "harmless" && how != "far away" {
-                assert s.finder && s.acting == 0 && s.toast.starts_with("The list changed") && lit(s).starts_with("Move to Trash")
+                assert s.finder && s.acting == 0 && s.toast == ASK_AGAIN && lit(s).starts_with("Move to Trash")
+                // The message goes with the next key, and moving away and back needs no second Return.
+                let _ = run_update(mut s, .AskMove(1), on)
+                assert s.toast.is_empty()
+                let _ = run_update(mut s, .AskMove(-1), on)
                 let _ = run_update(mut s, .AskPick(""), on)
             }
             assert !s.finder && (if how == "harmless" { s.peek } else { s.acting == 1 })
@@ -1254,5 +1259,25 @@ test "opening a sheet keeps the selection and ends only the pending gesture" {
             if started { assert s.lift == files && s.lift_ids == selected_ids(s) }
             else { assert s.lift.is_empty() && s.lift_ids.is_empty() }
         }
+    }
+}
+
+test "a second Return that opens a sheet takes the message about the first one with it" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(5)
+        s.meter = Darwin.blank(8, 8)
+        defer Darwin.give_up(s.meter)
+        pick(mut s, 1, false, false)
+        pick(mut s, 2, true, false)
+        let _ = run_update(mut s, .Finder, on)
+        let _ = run_update(mut s, .Ask("Rename 2"), on)
+        assert lit(s).starts_with("Rename 2")
+        s.ask_look = true
+        let _ = run_update(mut s, .AskPick(""), on)
+        assert s.finder && !s.many && s.toast == ASK_AGAIN
+        let _ = run_update(mut s, .AskPick(""), on)
+        assert !s.finder && s.many && s.toast.is_empty()
     }
 }

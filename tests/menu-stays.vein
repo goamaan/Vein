@@ -18,3 +18,4 @@ up 480 393
 settle
 expect file alpha.txt a
 expect file beta.txt b
+expect file alpha%20copy.txt a

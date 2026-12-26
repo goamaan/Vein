@@ -18,6 +18,7 @@ priv struct Indexed {
 priv fn start_indexed(mut s: State, documents: bool) {
     s.indexed = Indexed { active: true, serial: s.indexed.serial + 1, folder: if documents { s.path.clone() } else { "" } }
     s.finder = true
+    s.going_to = false
     s.ask_at = 0
     s.ask_on = ""
     s.ask = ""
@@ -77,7 +78,7 @@ priv fn index_pick(mut s: State, i: u64) {
     reset_indexed(mut s)
     s.finder = false
     s.refocus = true
-    change(mut s, .Locate(move path))
+    reveal(mut s, path, .None)
 }
 
 priv fn allowed_result(path: str, folder: str, hidden: bool) -> bool {

@@ -8,7 +8,7 @@ priv fn many_id(s: State) -> ui.Id { ui.key("vein").child("many").child("frame")
 priv fn rename_id(s: State) -> ui.Id {
     let row = for r in 0..s.rows.len() { if is_edited(s, r) { break r } } else { s.cursor }
     let rows = list_id().child("rows")
-    if s.view == "Grid" { return rows.index(row / lanes(s.view, s.wide)).index(row).child("cell").child("edit") }
+    if s.view == "Grid" { return rows.index(EDIT_LINE).index(row).child("cell").child("edit") }
     rows.index(row).child("cell").child("edit")
 }
 
@@ -164,7 +164,7 @@ priv fn toolbar(s: State, mut v: ui.View<Msg>, width: f32, rail: bool) {
             v.spacer("c", .Fixed(6.0), .Fixed(1.0))
         }
         split_button(s, mut v)
-        tool(mut v, "New Folder", "folder.badge.plus", true, .NewFolder)
+        tool(mut v, "New Folder", "folder.badge.plus", can_make_folder(s), .NewFolder)
         if !split(s) || width >= 745.0 { tool(mut v, if s.details { "Hide Details" } else { "Show Details" }, "sidebar.right", true, .Details) }
         v.spacer("b", .Fixed(6.0), .Fixed(1.0))
         let empty = s.query.is_empty()
@@ -175,7 +175,12 @@ priv fn toolbar(s: State, mut v: ui.View<Msg>, width: f32, rail: bool) {
                 bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), caret_ink: .Some(rgb(RED))
                 font: ui.Font.sized(BODY, ui.FACE_REGULAR), color: .Some(rgb(if empty { FAINT } else { INK }))
             })
-            v.field("filter", "Search", s.query, ui.FieldSpec { h: .Fixed(24.0), style: field }, |move q| .Query(move q))
+            if s.renaming {
+                // The field would take the keyboard without the name being kept. A click here does what ⌘F does.
+                v.row("still", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v => v.text_box("text", if empty { "Search" } else { s.query }, .Fill, .Fixed(16.0), field) }
+                v.on_click(.Find)
+                v.describe(0, "Search")
+            } else { v.field("filter", "Search", s.query, ui.FieldSpec { h: .Fixed(24.0), style: field }, |move q| .Query(move q)) }
             if search >= 220.0 && !empty && !s.loading && !s.query.trim().is_empty() && complete_query(s) {
                 let saved = saved_index(s) != UNKNOWN
                 tool(mut v, if saved { "Remove Saved Search" } else { "Save Search" }, if saved { "bookmark.fill" } else { "bookmark" }, true, .RememberSearch)
@@ -373,13 +378,39 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
     }
 }
 
+/// How to read Sizes and Veins, in as many words as fit, starting with how much of the folder is in the picture.
+priv fn about_map(s: State, mut v: ui.View<Msg>, drawn: u64, room: f32) {
+    let sizes = s.view == "Sizes"
+    let how = if sizes { "Largest first." } else { "The thicker the vein, the more space it takes." }
+    let part = if drawn > 0 && drawn < s.rows.len() { "${grouped(drawn)} of ${grouped(s.rows.len())} shown" } else { "" }
+    // What a search finds inside folders, by content or by tag has no place in the picture, and what hasn't been counted
+    // may be larger than anything in it.
+    let lead = if part.is_empty() { how.clone() } else if any_found(s) { "$part. The List view shows the rest." }
+        else if s.sizing { "$part, still counting sizes." } else if any_uncounted(s) { "$part. Some folders haven’t been counted." } else if sizes { "$part, largest first." } else { "Largest $part. $how" }
+    let font = ui.Font.sized(CAPTION, ui.FACE_MEDIUM)
+    let text = "$lead Double-click a folder to ${if sizes { "look inside" } else { "follow it" }}."
+    if v.measure_text(text, font) > room { text = lead.clone() }
+    if v.measure_text(text, font) > room { text = if !part.is_empty() { part.clone() } else { "Thicker is larger" } }
+    v.text("about", text, ink(mut v, FAINT, CAPTION, ui.FACE_MEDIUM))
+}
+priv fn any_uncounted(s: State) -> bool {
+    for r in s.rows { if s.items[r].folder && s.items[r].bytes == UNKNOWN { return true } }
+    false
+}
+priv fn any_found(s: State) -> bool {
+    if !s.query.is_empty() { for r in s.rows { if s.items[r].found { return true } } }
+    false
+}
+
 priv fn table(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
     let cols = columns(width)
     if split(s) { pane_header(s, mut v, width, true) }
+    // Both draw only the largest, and say so, since Select All takes the rest too.
+    let areas: Vec<Tile> = if s.view == "Sizes" { tiles(s, width, page) } else { [] }
+    let branches: Vec<Limb> = if s.view == "Veins" { limbs(s) } else { [] }
     if s.view != "List" {
         v.row("headings", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 16.0, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
-            if s.view == "Sizes" { v.text("about", "Largest first. Double-click a folder to look inside.", ink(mut v, FAINT, CAPTION, ui.FACE_MEDIUM)) }
-            else if s.view == "Veins" { v.text("about", "The thicker the vein, the more space it takes. Double-click a folder to follow it.", ink(mut v, FAINT, CAPTION, ui.FACE_MEDIUM)) }
+            if mapped(s.view) { about_map(s, mut v, areas.len() + branches.len(), width - 40.0) }
             else if width < 300.0 { heading(s, mut v, s.sort, .Hug, false) }
             else { for key in ["Name", "Date Modified", "Size", "Kind"] { heading(s, mut v, key, .Hug, false) } }
         }
@@ -391,13 +422,13 @@ priv fn table(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
     } }
     let n = s.rows.len()
     let most = std.num.max(tall(s, width) - page, 0.0)
-    let top = std.num.clamp(s.top, 0.0, most)
+    let top = top_in(s, width, page)
     let into = s.dropping && s.over.is_empty() && drop_target(s) == s.path
     v.stack("files", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, border: if into { .Some(rgb(RED)) } else { .None }, border_w: if into { 1.0 } else { 0.0 }, radius: if into { 8.0 } else { 0.0 } }) }) { mut v =>
         if !(s.unread is .None) { unreadable(s, mut v, width, page) }
         else if n == 0 && !s.loading && !s.seeking { nothing(s, mut v) }
-        else if s.view == "Veins" { veins_view(s, mut v, width, page) }
-        else if s.view == "Sizes" { size_map(s, mut v, width, page) }
+        else if s.view == "Veins" { veins_view(s, mut v, move branches, width, page) }
+        else if s.view == "Sizes" { size_map(s, mut v, areas, width, page) }
         else if s.view == "Grid" { grid(s, mut v, width, page, top) }
         else { rows(s, mut v, width, page, top, cols) }
         if s.band {
@@ -468,7 +499,7 @@ priv fn nothing(s: State, mut v: ui.View<Msg>) {
         let problem = filter.problem
         let no_match = if !filter.hint.is_empty() { filter.hint.clone() } else if !s.query.contains(":") { "Nothing named “${display_name(s.query.trim())}”" } else { "No matches" }
         v.text("title", if !problem.is_empty() { problem.clone() } else if searched { no_match.clone() } else { if in_trash(s) && !s.locked { "The Trash is empty" } else if s.locked { "Nothing to show" } else { "This folder is empty" } }, ink(mut v, INK, TITLE, ui.FACE_MEDIUM))
-        v.text("hint", if !problem.is_empty() { "Use name: to search for literal text." } else if searched { "Press Esc to clear the search." } else { if s.locked { "Vein hasn’t put anything here yet." } else if in_trash(s) { "" } else { "Paste files here with ⌘V, or press ⇧⌘N for a new folder." } }, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+        v.text("hint", if !problem.is_empty() { "Use name: to search for literal text." } else if searched { "Press Esc to clear the search." } else { if s.locked { "Vein hasn’t put anything here yet." } else if under_trash(s) { "" } else { "Paste files here with ⌘V, or press ⇧⌘N for a new folder." } }, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
     }
 }
 
@@ -507,7 +538,7 @@ priv fn unreadable(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
 /// A folder that is taking its time. The one on screen keeps working meanwhile.
 priv fn opening(s: State, mut v: ui.View<Msg>) {
     if !s.slow || !s.loading || s.going.path == s.path { return }
-    let above: f32 = if flowing(s) { 56.0 } else if !s.toast.is_empty() && !(s.peek && s.picks == 1) { 48.0 } else { 0.0 }
+    let above = (if flowing(s) { 56.0 } else { 0.0 }) + (if !s.toast.is_empty() && !peeking(s) { 48.0 } else { 0.0 })
     v.col("opening", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: FOOT + 16.0 + above }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         let back = leaving(s)
         v.row("card", ui.Box { w: .Hug, h: .Fixed(40.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 14.0, right: if back { 6.0 } else { 14.0 } }, style: floating(s, mut v) }) { mut v =>
@@ -534,8 +565,9 @@ priv fn status(s: State, mut v: ui.View<Msg>) {
         let total = s.rows.len()
         let bytes: u64 = 0
         let known = true
-        for i in s.rows { if s.picks == 0 || s.picked[i] { if s.items[i].bytes == UNKNOWN { known = false } else { bytes += s.items[i].bytes } } }
-        let size = if known || !s.items.is_empty() && bytes > 0 { ", ${size_text(bytes)}${if known { "" } else { " in files" }}" } else { "" }
+        let counted = false
+        for i in s.rows { if s.picks == 0 || s.picked[i] { if s.items[i].bytes == UNKNOWN { known = false } else { bytes += s.items[i].bytes; if s.items[i].folder { counted = true } } } }
+        let size = if known || !s.items.is_empty() && bytes > 0 { ", ${sum_text(bytes, known, counted)}" } else { "" }
         let text = if s.path.is_empty() { "" } else if !(s.unread is .None) { unread_status(s.unread) }
             else if limited_tags(s) { "First ${grouped(SEEK_LIMIT)} tag matches · ${s.picks} selected" }
             else if s.picks > 0 { "${grouped(s.picks)} of ${grouped(total)} selected$size" }
@@ -556,9 +588,15 @@ priv fn status(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+priv fn peeking(s: State) -> bool { s.peek && s.picks == 1 }
+
+/// What was just done, or couldn't be. It is at the bottom, over a copy still going, and at the top in Peek, whose
+/// buttons are at the bottom.
 priv fn toast(s: State, mut v: ui.View<Msg>) {
-    if s.toast.is_empty() || (s.peek && s.picks == 1) || flowing(s) { return }
-    v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: FOOT + 16.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+    if s.toast.is_empty() { return }
+    let up = peeking(s)
+    let pad = if up { ui.Insets { top: 4.0 } } else { ui.Insets { bottom: FOOT + 16.0 + (if flowing(s) { 56.0 } else { 0.0 }) } }
+    v.col(if up { "toast-peek" } else { "toast" }, ui.Box { h: .Fill, align: .Center, justify: if up { .Start } else { .End }, pad, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         let style = floating(s, mut v)
         v.row("card", ui.Box { w: .Hug, h: .Fixed(40.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 14.0, right: if s.toast_undo { 6.0 } else { 14.0 } }, style }) { mut v =>
             if s.toast_bad { symbol(mut v, "alert", "exclamationmark.triangle.fill", 13.0, AMBER) }
@@ -586,7 +624,11 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
     let items = s.menu_rows
     let vp = v.vp()
     let tall = items.len().to_f32() * 28.0 + 12.0
-    let x = std.num.max(std.num.min(s.menu_x, vp.w - 232.0), 8.0)
+    // As wide as its longest title, within reason, like any Mac menu.
+    let room: f32 = 131.0
+    for c in items { room = std.num.clamp(v.measure_text(c.title, ui.Font.sized(BODY, ui.FACE_REGULAR)) + 1.0, room, 227.0) }
+    let wide = room + 93.0
+    let x = std.num.max(std.num.min(s.menu_x, vp.w - wide - 8.0), 8.0)
     let y = std.num.max(std.num.min(s.menu_y, vp.h - tall - 8.0), 8.0)
     v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
         v.rect("shade", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
@@ -597,14 +639,15 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
                 overlay: true, bg: .Some(rgb(0x272223)), border: .Some(rgb(0x433a3b)), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(5.0)
                 shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.45, fade_enter: true, transition: .Curve(ui.motion.LEAD.enter)
             })
-            v.scroll("card", ui.Box { w: .Fixed(224.0), h: .Fixed(std.num.min(tall, vp.h - 16.0)), style }) { mut v =>
+            v.scroll("card", ui.Box { w: .Fixed(wide), h: .Fixed(std.num.min(tall, vp.h - 16.0)), style }) { mut v =>
                 v.key(.Escape, ui.Mods {}, .Escape)
+                menu_keys(mut v)
                 let hover = v.style(ui.Style { radius: 5.0, hover_bg: .Some(rgb(PICKED)) })
                 for i in 0..items.len() {
                     v.row(row_id(s, items[i]), ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: hover }) { mut v =>
                         v.on_click(.MenuPick { name: row_id(s, items[i]), aim: s.menu_aim })
                         symbol(mut v, "icon", items[i].icon, 12.0, SOFT)
-                        v.text_box("title", fit(mut v, items[i].title, 131.0, ui.Font.sized(BODY, ui.FACE_REGULAR)), .Fill, .Fixed(17.0), ink(mut v, INK, BODY, ui.FACE_REGULAR))
+                        v.text_box("title", fit(mut v, items[i].title, room, ui.Font.sized(BODY, ui.FACE_REGULAR)), .Fill, .Fixed(17.0), ink(mut v, INK, BODY, ui.FACE_REGULAR))
                         v.text("key", items[i].note, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
                     }
                 }
@@ -707,12 +750,14 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                         bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), caret_ink: .Some(rgb(RED))
                         font: ui.Font.sized(TITLE, ui.FACE_REGULAR), color: .Some(rgb(if s.ask.is_empty() { FAINT } else { INK }))
                     })
-                    v.field("ask", if tagging { "Find or create a tag" } else if apps { "Filter applications" } else if indexed { "Type a search and press Return" } else { "Find a command, file, folder or path" }, s.ask, ui.FieldSpec { h: .Fixed(28.0), style: field }, |move q| .Ask(move q))
+                    v.field("ask", if tagging { "Find or create a tag" } else if apps { "Filter applications" } else if indexed { "Type a search and press Return" } else if s.going_to { "Type a folder’s name, or a path like ~/Downloads" } else { "Find a command, file, folder or path" }, s.ask, ui.FieldSpec { h: .Fixed(28.0), style: field }, |move q| .Ask(move q))
                 }
+                // Nothing to list or say until a search is typed.
+                if indexed && list.is_empty() && index_message(s).is_empty() { return }
                 rule(mut v, "line")
                 v.col("results", ui.Box { pad: ui.Insets.all(6.0) }) { mut v =>
                     if list.is_empty() {
-                        v.row("none", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", if tagging { if s.loading || s.picks == 0 || s.inspection.waiting { "Reading tags…" } else if !tags_ready(s) { "Tags are unavailable for this item." } else { "Enter a shorter tag name." } } else if indexed { index_message(s) } else if apps && s.picker.waiting { "Finding applications…" } else if apps && s.picker.apps.paths.is_empty() { "No registered app opens the selection" } else { "Nothing matches" }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
+                        v.row("none", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", if tagging { if s.loading || s.picks == 0 || s.inspection.waiting { "Reading tags…" } else if !tags_ready(s) { "Tags are unavailable for this item." } else { "Enter a shorter tag name." } } else if indexed { index_message(s) } else if apps && s.picker.waiting { "Finding applications…" } else if apps && s.picker.apps.paths.is_empty() { "No registered app opens the selection" } else if s.going_to { "No folder by that name here, in the sidebar or among recent ones" } else { "Nothing matches" }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
                     }
                     for i in first..std.num.min(first + room, list.len()) {
                         let on = i == at && (!tagging || s.tag_highlight)
@@ -759,7 +804,7 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
+priv fn shortcuts(s: State, mut v: ui.View<Msg>, width: f32) {
     let none = ui.Mods {}
     let cmd = ui.Mods { cmd: true }
     let more = ui.Mods { cmd: true, shift: true }
@@ -776,7 +821,7 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
     if s.renaming { v.key(.Enter, none, .CommitEdit) }
     else {
         // The list handles these itself. They matter while the search field has focus.
-        let across = lanes(s.view, s.wide).to_i64()
+        let across = lanes(s.view, width).to_i64()
         v.key(.Down, none, .Move { by: across, extend: false })
         v.key(.Up, none, .Move { by: 0 - across, extend: false })
         v.key(.Enter, none, if return_renames(s) { Msg.Rename } else { Msg.Open })
@@ -785,21 +830,23 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
     if !split(s) { v.key(.F { n: 5 }, none, .Refresh) }
     v.key(.Char('\\'), cmd, .Split)
     v.key(.Char('f'), cmd, .Find)
-    v.key(.Char('l'), cmd, .Finder)
-    v.key(.Char('g'), more, .Finder)
+    v.key(.Char('l'), cmd, .GoTo)
+    v.key(.Char('g'), more, .GoTo)
     v.key(.Char('['), cmd, .Back)
     v.key(.Char(']'), cmd, .Forward)
     v.key(.Up, cmd, .Up)
     v.key(.Char('r'), cmd, .Refresh)
-    v.key(.Char('b'), cmd, .Rail)
+    v.key(.Char('b'), cmd, if s.renaming { Msg.Beside(true) } else { Msg.Rail })
     v.key(.Char('t'), cmd, .TabNew)
     v.key(.Char('t'), ui.Mods { cmd: true, ctrl: true }, .Pin)
     v.key(.Char('w'), cmd, .TabClose(s.tab))
+    v.key(.Char('w'), more, .CloseWindow)
+    menu_keys(mut v)
     v.key(.Tab, ui.Mods { ctrl: true }, .TabStep(1))
     v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .TabStep(-1))
     for n in 1..10u64 { v.key(.Char((48 + n).to_u32()), cmd, .TabPick(n - 1)) }
     for n in 0..4u64 { v.key(.Char((49 + n).to_u32()), ui.Mods { cmd: true, opt: true }, .View(["List", "Grid", "Sizes", "Veins"][n].clone())) }
-    v.key(.Char('i'), cmd, .Details)
+    v.key(.Char('i'), cmd, if s.renaming { Msg.Beside(false) } else { Msg.Details })
     v.key(.Char('h'), more, .Go(s.home.clone()))
     v.key(.Char('d'), more, .Go(std.path.join(s.home, "Desktop")))
     v.key(.Char('o'), more, .Go(std.path.join(s.home, "Documents")))
@@ -810,18 +857,28 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
     v.key(.Char('c'), ui.Mods { cmd: true, opt: true }, .CopyPath)
 }
 
-priv fn draw(s: State, mut v: ui.View<Msg>) {
-    let wide = v.width()
+/// Which panels fit in a window of a size, and what is left for the list.
+@derive(Copy)
+priv struct Frame { rail: bool, side: bool, width: f32, page: f32 }
+
+priv fn frame_of(s: State, wide: f32, high: f32) -> Frame {
     let dual = split(s)
     let rail = s.rail && wide >= (if dual { 700.0 } else { 640.0 })
     let whole = if rail { wide - RAIL - 1.0 } else { wide }
     let side = s.details && (if dual { whole >= 745.0 && s.unread is .None } else { s.unread is .None || whole - INFO - 1.0 >= 320.0 })
     let available = if side { whole - INFO - 1.0 } else { whole }
     let width = if dual { (available - 1.0) / 2.0 } else { available }
-    let page = std.num.max(v.height() - TOP - 2.0 - HEAD - FOOT - 1.0 - (if dual { HEAD } else { 0.0 }) - (if s.tabs.len() > 1 { STRIP } else { 0.0 }) - (if in_trash(s) { TRASH_H } else { 0.0 }), 0.0)
+    let page = std.num.max(high - TOP - 2.0 - HEAD - FOOT - 1.0 - (if dual { HEAD } else { 0.0 }) - (if s.tabs.len() > 1 { STRIP } else { 0.0 }) - (if in_trash(s) { TRASH_H } else { 0.0 }), 0.0)
+    Frame { rail, side, width, page }
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let dual = split(s)
+    let Frame { rail, side, width, page } = frame_of(s, v.width(), v.height())
+    let whole = if rail { v.width() - RAIL - 1.0 } else { v.width() }
     let foot = v.height() - FOOT - 1.0 - page
     v.stack("vein", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(CANVAS)) }) }) { mut v =>
-        shortcuts(s, mut v)
+        shortcuts(s, mut v, width)
         v.row("window", ui.Box { h: .Fill }) { mut v =>
             if rail { sidebar(s, mut v) }
             v.col("browser", ui.Box { h: .Fill }) { mut v =>

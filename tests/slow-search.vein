@@ -1,0 +1,14 @@
+# A search typed while the first folder is still opening finds and selects its first match once it is there
+dir Archive
+file alpha.txt one
+file note.txt two
+stall .
+frames 60
+key f c
+type note
+frames 60
+expect rows 0
+release .
+settle
+expect rows 1
+expect selected note.txt

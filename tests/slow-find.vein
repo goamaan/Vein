@@ -1,0 +1,182 @@
+# The first folder is slow. Something is typed in its search field, and then a file in it is found another way.
+dir Slow
+file Slow/old.txt o
+file alpha.txt a
+file beta.txt b
+file note.txt n
+stall .
+key f c
+type note
+key k c
+type Search This Mac
+key Enter
+type alpha.txt
+key Enter
+frames 10
+key Enter
+frames 3
+expect loading
+release .
+settle
+expect path .
+expect rows 4
+expect selected alpha.txt
+# A slow refresh doesn't bring back what was selected before, whichever way the file was chosen.
+key f c
+type note
+settle
+expect selected note.txt
+stall .
+key r c
+key k c
+type Search This Mac
+key Enter
+type alpha.txt
+key Enter
+frames 10
+key Enter
+frames 3
+expect loading
+expect selected alpha.txt
+release .
+settle
+expect selected alpha.txt
+stall .
+key Down
+key r c
+key k c
+type note
+key Enter
+frames 3
+expect loading
+expect selected note.txt
+release .
+settle
+expect selected note.txt
+key Back c
+settle
+expect absent note.txt
+expect file alpha.txt a
+expect file beta.txt b
+# Nor does a folder that was still opening, when the file is in the one on screen.
+key z c
+settle
+key Home
+expect selected Slow
+stall Slow
+key Enter
+frames 60
+expect opening
+key k c
+type Search This Mac
+key Enter
+type beta.txt
+key Enter
+frames 10
+key Enter
+settle
+expect path .
+expect selected beta.txt
+release Slow
+settle
+expect selected beta.txt
+key Back c
+settle
+expect absent beta.txt
+expect file alpha.txt a
+key z c
+settle
+expect file beta.txt b
+# The same when it is chosen straight from the commands, however the slow folder was asked for.
+key Home
+expect selected Slow
+key Enter
+settle
+expect path Slow
+key Home
+expect selected old.txt
+key [ c
+settle
+expect path .
+stall Slow
+key ] c
+frames 60
+expect opening
+key k c
+type beta
+key Enter
+settle
+expect path .
+expect selected beta.txt
+release Slow
+settle
+expect path .
+expect selected beta.txt
+key Back c
+settle
+expect absent beta.txt
+expect file Slow/old.txt o
+# A choice given up for another one never comes back, not even after something has been moved to the Trash.
+key z c
+settle
+expect file beta.txt b
+key r c
+settle
+key Home
+key Down
+key Down
+expect selected beta.txt
+stall .
+key r c
+key k c
+type alpha
+key Enter
+frames 3
+expect selected alpha.txt
+key Home
+expect selected Slow
+key Down
+key Down
+expect selected beta.txt
+key Back c
+release .
+settle
+expect absent beta.txt
+expect file alpha.txt a
+expect unselected
+key z c
+settle
+expect file beta.txt b
+# A look at another tab keeps the choice.
+key Home
+expect selected Slow
+stall .
+key r c
+key k c
+type alpha
+key Enter
+frames 3
+key t c
+key w c
+release .
+settle
+expect selected alpha.txt
+# While another folder opens for a chosen file, what was selected before can't be thrown away by mistake.
+key f c
+type old
+settle
+expect selected Slow/old.txt
+stall Slow
+key k c
+type Show in Its
+key Enter
+frames 3
+expect loading
+expect unselected
+key Back c
+release Slow
+settle
+expect path Slow
+expect selected old.txt
+expect file alpha.txt a
+expect file Slow/old.txt o

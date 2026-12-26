@@ -186,3 +186,22 @@ test "the tag picker closes if a completed operation selects another file or a r
         assert s.outbox.is_empty()
     }
 }
+
+test "a concurrent tag edit explains the conflict without replacing tags or recording undo" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-tag-conflict")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let path = "${b.root}/A/notes"
+        std.sys.write_text(path, "data")?
+        let id = identity_of(path)
+        let .Some(other) = encode_tags(["Changed elsewhere"]) else { assert false; return }
+        assert write_tags(path, id, [], other)
+        let h = History {}
+        let out = change_tags(path, id, [], ["Draft"], mut h, b.store)
+        assert out.problem && !out.did && out.notice == "Tags changed. Open Tags and try again."
+        assert h.done.is_empty() && read_tags(path, id).bytes == other
+        let missing = change_tags(path, "stale", other, [], mut h, b.store)
+        assert missing.problem && missing.notice.contains("permissions") && read_tags(path, id).bytes == other
+    }
+}

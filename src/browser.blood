@@ -1200,7 +1200,17 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .StopOpening => stop_opening(mut s)
         .ClearSearch => { s.refocus = true; clear_search(mut s) }
-        .Query(q) => { commit_edit(mut s); s.refocus = false; s.query = move q; drop_found(mut s); filter(mut s); look_deeper(mut s); if s.query.is_empty() { s.eager = false } else if !s.rows.is_empty() { pick(mut s, 0, false, false) } else { s.eager = true } }
+        .Query(q) => {
+            commit_edit(mut s)
+            s.refocus = false
+            s.query = move q
+            drop_found(mut s)
+            filter(mut s)
+            look_deeper(mut s)
+            // The best match is chosen as you type. Nothing has been asked for yet while a filter is unfinished.
+            s.eager = !s.query.trim().is_empty() && complete_query(s)
+            if s.eager && !s.rows.is_empty() { pick(mut s, 0, false, false) }
+        }
         .Sort(key) => {
             s.down = if key == s.sort { !s.down } else { key == "Size" || key == "Date Modified" }
             s.sort = move key

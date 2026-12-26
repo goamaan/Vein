@@ -481,10 +481,33 @@ test "a search given up before its folder opens selects nothing there" {
         let s = sample(5)
         request(mut s, Spot { path: "/demo/Next", query: own.clone() })
         change(mut s, .Slow(s.gen))
-        change(mut s, .Query("kind:pfd"))
+        change(mut s, .Query("kind:pdf"))
         assert s.eager
         answer_with(mut s, "/demo/Next", sample(5).items.clone(), .None)
         assert s.query == own && s.rows.len() > 0 && s.picks == 0
+    }
+}
+
+test "an unfinished filter chooses nothing, before the folder opens or after" {
+    for early in [true, false] {
+        for q in ["kind:", "kind:pd", "kind:pfd", "size:>", "  ", "file kind:p"] {
+            let s = if early { State { home: "/demo" } } else { sample(5) }
+            if early { request(mut s, Spot { path: "/demo" }) }
+            change(mut s, .Query(q.clone()))
+            if early { answer_with(mut s, "/demo", sample(5).items.clone(), .None) }
+            assert s.picks == 0 && !s.eager
+            change(mut s, .Escape)
+            assert s.picks == 0 && s.rows.len() == 6
+        }
+        // Finished, it does.
+        let s = if early { State { home: "/demo" } } else { sample(5) }
+        if early { request(mut s, Spot { path: "/demo" }) }
+        for q in ["kind:tex", "kind:text"] { change(mut s, .Query(q.clone())) }
+        if early { answer_with(mut s, "/demo", sample(5).items.clone(), .None) }
+        assert s.picks == 1 && s.rows.len() == 5
+        // Going back over it keeps what was chosen, and only that.
+        change(mut s, .Query("kind:tex"))
+        assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == "file 0.txt"
     }
 }
 

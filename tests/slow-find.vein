@@ -116,3 +116,67 @@ key Back c
 settle
 expect absent beta.txt
 expect file Slow/old.txt o
+# A choice given up for another one never comes back, not even after something has been moved to the Trash.
+key z c
+settle
+expect file beta.txt b
+key r c
+settle
+key Home
+key Down
+key Down
+expect selected beta.txt
+stall .
+key r c
+key k c
+type alpha
+key Enter
+frames 3
+expect selected alpha.txt
+key Home
+expect selected Slow
+key Down
+key Down
+expect selected beta.txt
+key Back c
+release .
+settle
+expect absent beta.txt
+expect file alpha.txt a
+expect unselected
+key z c
+settle
+expect file beta.txt b
+# A look at another tab keeps the choice.
+key Home
+expect selected Slow
+stall .
+key r c
+key k c
+type alpha
+key Enter
+frames 3
+key t c
+key w c
+release .
+settle
+expect selected alpha.txt
+# While another folder opens for a chosen file, what was selected before can't be thrown away by mistake.
+key f c
+type old
+settle
+expect selected Slow/old.txt
+stall Slow
+key k c
+type Show in Its
+key Enter
+frames 3
+expect loading
+expect unselected
+key Back c
+release Slow
+settle
+expect path Slow
+expect selected old.txt
+expect file alpha.txt a
+expect file Slow/old.txt o

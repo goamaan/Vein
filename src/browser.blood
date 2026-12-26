@@ -424,7 +424,17 @@ priv fn pick(mut s: State, row: u64, toggle: bool, range: bool) {
     }
     s.cursor = row
     s.eager = ""
+    by_hand(mut s)
+}
+
+/// The selection on screen is now what was chosen last. Whatever was still to be found and selected no longer is.
+priv fn by_hand(mut s: State) {
     s.touched = true
+    s.want = []
+    s.naming = ""
+    s.pending_duplicate = .None
+    // The folder on screen is only being read again, so the selection stays when it arrives.
+    if s.loading && s.going.path == s.path { s.again = true }
 }
 
 priv const CELL_W: f32 = 132.0
@@ -676,7 +686,13 @@ priv fn spot(s: State) -> Spot {
 }
 
 /// Where this tab is, or where it is on its way to.
-priv fn heading_for(s: State) -> Spot { if s.loading { s.going.clone() } else { spot(s) } }
+priv fn heading_for(s: State) -> Spot {
+    if !s.loading || (s.again && s.going.path == s.path && s.want.is_empty()) { return spot(s) }
+    // A duplicate still being checked has nothing in `want`. Its name alone is not enough to select it later.
+    let at = s.going.clone()
+    at.name = if s.want.len() == 1 { s.want[0].clone() } else { "" }
+    at
+}
 
 /// Asks for a folder. The old one stays on screen until the new one is ready.
 priv fn request(mut s: State, at: Spot) {
@@ -773,22 +789,24 @@ priv fn reveal(mut s: State, path: str, move file: Option<Candidate>) {
         if !(s.slow && leaving(s)) { s.query = "" }
         s.going.query = ""
         s.want = if file.is_some() { [] } else { [move name] }
+        // What was selected here isn't what was asked for, and must not be acted on while the folder opens.
+        clear_picks(mut s)
+        s.touched = true
     } else if file.is_some() {
         // Even the folder on screen can be out of date. Nothing is selected until it has been read again.
         stop_opening(mut s)
         clear_picks(mut s)
         request(mut s, Spot { path: move dir, top: s.top })
-        s.again = true
-        s.touched = false
+        by_hand(mut s)
     } else {
         // Choosing something in the folder on screen means staying there.
         stop_opening(mut s)
         if !s.query.is_empty() { s.query = ""; drop_found(mut s); look_deeper(mut s) }
         choose_names(mut s, [name.clone()])
-        s.touched = s.picks > 0
+        by_hand(mut s)
         if s.picks > 0 { show_row(mut s, s.cursor) }
         // The refresh under way may be what lists it.
-        if s.loading { s.again = true; s.want = [move name]; s.naming = "" }
+        else if s.loading { s.want = [move name] }
     }
     s.pending_duplicate = move file
 }
@@ -820,8 +838,9 @@ priv fn stop_opening(mut s: State) {
 priv fn reload(mut s: State) {
     // A folder already on its way will be up to date when it gets here.
     if s.loading && s.going.path != s.path { return }
-    let names = picked_names(s)
-    if s.loading { for w in s.want { names.push(w.clone()) } }
+    // What is selected on screen stays selected. Only what is still to be found has to be remembered.
+    let want: Vec<str> = if s.loading { s.want.clone() } else { [] }
+    let file: Option<Candidate> = if s.loading { s.pending_duplicate.clone() } else { .None }
     let at = spot(s)
     let editing = s.renaming
     let naming = s.naming.clone()
@@ -829,7 +848,8 @@ priv fn reload(mut s: State) {
     s.naming = move naming
     s.again = true
     s.renaming = editing
-    s.want = move names
+    s.want = move want
+    s.pending_duplicate = move file
     s.refocus = false
 }
 
@@ -852,8 +872,7 @@ priv fn arrive(mut s: State, path: str, move items: Vec<Entry>, stamp: i64) {
         s.fresh = Set.new()
         if s.known.len() > 0 { for e in mut items { if e.folder { if s.known.lookup(e.identity) is .Some(n) { e.bytes = n } } } }
     }
-    // Whatever was clicked while the list was being read wins over what was selected before.
-    if same && s.again && s.touched { s.want = picked_names(s); s.naming = "" }
+    if same && s.again && s.want.is_empty() { s.want = picked_names(s) }
     if split(s) && same && s.again && s.picks > 0 {
         let selected_before: Map<str, str> = Map.new()
         for i in s.rows { if s.picked[i] { selected_before.insert(s.items[i].name.clone(), s.items[i].identity.clone()) } }
@@ -1338,7 +1357,7 @@ priv fn change(mut s: State, move msg: Msg) {
             if s.menu { s.menu = false; if !menu { return } }
             // Clicking away from a name being edited keeps the new name.
             if s.renaming { commit_edit(mut s) }
-            s.touched = true
+            by_hand(mut s)
             s.held = !menu
             s.held_x = x
             s.held_y = y
@@ -1424,7 +1443,7 @@ priv fn change(mut s: State, move msg: Msg) {
             pick(mut s, to, false, extend)
             show_row(mut s, to)
         }
-        .SelectAll => { s.touched = true; for r in 0..s.rows.len() { set_pick(mut s, r, true) } }
+        .SelectAll => { by_hand(mut s); for r in 0..s.rows.len() { set_pick(mut s, r, true) } }
         .Type { text, at } => {
             if at > s.typed_at + 900_000_000 { s.typed = "" }
             s.typed.push(std.text.lower(text))
@@ -1584,7 +1603,7 @@ priv fn change(mut s: State, move msg: Msg) {
             else if s.arranging { s.arranging = false }
             else if !s.query.is_empty() { clear_search(mut s) }
             else if s.cut { s.cut = false; s.clip = []; if !s.toast_bad && !s.toast_undo { s.toast = "" } }
-            else { clear_picks(mut s); s.touched = true }
+            else { clear_picks(mut s); by_hand(mut s) }
         }
         .CloseMenu => s.refocus = true
         .TabNew => {

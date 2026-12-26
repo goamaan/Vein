@@ -227,8 +227,6 @@ priv fn reveal_duplicate(mut s: State, move file: Candidate) {
 /// directory entry matches the scan. Missing or unreadable also fails closed.
 priv fn check_duplicate(mut s: State, path: str, items: Vec<Entry>, ok: bool) -> bool {
     let .Some(file) = std.mem.replace(mut s.pending_duplicate, .None) else { return true }
-    // Something else was selected here since.
-    if path == s.path && s.again && s.touched { return true }
     s.want = []
     if ok && path == folder_of(file.path) {
         let name = leaf(file.path)

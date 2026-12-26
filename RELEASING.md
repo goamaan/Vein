@@ -57,4 +57,6 @@ make release-publish VERSION=X.Y.Z PR=N LEAD_GO=vX.Y.Z@SHA256 COUNCIL=clear MANU
 
 For a recorded waiver only, replace `MANUAL=owner` with `MANUAL=waived WAIVED_BY=owner` on that one invocation. The approval record stores both values with the version and checksum. Do not export them for later releases.
 
-The command checks the pinned PR again, downloads and verifies the draft again, records the method and artifact identity in `approval.json`, then publishes that draft only. It verifies the public tag and both public assets. If post-publication verification fails, report it immediately. Repeating the same command checks the existing public release without creating another. Finally update the README download link through a separate PR.
+The command checks the pinned PR again, downloads and verifies the draft again, records the method and artifact identity in `approval.json`, then publishes that draft only. It verifies the public tag and both public assets. If post-publication verification fails, report it immediately. Repeating the same command checks the existing public release without creating another.
+
+After verification, open a separate PR to update the README download link and review the positioning against the published version. Follow the [shipping guidance](AGENTS.md#shipping) for the README and GitHub About description.

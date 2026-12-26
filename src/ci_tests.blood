@@ -138,3 +138,23 @@ test "a release needs a successful dispatch and release-check on the exact merge
         }
     }
 }
+
+test "local verification shares one release build and checks source before linking" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-verify")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let _ = ci_git(root, ["init", "-q"])?
+        std.sys.write_text("$root/Makefile", std.sys.Fs.read_text("Makefile")?)?
+        let plan = std.sys.Process.run(ci_command(root, "/usr/bin/make", ["-n", "-j8", "verify"]))?.stdout
+        let build = "blood build --release --opt 2 --lto full -o dist/Vein.app/Contents/MacOS/Vein"
+        assert plan.contains("-j1 check smoke app")
+        assert plan.split(build).len() == 2
+        assert plan.find("blood lint")? < plan.find("blood check")?
+        assert plan.find("blood check")? < plan.find("blood test")?
+        assert plan.find("blood test")? < plan.find("bash scripts/build-check.sh replay")?
+        assert plan.find("dist/replay/run tests/")? < plan.find(build)?
+        assert plan.split("dist/budgets/run").len() == 3
+        assert plan.contains("dist/host/run") && plan.contains("bash scripts/smoke.sh dist/Vein.app")
+    }
+}

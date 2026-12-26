@@ -665,11 +665,17 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             let files = if s.host == 0 || !s.lift.is_empty() { s.lift.clone() } else { board_files(DRAGGED) }
             drop_files(mut s, files, copy)
         }
-        .AskPick(i) => {
+        .AskPick(row) => {
             let list = suggestions(s)
+            // A click says which row it was drawn on. Return takes the highlighted one.
+            let id = if row.is_empty() { s.ask_on.clone() } else { move row }
+            let i = row_of(s, list, id)
             let command = s.tag_path.is_empty() && !s.indexed.active && s.picker.files.is_empty() && i < list.len()
             // A folder can open, or its list change, while the command is being typed.
-            if command && moved_on(mut s, list[i].msg, s.ask_aim) {
+            if !id.is_empty() && i == UNKNOWN {
+                // What was chosen has gone. Search results, or tags being read again, may still be on their way.
+                if !s.indexed.active && (s.tag_path.is_empty() || !list.is_empty()) { s.finder = false; s.refocus = true; nothing_done(mut s) }
+            } else if command && moved_on(mut s, list[i].msg, s.ask_aim) {
                 s.finder = false
                 s.refocus = true
             } else if !s.tag_path.is_empty() {
@@ -697,8 +703,8 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
                 if i < list.len() { update(mut s, list[i].msg.clone(), mut cmds, on); return }
             }
         }
-        .MenuPick { title, aim } => {
-            if menu_choice(mut s, title, aim) is .Some(next) { update(mut s, move next, mut cmds, on); return }
+        .MenuPick { name, aim } => {
+            if menu_choice(mut s, name, aim) is .Some(next) { update(mut s, move next, mut cmds, on); return }
             s.refocus = true
         }
         other => {
@@ -748,6 +754,10 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             .Read { .. } => on.read.try_send(job.clone())
             _ => on.help.try_send(job.clone())
         }
+    }
+    if s.finder && s.ask_on.is_empty() {
+        let list = suggestions(s)
+        if s.ask_at < list.len() { s.ask_on = row_id(s, list[s.ask_at]) }
     }
     if s.finder && !old_scope { s.ask_aim = target(s); cmds.focus(ask_id()) }
     else if s.many && !was_many || (s.many && number) { cmds.focus(many_id(s)) }

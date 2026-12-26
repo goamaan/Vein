@@ -1,6 +1,6 @@
 # Scripted journeys
 
-Run `make check` and `make smoke` locally, as CI does. Use `make e2e` for just the journeys, or `make replay SCRIPT=tests/browse.vein OUT=dist/captures` for one. Scripts are trusted test code. Use synthetic data only.
+Run `make check smoke` locally. CI splits the same commands across three Macs. Use `make -j2 ci-package` for the app, budgets and smoke, `make -j2 ci-native` for the scripted journeys and native host, or `make -j2 ci-language` for repository rules, tests, type checking and lint. Use `make e2e` for just the journeys, or `make replay SCRIPT=tests/browse.vein OUT=dist/captures` for one. Scripts are trusted test code. Use synthetic data only.
 
 The separate Blood driver replaces the native entry point in a disposable build tree. It dispatches real UI input, renders with OutlineText and drains Vein’s reader, search, size and file operation queues synchronously. The clipboard is private to the scene and state. Helpers are logged instead of launched. Thumbnails are blank and there is no volume watcher. Each script starts in Work inside a fresh temporary home with its own Trash. The app bundle gets a separate test with the native host and Metal.
 

@@ -19,9 +19,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    # Neither a skipped draft nor a manual run may report the protected name.
-    name: ${{ github.event_name == 'workflow_dispatch' && 'release-check' || github.event.pull_request.draft && 'draft' || 'check' }}
+  suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [ci-package, ci-native, ci-language]
+    name: ${{ matrix.target }}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-15
     timeout-minutes: 30
@@ -43,9 +46,24 @@ jobs:
           echo "$PWD/toolchain" >> "$GITHUB_PATH"
       - run: blood pkg fetch
       - run: git diff --exit-code -- package.lock
-      - run: make check smoke
+      - run: make -j2 ${{ matrix.target }}
       - name: Record the tested tree
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git diff --exit-code HEAD --
           echo "Tested $GITHUB_SHA tree $(git rev-parse HEAD^{tree})" >> "$GITHUB_STEP_SUMMARY"
+
+  check:
+    # Neither a skipped draft nor a manual run may report the protected name.
+    name: ${{ github.event_name == 'workflow_dispatch' && 'release-check' || github.event.pull_request.draft && 'draft' || 'check' }}
+    needs: suite
+    # A skipped required job can allow a merge. Run even on failure and
+    # cancellation, and only accept a successful matrix.
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every suite to pass
+        env:
+          RESULT: ${{ needs.suite.result }}
+        run: test "$RESULT" = success

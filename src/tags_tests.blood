@@ -142,3 +142,47 @@ test "Show in Its Folder clears a top-level tag filter and keeps the match selec
     assert !s.loading && !s.seeking && s.query.is_empty() && s.rows.len() == 3
     assert selected(s) == ["/demo/Work/file 1.txt"] && !s.items[s.rows[chosen(s)]].found
 }
+
+test "the tag picker shows reading during a refresh without Get Info" {
+    let s = sample(1)
+    pick(mut s, 1, false, false)
+    show_tags(mut s)
+    inspect(mut s)
+    let reply = Tags { available: true, names: ["Blue"] }
+    hear(mut s, .Inspected { serial: s.inspection.serial, mode: 0, tags: reply.clone() })
+    assert !s.details && tags_ready(s)
+    reload(mut s)
+    inspect(mut s)
+    assert s.finder && !tags_ready(s) && words(drawn(s, 480.0, 320.0)).contains("Reading tags…")
+    let items = s.items.clone()
+    answer_with(mut s, "/demo/Work", items, .None)
+    inspect(mut s)
+    assert s.finder && s.inspection.waiting
+    hear(mut s, .Inspected { serial: s.inspection.serial, mode: 0, tags: reply.clone() })
+    assert s.finder && tags_ready(s)
+}
+
+test "the tag picker closes if a completed operation selects another file or a replacement" {
+    for replacement in [false, true] {
+        let s = sample(2)
+        pick(mut s, 1, false, false)
+        s.touched = false
+        s.acting = 1
+        show_tags(mut s)
+        inspect(mut s)
+        let serial = s.inspection.serial
+        let items = s.items.clone()
+        if replacement { items[1].identity = "1:99" }
+        let target = if replacement { "/demo/Work/file 0.txt" } else { "/demo/Work/file 1.txt" }
+        hear(mut s, .Acted { out: Outcome { did: true, select: [target.clone()] } })
+        inspect(mut s)
+        assert s.finder && s.loading
+        answer_with(mut s, "/demo/Work", items, .None)
+        inspect(mut s)
+        assert !s.finder && s.tag_path.is_empty() && s.refocus && selected(s) == [target.clone()]
+        hear(mut s, .Inspected { serial, mode: 0, tags: Tags { available: true } })
+        s.outbox = []
+        toggle_tag(mut s, "Red")
+        assert s.outbox.is_empty()
+    }
+}

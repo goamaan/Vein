@@ -133,8 +133,14 @@ priv fn show_tags(mut s: State) {
     s.ask_at = 0
 }
 
+priv fn tag_target_selected(s: State) -> bool {
+    if !can_tag(s) { return false }
+    let row = s.rows[chosen(s)]
+    full(s, row) == s.tag_path && s.items[row].identity == s.tag_id
+}
+
 priv fn tags_ready(s: State) -> bool {
-    !s.tag_path.is_empty() && s.inspection.path == s.tag_path && s.inspection.id == s.tag_id &&
+    !s.loading && !s.tag_path.is_empty() && s.inspection.path == s.tag_path && s.inspection.id == s.tag_id &&
         !s.inspection.waiting && s.inspection.tags.available
 }
 
@@ -175,9 +181,7 @@ priv fn tag_rank(c: Choice, lower: str) -> u64 {
 }
 
 priv fn toggle_tag(mut s: State, value: str) {
-    if !tags_ready(s) || !can_tag(s) || !valid_tag(tag_name(value)) { return }
-    let row = s.rows[chosen(s)]
-    if full(s, row) != s.tag_path || s.items[row].identity != s.tag_id { return }
+    if !tags_ready(s) || !tag_target_selected(s) || !valid_tag(tag_name(value)) { return }
     let names = s.inspection.tags.names.clone()
     if names.contains(value) { names.retain(|name| name != value) }
     else { names.push(value.clone()) }

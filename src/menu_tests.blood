@@ -441,6 +441,43 @@ test "a choice that came too late says so, and the message goes away by itself" 
     }
 }
 
+test "a choice whose file is gone by then says so too, though nothing is on offer any more" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for how in ["the refresh lost it", "another folder opened"] {
+            let on = new_lines()
+            defer release_lines(move on)
+            let s = sample(5)
+            s.meter = Darwin.blank(8, 8)
+            defer Darwin.give_up(s.meter)
+            let _ = run_update(mut s, .Move { by: 1, extend: false }, on)
+            assert s.menus.pick && s.picks == 1
+            let code = code_of(s, "Move to Trash")
+            if how == "the refresh lost it" { reload(mut s); answer_with(mut s, s.path.clone(), one_file("other.txt"), .None) }
+            else { change(mut s, .Go("/demo/Slow")); answer_with(mut s, "/demo/Slow", one_file("other.txt"), .None) }
+            assert s.picks == 0 && !facts_of(s).pick
+            let _ = run_update(mut s, .Chosen(code), on)
+            assert s.acting == 0 && s.toast.contains("nothing was done")
+        }
+    }
+}
+
+test "whatever is in front of the list dims what is about the list" {
+    for front in ["nothing", "⌘K", "Settings", "Rename Items", "same names", "Delete Forever"] {
+        let s = plain()
+        pick(mut s, 1, false, false)
+        match front {
+            "⌘K" => s.finder = true
+            "Settings" => s.preferences = true
+            "Rename Items" => s.many = true
+            "same names" => s.tangles = [Tangle { op: .MakeFolder { dir: "/demo/Work" }, list: [one_clash("/demo/Work/x", false)] }]
+            "Delete Forever" => s.doomed = ["/demo/.Trash/a"]
+            _ => {}
+        }
+        assert overlay_open(s) == (front != "nothing")
+        assert facts_of(s).free != overlay_open(s) && facts_of(s).pick != overlay_open(s)
+    }
+}
+
 test "nothing in the Trash is offered tags, however deep it is" {
     for path in ["/demo/.Trash", "/demo/.Trash/Old", "/demo/Work"] {
         let s = plain()

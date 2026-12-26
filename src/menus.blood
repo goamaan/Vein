@@ -57,7 +57,7 @@ priv fn can_open(s: State) -> bool { s.picks == 1 || s.picks > s.pick_folders }
 
 priv fn facts_of(s: State) -> Facts {
     // A question or sheet in front, Settings or ⌘K has the keyboard until it is answered.
-    let alone = !s.finder && !s.preferences && !s.many && s.doomed.is_empty() && s.tangles.is_empty()
+    let alone = !overlay_open(s)
     let free = alone && !s.holding
     if !free { return Facts { pin_here: favorite_target(s) == s.path, holding: alone, peek: s.peek, tabs: s.tabs.len() > 1, details: s.details, trash: in_trash(s), picks: s.picks } }
     // While a name is being typed, the item it belongs to is spoken for.
@@ -127,19 +127,25 @@ priv fn go_menu(s: State, f: Facts) -> Vec<Item> {
 /// folder that opens, at that very moment must not hand the choice to a different file.
 priv fn answer_choice(mut s: State, code: u64, seen: i64) -> Option<Msg> {
     s.menu = false
-    let .Some(msg) = chosen_item(s, code) else { return .None }
+    let .Some(item) = item_of(s, code) else { return .None }
+    // Checked before whether it is still on offer: what was selected may be gone, and that is worth saying.
     // Closing Peek is the same whatever is in it.
-    if !(msg is .Peek && s.peek) && moved_on(mut s, msg, seen) { return .None }
+    if !(item.msg is .Peek && s.peek) && moved_on(mut s, item.msg, seen) { return .None }
+    if !item.on || !item.shown { return .None }
     // The name being typed keeps the keyboard, as with ⌘I.
-    .Some(if s.renaming && msg is .Details { Msg.Beside(false) } else { move msg })
+    .Some(if s.renaming && item.msg is .Details { Msg.Beside(false) } else { item.msg.clone() })
+}
+
+priv fn item_of(s: State, code: u64) -> Option<Item> {
+    let f = facts_of(s)
+    let items = if code < GO { file_menu(s, f) } else { go_menu(s, f) }
+    let at = if code < GO { code } else { code - GO }
+    if at < items.len() { .Some(items[at].clone()) } else { .None }
 }
 
 /// What an item does. Asked again when it is chosen, because a menu can stay open while a copy finishes.
 priv fn chosen_item(s: State, code: u64) -> Option<Msg> {
-    let f = facts_of(s)
-    let items = if code < GO { file_menu(s, f) } else { go_menu(s, f) }
-    let at = if code < GO { code } else { code - GO }
-    if at < items.len() && items[at].on && items[at].shown { .Some(items[at].msg.clone()) } else { .None }
+    if item_of(s, code) is .Some(item) && item.on && item.shown { .Some(item.msg.clone()) } else { .None }
 }
 
 /// Lets the window hear the menus, whatever has focus.

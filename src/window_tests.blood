@@ -453,8 +453,7 @@ test "leaving while renaming keeps the name, and typing a search keeps the keybo
     let kept = for j in s.outbox { if j is .Act { op: .Rename { name, .. } } { break name == "kept.txt" } } else { false }
     assert kept && !s.renaming
     let t = sample(3)
-    t.refocus = false
-    t.query = "fi"
+    change(mut t, .Query("fi"))
     hear(mut t, .Acted { out: Outcome { did: true, select: ["/demo/Work/file 1.txt"] } })
     assert !t.refocus
 }
@@ -585,7 +584,7 @@ test "group names only clash inside the same folder" {
     assert many_names(s) == ["file 1.txt", "file 1.txt"] && many_problem(s, many_names(s)).is_empty()
 }
 
-test "pasting into the Trash moves cut files and refuses copies" {
+test "pasting into the Trash refuses a copy but accepts Move Here" {
     let s = sample(3)
     pick(mut s, 1, false, false)
     change(mut s, .Copy)
@@ -625,7 +624,7 @@ test "answers to taken names go back with the same copy, and Cancel gives a cut 
     s.acting = 1
     hear(mut s, .Tangled { op: half, list: [one_clash("/a/two", false)] })
     assert s.tangles[0].plan.len() == 1
-    let _ = try s.tangles.pop()
+    change(mut s, .Escape)
     assert s.tangles.is_empty() && s.cut && s.clip.len() == 3 && s.outbox.is_empty()
 }
 

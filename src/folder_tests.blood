@@ -62,7 +62,7 @@ test "one bulk buffer covers nested folder sizes, branches and name search" {
     }
 }
 
-test "bulk names survive later batches, cancellation and an empty listing" {
+test "bulk names survive later batches and cancellation, and search stops at its limit" {
     provide { std.sys.Host, Darwin } {
         let tmp = std.r#test.TempDir.with_prefix("vein-batches")?
         defer tmp.close_quiet()
@@ -82,6 +82,10 @@ test "bulk names survive later batches, cancellation and an empty listing" {
         let names: Set<str> = Set.new()
         for e in items { assert e.bytes == 2 && names.insert(e.name.clone()) }
         for i in 0..1300 { assert names.contains("$prefix-$i") }
+        // All 1,300 names match in one subfolder. Stop inside it, not between folders.
+        let hits: u64 = 0
+        seek(root, "long", false, root, || true, |move items| { hits += items.len(); true })
+        assert hits == SEEK_LIMIT
     }
 }
 

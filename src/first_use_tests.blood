@@ -476,19 +476,17 @@ test "cancelling a slow tab returns to the tab on screen" {
     assert s.tab == 0 && s.path == "/demo/Work" && !s.slow
 }
 
-test "a tab whose folder has gone says so instead of showing another folder" {
-    let s = sample(3)
-    change(mut s, .GoTab("/demo/Gone"))
-    answer_with(mut s, "/demo/Gone", [], .Gone)
-    assert s.path == "/demo/Gone" && s.unread is .Gone && words(drawn(s, 1120.0, 720.0)).contains("Vein can’t find “Gone”")
-}
-
-test "a new tab that finds nothing never borrows another tab's folder" {
-    let s = sample(3)
-    change(mut s, .GoTab("/demo/Slow"))
-    change(mut s, .Go("/demo/Gone"))
-    answer_with(mut s, "/demo/Gone", [], .Gone)
-    assert s.tab == 1 && s.shown == 1 && s.path == "/demo/Gone" && s.unread is .Gone && s.rows.is_empty()
+test "a missing folder in a new tab never borrows the previous tab’s rows" {
+    for redirected in [false, true] {
+        let s = sample(3)
+        if redirected {
+            change(mut s, .GoTab("/demo/Slow"))
+            change(mut s, .Go("/demo/Gone"))
+        } else { change(mut s, .GoTab("/demo/Gone")) }
+        answer_with(mut s, "/demo/Gone", [], .Gone)
+        assert s.tab == 1 && s.shown == 1 && s.path == "/demo/Gone" && s.unread is .Gone && s.rows.is_empty()
+        assert words(drawn(s, 1120.0, 720.0)).contains("Vein can’t find “Gone”")
+    }
 }
 
 test "at launch a slow first folder says what it is waiting for" {
@@ -507,7 +505,9 @@ test "every toolbar control stays inside the window" {
     s.path = "/demo/A folder with quite a long name/And another one that is even longer than that"
     s.back = [Spot { path: "/demo" }]
     // Every width, because the breakpoints are where things go wrong.
+    // Below 640 the window hides even a requested sidebar. Draw that case once.
     for points in 480..1000u64 { for rail in [true, false] {
+        if !rail && points < 640 { continue }
         let w = points.to_f32()
         s.rail = rail
         let scene = drawn(s, w, 420.0)

@@ -12,7 +12,12 @@ dir=$(cd "dist/$name" && pwd -P)
 rm -rf "$dir/src"
 mkdir "$dir/src"
 cp package.blood package.lock "$dir/"
-cp src/*.blood "tests/$name.blood" "$dir/src/"
+# The language suite owns unit tests. Native drivers need only application sources.
+sources=()
+for src in src/*.blood; do
+    [[ "$src" == *_tests.blood ]] || sources+=("$src")
+done
+cp "${sources[@]}" "tests/$name.blood" "$dir/src/"
 if [[ "$name" == replay ]]; then cp tests/dump.blood "$dir/src/"; fi
 for pkg in .blood/pkgs/*; do
     mkdir -p "$dir/.blood/pkgs"

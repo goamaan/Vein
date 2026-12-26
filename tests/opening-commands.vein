@@ -1,0 +1,75 @@
+# Keep the old selection visible while opening its parent. Neither an early
+# shortcut nor a later command should change these files or cancel the visit.
+dir Slow
+file Slow/a.txt alpha
+file Slow/b.txt beta
+file copy.txt clipboard
+settle
+key End
+key c c
+key Home
+key Enter
+settle
+expect path Slow
+key a c
+stall .
+key Up c
+expect loading
+expect dimmed Move to Trash
+expect dimmed Duplicate
+expect dimmed Compress
+key Back c
+expect says Can’t move anything to the Trash while “Work” is opening.
+key d c
+expect says Can’t duplicate while “Work” is opening.
+key F2
+expect says Can’t rename while “Work” is opening.
+key x c
+expect says Can’t cut while “Work” is opening.
+key v c
+expect says Can’t paste while “Work” is opening.
+key v co
+expect says Can’t move files while “Work” is opening.
+frames 30
+expect opening
+expect selection a.txt b.txt
+key Delete c
+expect says Can’t move anything to the Trash while “Work” is opening. Press Esc to stay here.
+expect file Slow/a.txt alpha
+expect file Slow/b.txt beta
+expect absent Slow/copy.txt
+expect file copy.txt clipboard
+release .
+settle
+expect path .
+expect selected Slow
+# The original clipboard is still usable after the folder opens.
+key Enter
+settle
+key v c
+settle
+expect file Slow/copy.txt clipboard
+key z c
+settle
+expect absent Slow/copy.txt
+expect file copy.txt clipboard
+# Esc after the slow indication really stays in the child.
+key Home
+stall .
+key Up c
+frames 30
+key Back c
+expect says Can’t move anything to the Trash while “Work” is opening. Press Esc to stay here.
+key Esc
+settle
+expect path Slow
+expect selected a.txt
+release .
+settle
+expect path Slow
+key Back c
+settle
+expect absent Slow/a.txt
+key z c
+settle
+expect file Slow/a.txt alpha

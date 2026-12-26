@@ -1,0 +1,200 @@
+namespace vein
+
+test "a visit refuses new changes without touching the listing, selection or clipboard" {
+    for tab in [false, true] {
+        for slow in [false, true] {
+            let s = sample(3)
+            pick(mut s, 1, false, false)
+            s.clip = ["/demo/kept.txt"]
+            s.clip_ids = ["2:1"]
+            s.cut = true
+            let _ = s.cut_ids.insert("2:1")
+            s.undo = "Copy"
+            s.redo = "Rename"
+            change(mut s, if tab { Msg.TabNew } else { Msg.Up })
+            if slow { change(mut s, .Slow(s.gen)) }
+            let gen = s.gen
+            let hands = s.hands
+            let want = s.want.clone()
+            let path = s.going.path.clone()
+            let title = if tab { "Work" } else { "Home" }
+            s.outbox = []
+            for (msg, action) in [
+                (Msg.Trash, "move anything to the Trash"), (Msg.Cut, "cut"),
+                (Msg.Paste(false), "paste"), (Msg.Paste(true), "move files"),
+                (Msg.Duplicate, "duplicate"), (Msg.Compress, "compress"),
+                (Msg.Rename, "rename"), (Msg.Many, "rename"), (Msg.Tags, "change tags"),
+                (Msg.EditPermissions, "change permissions"), (Msg.NewFolder, "make a folder")
+            ] {
+                let hint = if slow && !tab && !(msg is .NewFolder) { " Press Esc to stay here." } else { "" }
+                let notice = s.toast_n
+                change(mut s, msg.clone())
+                assert s.toast_n == notice + 1 && s.toast == "Can’t $action while “$title” is opening.$hint"
+                assert s.loading && s.gen == gen && s.hands == hands && s.want == want && s.going.path == path
+                assert s.outbox.is_empty() && s.acting == 0 && s.act_hands.is_empty()
+                assert !s.many && !s.renaming && !editing_access(s) && s.tag_path.is_empty()
+                assert s.clip == ["/demo/kept.txt"] && s.clip_ids == ["2:1"] && s.cut && s.cut_ids.contains("2:1")
+                assert selected(s) == ["/demo/Work/file 0.txt"] && s.undo == "Copy" && s.redo == "Rename"
+            }
+            if tab {
+                answer_with(mut s, path, s.items.clone(), .None)
+                assert s.picks == 0 && s.shown == s.tab
+            } else {
+                answer_with(mut s, path, [Entry { name: "Work", folder: true, identity: "3:4" }], .None)
+                assert selected(s) == ["/demo/Work"]
+            }
+        }
+    }
+}
+
+test "a visit cannot open Delete Forever, but a prior confirmation keeps its pinned files" {
+    let s = sample(2)
+    s.path = trash_dir(s.home)
+    pick(mut s, 1, false, false)
+    let pending = s.clone()
+    change(mut pending, .Up)
+    pending.outbox = []
+    for msg in [Msg.Trash, Msg.Delete, Msg.EmptyTrash, Msg.PutBack] {
+        let notice = pending.toast_n
+        change(mut pending, msg.clone())
+        assert pending.toast_n == notice + 1 && pending.toast.contains("while “Home” is opening.")
+        assert pending.doomed.is_empty() && pending.doomed_ids.is_empty()
+        assert pending.outbox.is_empty() && pending.acting == 0
+    }
+    let paths = selected(s)
+    let ids = selected_ids(s)
+    change(mut s, .Delete)
+    assert s.doomed == paths && s.doomed_ids == ids
+    request(mut s, Spot { path: "/demo" })
+    pick(mut s, 2, false, false)
+    s.outbox = []
+    change(mut s, .DeleteGo)
+    assert s.outbox.len() == 1 && s.outbox[0] is .Act { op: .Delete { paths: sent, ids: which } } && sent == paths && which == ids
+}
+
+test "a visit still allows copying, history and drops, and Esc is only offered when it cancels" {
+    let s = sample(2)
+    pick(mut s, 1, false, false)
+    change(mut s, .Up)
+    s.outbox = []
+    change(mut s, .Copy)
+    assert s.clip == ["/demo/Work/file 0.txt"]
+    change(mut s, .CopyPath)
+    assert s.outbox.len() == 1
+    s.outbox = []
+    s.undo = "Copy"
+    s.redo = "Rename"
+    change(mut s, .Undo)
+    change(mut s, .Redo)
+    assert s.outbox.len() == 2 && s.outbox[0] is .Act { op: .Undo } && s.outbox[1] is .Act { op: .Redo }
+    drop_files(mut s, ["/demo/other.txt"], true)
+    assert s.outbox[2] is .Act { op: .Transfer { dir, .. } } && dir == "/demo/Work"
+    change(mut s, .Slow(s.gen))
+    s.peek = true
+    change(mut s, .Duplicate)
+    assert !s.toast.contains("Esc")
+    change(mut s, .Escape)
+    assert !s.peek && leaving(s)
+    change(mut s, .Duplicate)
+    assert s.toast.contains("Press Esc")
+    change(mut s, .Escape)
+    assert !leaving(s) && s.path == "/demo/Work"
+}
+
+test "refreshing this listing or loading the other pane leaves file commands working" {
+    for other in [false, true] {
+        let s = if other { split_sample() } else { sample(2) }
+        pick(mut s, 1, false, false)
+        if other { s.other.loading = true } else { reload(mut s); change(mut s, .Slow(s.gen)) }
+        s.outbox = []
+        change(mut s, .Cut)
+        assert s.cut && s.clip == selected(s)
+        change(mut s, .Duplicate)
+        assert s.acting == 1 && s.outbox[0] is .Act { op: .Transfer { copy: true, .. } }
+    }
+}
+
+test "only a right-click that changes the selection cancels the pending child" {
+    for which in ["one", "several", "another", "empty"] {
+        let s = sample(3)
+        pick(mut s, 1, false, false)
+        if which == "several" { pick(mut s, 2, true, false) }
+        let before = selected(s)
+        change(mut s, .Up)
+        let row = if which == "another" { 3u64 } else if which == "empty" { UNKNOWN } else { 1u64 }
+        change(mut s, .Press { row, x: 300.0, y: 150.0, wx: 300.0, wy: 150.0, menu: true, clicks: 1, range: false, toggle: false })
+        assert s.menu && s.loading
+        let keep = which == "one" || which == "several"
+        if keep { assert selected(s) == before && s.want == ["Work"] }
+        else if which == "empty" { assert s.picks == 0 }
+        else { assert selected(s) == ["/demo/Work/file 2.txt"] }
+        change(mut s, .CloseMenu)
+        answer_with(mut s, "/demo", [Entry { name: "Work", folder: true, identity: "3:4" }], .None)
+        assert selected(s) == (if keep { ["/demo/Work"] } else { [] })
+    }
+}
+
+test "a delayed menu or palette choice still checks the target when a visit finishes first" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for tab in [false, true] {
+            for menu in [false, true] {
+                let s = sample(3)
+                pick(mut s, 1, false, false)
+                let on = new_lines()
+                defer release_lines(move on)
+                let _ = run_update(mut s, if tab { Msg.TabNew } else { Msg.Up }, on)
+                assert visiting(s)
+                let action = if menu {
+                    let _ = run_update(mut s, .Press { row: 1, x: 300.0, y: 150.0, wx: 300.0, wy: 150.0, menu: true, clicks: 1, range: false, toggle: false }, on)
+                    let id = for c in s.menu_rows { if c.msg is .Trash { break row_id(s, c) } } else { "" }
+                    assert !id.is_empty()
+                    Msg.MenuPick { name: move id, aim: s.menu_aim }
+                } else {
+                    let _ = run_update(mut s, .Finder, on)
+                    let _ = run_update(mut s, .Ask("Move to Trash"), on)
+                    click_on(s, "Move to Trash", 9)
+                }
+                if tab { answer_with(mut s, "/demo/Work", s.items.clone(), .None) }
+                else { answer_with(mut s, "/demo", [Entry { name: "Work", folder: true, identity: "3:4" }], .None) }
+                assert !visiting(s)
+                let _ = run_update(mut s, move action, on)
+                assert s.toast == "The selection changed just then, so nothing was done."
+                assert !s.finder && !s.menu && s.acting == 0 && on.work.len() == 0
+            }
+        }
+    }
+}
+
+test "a visit with a long folder name leaves room for the reason and the Escape hint" {
+    let s = sample(1)
+    pick(mut s, 1, false, false)
+    let path = "/demo/Long-folder-name-that-keeps-going-雪-final"
+    change(mut s, .Go(path.clone()))
+    change(mut s, .Slow(s.gen))
+    change(mut s, .Trash)
+    assert s.toast.starts_with("Can’t move anything to the Trash while “Long-folder-name…")
+    assert s.toast.ends_with("-final” is opening. Press Esc to stay here.")
+    assert s.going.path == path && s.loading && s.acting == 0
+}
+
+test "a refused change never runs after a failed visit or an Escape back to the original tab" {
+    for tab in [false, true] {
+        let s = sample(2)
+        pick(mut s, 1, false, false)
+        let original = selected(s)
+        change(mut s, if tab { Msg.GoTab("/demo/Away") } else { Msg.Go("/demo/Away") })
+        let gen = s.gen
+        change(mut s, .Slow(gen))
+        s.outbox = []
+        change(mut s, .Trash)
+        assert s.toast.ends_with("Press Esc to stay here.") && s.outbox.is_empty()
+        if tab {
+            change(mut s, .Escape)
+            assert s.tab == 0 && s.going.path == "/demo/Work"
+            hear(mut s, .Listed { gen, path: "/demo/Away", items: one_file("late"), ok: true, stamp: 2, locked: false, took: 1 })
+            answer_with(mut s, "/demo/Work", s.items.clone(), .None)
+        } else { answer_with(mut s, "/demo/Away", [], .Gone) }
+        assert s.path == "/demo/Work" && !s.loading && selected(s) == original && s.acting == 0
+        for job in s.outbox { assert !(job is .Act { .. }) }
+    }
+}

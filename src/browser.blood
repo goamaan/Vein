@@ -852,6 +852,43 @@ priv fn step_back(mut s: State) {
 /// Another folder is on its way and this one is still on screen.
 priv fn leaving(s: State) -> bool { s.loading && !s.path.is_empty() && s.going.path != s.path }
 
+/// During a visit the visible selection belongs to the previous listing.
+/// A tab can be opening the same path with a different selection.
+priv fn visiting(s: State) -> bool {
+    s.loading && !s.path.is_empty() && (!s.again || s.shown != s.tab || s.going.path != s.path)
+}
+
+/// Refuse a new change without disturbing the pending visit. Confirmations,
+/// committed names and explicit drops already carry their own targets.
+priv fn refuse_visit(mut s: State, msg: Msg) -> bool {
+    if !visiting(s) { return false }
+    let action = match msg {
+        .NewFolder => "make a folder"
+        .Paste(move_here) => if move_here { "move files" } else { "paste" }
+        .EmptyTrash => "empty the Trash"
+        .Trash => if under_trash(s) { "delete anything" } else { "move anything to the Trash" }
+        .Delete => "delete anything"
+        .PutBack => "put anything back"
+        .Cut => "cut"
+        .Duplicate => "duplicate"
+        .Compress => "compress"
+        .Rename | .Many => "rename"
+        .Tags => "change tags"
+        .EditPermissions => "change permissions"
+        _ => return false
+    }
+    if s.picks == 0 && !(msg is .NewFolder || msg is .Paste(_) || msg is .EmptyTrash) { return true }
+    let hint = s.slow && leaving(s) && !s.peek && !s.renaming && !s.menu && !overlay_open(s) && !(msg is .NewFolder)
+    // Leave room for the reason and Escape hint on a 480-point window.
+    let folder = display_name(title_of(s, s.going.path))
+    if folder.len() > 24 { folder = squeezed(folder, 24) }
+    let text = "Can’t $action while “$folder” is opening."
+    if hint { text.push(" Press Esc to stay here.") }
+    say(mut s, text, false, false)
+    s.refocus = true
+    true
+}
+
 /// Opens the folder an item is in, to select the item once it is there.
 priv fn open_around(mut s: State, path: str, afresh: bool) {
     let gen = s.gen
@@ -1404,6 +1441,7 @@ priv fn change(mut s: State, move msg: Msg) {
     if !keep_menu || msg is .Press { .. } { s.closing = false }
     // At launch there may be no folder yet, and so nowhere for these to happen.
     if s.path.is_empty() && (msg is .NewFolder || msg is .Paste(_) || msg is .TabNew || msg is .Up || msg is .Terminal || msg is .Reveal || msg is .CopyPath || msg is .CopyAs(_)) { return }
+    if refuse_visit(mut s, msg) { return }
     match move msg {
         .Go(path) => { s.finder = false; go(mut s, path) }
         .GoTab(path) => {
@@ -1510,7 +1548,9 @@ priv fn change(mut s: State, move msg: Msg) {
             if s.menu { s.menu = false; if !menu { return } }
             // Clicking away from a name being edited keeps the new name.
             if s.renaming { commit_edit(mut s) }
-            by_hand(mut s)
+            // Opening a menu over the current selection during a visit
+            // leaves the destination's pending selection alone.
+            if !menu || !visiting(s) || row >= s.rows.len() || !s.picked[s.rows[row]] { by_hand(mut s) }
             s.held = !menu
             s.held_x = x
             s.held_y = y
@@ -1631,9 +1671,6 @@ priv fn change(mut s: State, move msg: Msg) {
         .Open => { s.peek = false; open_picked(mut s) }
         .Rename => {
             if kept(mut s) { return }
-            // Another folder is on its way, so this list is about to go.
-            if leaving(s) && s.slow && s.picks > 0 { say(mut s, "Can’t rename while “${display_name(title_of(s, s.going.path))}” is opening. Press Esc to stay here.", false, false) }
-            if leaving(s) { return }
             if s.picks > 1 { change(mut s, .Many); return }
             if s.renaming || s.picks != 1 { return }
             // The name is behind Peek. The maps have none.
@@ -1679,8 +1716,6 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .Show(name) => { let path = std.path.join(s.path, name); reveal(mut s, path, .None) }
         .NewFolder => {
-            // It would be made in the folder on screen, which is about to go.
-            if leaving(s) && !under_trash(s) { say(mut s, "Can’t make a folder while “${display_name(title_of(s, s.going.path))}” is opening.", false, false); return }
             if !can_make_folder(s) {
                 if under_trash(s) { say(mut s, "Folders can’t be made in the Trash.", false, false) }
                 else if !s.path.is_empty() { say(mut s, "A folder can’t be made here, because this one can’t be opened.", false, false) }

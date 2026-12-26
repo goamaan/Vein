@@ -187,7 +187,7 @@ test "each situation offers what makes sense in it, and dims the rest" {
         ("Peek waiting for a picture", "ONLY 1 OF THE USUAL: Close Tab, Close Peek")
         ("inside something in the Trash", "Open, Open With…, Peek, Quick Look, $way")
         ("in a folder in the Trash", "Open, Open With…, Peek, Quick Look, $way")
-        ("a slow folder opening", "Open, Open With…, Peek, Quick Look, Duplicate, Compress, Add This Folder to Sidebar, Move to Trash, Back, Enclosing Folder")
+        ("a slow folder opening", "Open, Open With…, Peek, Quick Look, Add This Folder to Sidebar, Back, Enclosing Folder")
         // The first folder can be slow. The window can still be closed, and other places opened.
         ("starting up", "ONLY 9 OF THE USUAL: ")
         ("the other pane", "New Folder, Open, Open With…, $one, Add This Folder to Sidebar, Move to Trash, Enclosing Folder")

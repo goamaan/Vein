@@ -102,15 +102,11 @@ class GitHub:
 
 
 def green(host, sha):
-    path = f"actions/workflows/ci.yml/runs?branch=main&event=push&head_sha={sha}&per_page=100"
-    runs = host.api(path)["workflow_runs"]
-    require(runs, "missing main CI run")
-    latest = max(runs, key=lambda r: r["run_number"])
-    require(latest["event"] == "push" and latest["head_branch"] == "main" and
-            latest["head_sha"] == sha and latest["conclusion"] == "success", "main CI did not pass")
-    jobs = host.api(f"actions/runs/{latest['id']}/attempts/{latest['run_attempt']}/jobs")["jobs"]
-    require([j["conclusion"] for j in jobs if j["name"] == "check"] == ["success"],
-            "required check must succeed, not skip")
+    import release_ci
+    try:
+        release_ci.verify(sha, host.api)
+    except ValueError as error:
+        raise Refusal(str(error)) from error
 
 
 def clean_main(host):
@@ -118,7 +114,6 @@ def clean_main(host):
     sha = host.main()
     branch = host.api("branches/main")
     require(branch["protected"] is True and branch["commit"]["sha"] == sha, "main is unprotected or changed")
-    green(host, sha)
     return sha
 
 
@@ -205,8 +200,7 @@ def pinned(host, main, pr, v):
     require(sha and re.fullmatch("[0-9a-f]{40}", sha), "invalid merge commit")
     require(sha in git("rev-list", "--first-parent", main).splitlines(), "release commit is not on main")
     require(manifest(sha) == (v, manifest(sha + "^1")[1] + 1), "unexpected version or build number")
-    if sha != main:
-        green(host, sha)
+    green(host, sha)
     body = git("show", f"{sha}:releases/v{v}.md")
     require(body, "missing release notes")
     return sha, body

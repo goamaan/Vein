@@ -14,7 +14,7 @@ test "release rehearsal refuses changed bytes, wrong refs, skipped checks and mi
             ("tag", "remote tag"), ("open", "expected merged"), ("dirty", "dirty working tree"),
             ("asset", "draft bytes"), ("checksum", "checksum file"), ("replace", "verified release"),
             ("extra", "unexpected assets"), ("duplicate", "ambiguous release"), ("notes", "release metadata"),
-            ("cancelled", "main CI did not pass"), ("skipped", "required check"), ("missing", "missing main CI")
+            ("cancelled", "release CI did not pass"), ("skipped", "release-check must succeed"), ("missing", "missing release CI")
         ]
         for c in cases { cmd.args.push(c.0.clone()) }
         let result = std.sys.Process.run(cmd)?

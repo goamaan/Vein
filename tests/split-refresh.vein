@@ -1,0 +1,22 @@
+# A stalled refresh keeps its last list visible and accepts the first click.
+dir Workbench
+file Workbench/original.txt data
+settle
+key Home
+key \ c
+settle
+stall Workbench
+key r c
+frames 30
+expect other-refresh
+expect path .
+key Esc
+expect other-refresh
+down 894 131
+up 894 131
+expect path Workbench
+expect selected original.txt
+release Workbench
+settle
+expect selected original.txt
+expect file Workbench/original.txt data

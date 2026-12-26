@@ -50,7 +50,9 @@ class Local:
                         head=dict(ref="release/v0.1.0"), merge_commit_sha=self.release_sha)
         if path.startswith("actions/workflows/ci.yml/runs?"):
             sha = path.split("head_sha=")[1].split("&")[0]
-            run = dict(head_sha=sha, event="push", head_branch="main", id=1, run_number=1,
+            if sha != self.release_sha or "event=workflow_dispatch" not in path:
+                raise RuntimeError("Wrong release commit or event requested")
+            run = dict(head_sha=sha, event="workflow_dispatch", head_branch="main", status="completed", id=1, run_number=1,
                        run_attempt=2, conclusion="success")
             runs = [run]
             if self.fault == "cancelled":
@@ -59,7 +61,7 @@ class Local:
                 runs = []
             return dict(workflow_runs=runs)
         if path == "actions/runs/1/attempts/2/jobs":
-            return dict(jobs=[dict(name="check", conclusion="skipped" if self.fault == "skipped" else "success")])
+            return dict(jobs=[dict(name="release-check", head_sha=self.release_sha, conclusion="skipped" if self.fault == "skipped" else "success")])
         raise RuntimeError("Unexpected offline API call")
 
     def upload(self, release, path):

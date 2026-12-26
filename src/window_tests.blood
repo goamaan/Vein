@@ -960,3 +960,86 @@ test "Finder location shortcuts and Add to Sidebar reach the browser" {
         assert s.going.path == paths[i]
     }
 }
+
+priv fn contrast(a: ui.Color, b: ui.Color) -> f32 {
+    let x = 0.2126 * a.r + 0.7152 * a.g + 0.0722 * a.b + 0.05
+    let y = 0.2126 * b.r + 0.7152 * b.g + 0.0722 * b.b + 0.05
+    std.num.max(x, y) / std.num.min(x, y)
+}
+
+test "words can be read on the liquid and on arriving files, all the way through" {
+    // Canvases and moving screens are left out of the contrast check in the journeys.
+    // The edges are drawn with a faint red over them, and up to three can meet.
+    for color in LIQUID {
+        let seen = rgb(color)
+        for _ in 0..4 { assert contrast(seen, rgb(0xffffff)) >= 4.5; seen = mixed(seen, rgb(RED), 0.10) }
+    }
+    for i in 0..21u64 {
+        let glow = i.to_f32() / 20.0
+        assert contrast(glowing(glow), on_glow(0xdcc6c9, glow)) >= 4.5
+        for symbol in [RED, 0xd9cccd, FILE_CUT] { assert contrast(glowing(glow), on_glow(symbol, glow)) >= 3.0 }
+    }
+}
+
+/// As the screen blends it, in linear light.
+priv fn mixed(a: ui.Color, b: ui.Color, k: f32) -> ui.Color { ui.Color { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k, a: 1.0 } }
+priv fn under(c: u32) -> ui.Color { mixed(rgb(c), rgb(RED), BAND) }
+
+test "cut files are dimmer than the rest, selected or not" {
+    for bg in [CANVAS, PICKED] {
+        let cut = contrast(rgb(bg), rgb(FILE_CUT))
+        assert cut >= 3.0 && contrast(under(bg), under(FILE_CUT)) >= 3.0
+        for other in [FILE, 0xd9cccd] { assert contrast(rgb(bg), rgb(other)) > cut * 1.25 }
+    }
+}
+
+test "files cut in one pane are dimmed when they are in the other" {
+    let s = sample(2)
+    s.other.items = s.items.clone()
+    s.other.rows = s.rows.clone()
+    s.cut = true
+    let _ = s.cut_ids.insert(s.items[2].identity.clone())
+    for on in [false, true] {
+        s.other.picked = [on, on, on]
+        let bg = rgb(if on { 0x332e30 } else { CANVAS })
+        let (mark, name, size) = quiet_inks(s, 1)
+        let (cut_mark, cut_name, _) = quiet_inks(s, 2)
+        assert contrast(bg, rgb(cut_mark)) >= 3.0 && contrast(bg, rgb(cut_name)) >= 4.5 && contrast(bg, rgb(size)) >= 4.5
+        assert contrast(bg, rgb(mark)) > contrast(bg, rgb(cut_mark)) * 1.2 && contrast(bg, rgb(name)) > contrast(bg, rgb(cut_name)) * 1.25
+    }
+    // A cut folder loses its red instead.
+    let _ = s.cut_ids.insert(s.items[0].identity.clone())
+    assert quiet_inks(s, 0).0 == FILE_CUT
+}
+
+test "names and symbols can be read through the selection box" {
+    // The toolkit's contrast check doesn't count what is drawn on top.
+    for bg in [CANVAS, PICKED] {
+        for text in [FAINT, 0xdcc6c9, 0xffffff] { if bg == CANVAS || text != FAINT { assert contrast(under(bg), under(text)) >= 4.5 } }
+        assert contrast(under(bg), under(RED)) >= 3.0
+    }
+}
+
+test "Open With icon work is bounded, follows the filter and leaves closed pickers idle" {
+    let s = sample(1)
+    pick(mut s, 1, false, false)
+    choose_app(mut s)
+    let paths: Vec<str> = []
+    for i in 0..100u64 { paths.push("/demo/Editor $i.app") }
+    hear(mut s, .Handlers { serial: s.picker.serial, apps: Applications { paths } })
+    s.outbox = []
+    want_pictures(mut s)
+    want_pictures(mut s)
+    assert s.outbox.len() == 6 && s.asked.len() == 6
+    assert s.outbox[0] is .Thumb { key, path, side: 64 } && key == "A:/demo/Editor 0.app" && path == "/demo/Editor 0.app"
+    s.asked = Set.new()
+    s.outbox = []
+    change(mut s, .Ask("Editor 99"))
+    want_pictures(mut s)
+    assert s.outbox.len() == 1 && s.outbox[0] is .Thumb { path, .. } && path == "/demo/Editor 99.app"
+    change(mut s, .Escape)
+    s.outbox = []
+    s.asked = Set.new()
+    want_pictures(mut s)
+    assert s.outbox.is_empty()
+}

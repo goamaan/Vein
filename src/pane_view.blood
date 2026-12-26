@@ -1,0 +1,169 @@
+namespace vein
+
+priv fn pane_title(s: State, path: str) -> str {
+    let name = title_of(s, path)
+    if s.path != s.other.path && title_of(s, s.path) == title_of(s, s.other.path) { return display_name(short_path(s, path)) }
+    display_name(name)
+}
+
+priv fn pane_header(s: State, mut v: ui.View<Msg>, width: f32, active: bool) {
+    let path = if active { s.path.clone() } else { s.other.path.clone() }
+    let query = if active { s.query.clone() } else { s.other.query.clone() }
+    let loading = !active && s.other.slow && !opening_other(s)
+    let font = ui.Font.sized(BODY, ui.FACE_MEDIUM)
+    let text = pane_title(s, path)
+    if !query.is_empty() { text.push("  ·  ${display_name(query)}") }
+    let style = v.style(ui.Style { bg: .Some(rgb(if active { CANVAS } else { SIDE })), hover_bg: if active { .None } else { .Some(rgb(RAISED)) } })
+    v.row("pane-title", ui.Box { h: .Fixed(HEAD - 2.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(14.0, 0.0), style }) { mut v =>
+        symbol(mut v, "folder", if query.is_empty() { "folder.fill" } else { "magnifyingglass" }, 13.0, if active { RED_TEXT } else { SOFT })
+        let suffix = if loading { "Loading…" } else if active || opening_other(s) { "" } else { "Tab" }
+        v.text_box("title", fit(mut v, text, width - 64.0 - v.measure_text(suffix, font), font), .Fill, .Fixed(18.0), ink(mut v, if active { INK } else { SOFT }, BODY, ui.FACE_MEDIUM))
+        if !suffix.is_empty() { v.text("switch", suffix, ink(mut v, SOFT, CAPTION, ui.FACE_MEDIUM)) }
+    }
+    if !active { v.on_click(.SwitchPane) }
+    v.describe(0, if active { display_name(path) } else { "Switch pane · ${display_name(path)}" })
+    v.rect("accent", ui.Box { h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(rgb(if active { RED } else { LINE })) }) })
+}
+
+/// The symbol, name and size of a file in the inactive pane. Quieter than in the active one, and dimmer again once cut. A cut folder loses its red.
+priv fn quiet_inks(s: State, i: u64) -> (u32, u32, u32) {
+    let e = s.other.items[i]
+    let on = s.other.picked[i]
+    let cut = s.cut && s.cut_ids.contains(e.identity)
+    let symbol: u32 = if cut { FILE_CUT } else if !e.folder { FILE } else if on { 0xc65c6c } else { 0xb04a59 }
+    let name: u32 = if cut { if on { SOFT } else { FAINT } } else if on { INK } else { 0xc7c0c1 }
+    (symbol, name, if on { SOFT } else { FAINT })
+}
+
+/// Only the visible rows of the inactive pane. Scrolling never changes focus.
+priv fn inactive(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
+    let n = s.other.rows.len()
+    let most = std.num.max(n.to_f32() * ROW + 8.0 - page, 0.0)
+    let top = std.num.clamp(s.other.top, 0.0, most)
+    let first = std.num.min((top / ROW).to_u64(), n)
+    let end = std.num.min(first + (page / ROW).to_u64() + 2, n)
+    let target = s.dropping && s.over == s.other.path
+    v.col("other", ui.Box { w: .Fixed(width), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(0x131112)), clip_children: true }) }) { mut v =>
+        pane_header(s, mut v, width, false)
+        v.row("headings", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 8.0, pad: ui.Insets { left: 44.0, right: 16.0 } }) { mut v =>
+            for key in ["Name", "Size"] {
+                if key == "Size" && width < 420.0 { continue }
+                let size = key == "Size"
+                v.row(key, ui.Box { w: if size { .Fixed(SIZE_W) } else { .Fill }, h: .Fixed(22.0), align: .Center, gap: 4.0, justify: if size { .End } else { .Start } }) { mut v =>
+                    v.text("title", key, ink(mut v, FAINT, CAPTION, ui.FACE_MEDIUM))
+                    if s.other.sort == key { v.system_symbol("way", if s.other.down { "chevron.down" } else { "chevron.up" }, 10.0, 8.0, 2, .Color { color: rgb(SOFT) }) }
+                }
+                v.on_click(.OtherSort(key.clone()))
+            }
+        }
+        v.stack("contents", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, border: if target { .Some(rgb(RED)) } else { .None }, border_w: if target { 1.0 } else { 0.0 } }) }) { mut v =>
+            if s.other.slow && opening_other(s) {
+                v.col("waiting", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+                    let name = fit(mut v, pane_title(s, s.other.path), width - 112.0, ui.Font.sized(BODY, ui.FACE_REGULAR))
+                    v.text("message", "Opening “$name”…", ink(mut v, SOFT, BODY, ui.FACE_REGULAR))
+                    button(mut v, "cancel", "Cancel", false, true, .CancelOther)
+                }
+                return
+            }
+            if s.other.failed || n == 0 {
+                v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+                    if s.other.failed {
+                        let name = fit(mut v, pane_title(s, s.other.path), width - 132.0, ui.Font.sized(BODY, ui.FACE_MEDIUM))
+                        v.text("issue", if s.other.still { "Still can’t open “$name”" } else { "Vein can’t open “$name”" }, ink(mut v, INK, BODY, ui.FACE_MEDIUM))
+                        let why = match s.other.unread {
+                            .Private => "macOS hasn’t given Vein access."
+                            .Denied => "Your account doesn’t have permission."
+                            .Gone => "The folder may have moved or its disk disconnected."
+                            _ => "Check that the disk is connected."
+                        }
+                        v.text_box("why", why, .Fixed(width - 32.0), .Hug, v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(rgb(SOFT)), text_align: .Some(.Center) }))
+                        v.row("ways", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
+                            let private = s.other.unread is .Private
+                            button(mut v, "retry", "Try Again", !private, !s.other.loading, .RetryOther)
+                            if private { button(mut v, "allow", if width < 330.0 { "Allow…" } else { "Open Privacy & Security" }, true, true, .OtherPrivacy) }
+                        }
+                    } else if !opening_other(s) {
+                        v.text("title", if !s.other.query.is_empty() { "No matches" } else { "Empty folder" }, ink(mut v, SOFT, BODY, ui.FACE_MEDIUM))
+                    }
+                }
+                if s.other.failed && !s.other.loading { v.on_click(.SwitchPane) }
+                return
+            }
+            let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * ROW - top, sticky: .None, count: n }
+            let font = ui.Font.sized(BODY, ui.FACE_REGULAR)
+            let plain = v.style(ui.Style { hover_bg: .Some(rgb(HOVER)), radius: 5.0 })
+            let selected = v.style(ui.Style { bg: .Some(rgb(0x332e30)), radius: 5.0 })
+            v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
+                for r in first..end {
+                    let i = s.other.rows[r]
+                    let e = s.other.items[i]
+                    let (mark, name, size) = quiet_inks(s, i)
+                    v.row_ix(r, ui.Box { h: .Fixed(ROW), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                        v.row("cell", ui.Box { h: .Fixed(ROW), align: .Center, pad: ui.Insets.xy(8.0, 0.0), gap: 8.0, style: if s.other.picked[i] { selected } else { plain } }) { mut v =>
+                            symbol(mut v, "icon", icon_of(e.kind), 14.0, mark)
+                            let sizes = width >= 420.0
+                            let room = width - (if sizes { 154.0 } else { 68.0 })
+                            v.text_box("name", fit(mut v, display_name(e.name), room, font), .Fill, .Fixed(17.0), ink(mut v, name, BODY, ui.FACE_REGULAR))
+                            if sizes { v.text_box("size", if e.bytes == UNKNOWN { "—" } else { size_text(e.bytes) }, .Fixed(SIZE_W), .Fixed(16.0), v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(rgb(size)), text_align: .Some(.Right) })) }
+                        }
+                    }
+                }
+            }
+        }
+        v.on_input() { move e =>
+            match e.kind {
+                .Wheel { dy, .. } => .Send(.OtherWheel { dy, height: page })
+                .Down { button, .. } => {
+                    if s.other.failed || opening_other(s) { return .Pass }
+                    let row = ((e.y + top) / ROW).to_u64()
+                    .Send(.OtherPress { row, toggle: e.mods.cmd, range: e.mods.shift, menu: button is .Right || e.mods.ctrl, x: e.x + e.rect.x, y: e.y + e.rect.y })
+                }
+                .Move => if s.dropping && !s.other.loading && !s.other.failed && !target { .Send(.Over(s.other.path.clone())) } else { .Pass }
+                .Leave => if target { .Send(.Outside) } else { .Pass }
+                _ => .Pass
+            }
+        }
+    }
+}
+
+priv fn across_button(mut v: ui.View<Msg>, copy: bool, ready: bool, destination: str) {
+    let action = if copy { "Copy" } else { "Move" }
+    let style = v.style(ui.Style {
+        radius: 6.0, opacity: if ready { 1.0 } else { 0.62 }, bg: .Some(rgb(RAISED))
+        hover_bg: if ready { .Some(rgb(0x342c2d)) } else { .None }
+    })
+    v.row(action, ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
+        v.text("action", "$action to $destination", ink(mut v, INK, DETAIL, ui.FACE_MEDIUM))
+        v.text("key", if copy { "F5" } else { "F6" }, ink(mut v, SOFT, CAPTION, ui.FACE_REGULAR))
+    }
+    if ready { v.on_click(.Across(copy)); v.describe(0, "$action to $destination") }
+}
+
+priv fn split_footer(s: State, mut v: ui.View<Msg>, width: f32) {
+    rule(mut v, "above-status")
+    let ready = can_send_across(s)
+    let same = s.path == s.other.path
+    let room = if width >= 640.0 { (width - 470.0) / 2.0 } else { (width - 260.0) / 2.0 }
+    let destination = fit(mut v, pane_title(s, s.other.path), std.num.min(room, 200.0), ui.Font.sized(DETAIL, ui.FACE_MEDIUM))
+    let count = if s.picks == 0 { count_of(s.rows.len()) } else { "${grouped(s.picks)} selected" }
+    let hint = if !(s.unread is .None) { unread_status(s.unread) } else if s.other.failed { "Other folder unavailable" } else if same { "Open a different folder" } else if s.seeking { "Searching…" } else { count.clone() }
+    v.row("status", ui.Box { h: .Fixed(FOOT), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        if width >= 640.0 { v.text("count", hint, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR)) }
+        v.space()
+        across_button(mut v, true, ready, destination)
+        across_button(mut v, false, ready, destination)
+    }
+}
+
+priv fn split_button(s: State, mut v: ui.View<Msg>) {
+    if !split(s) { tool(mut v, "Split View", "rectangle.split.2x1", true, .Split); return }
+    v.row("Close Split View", ui.Box { w: .Fixed(28.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, bg: .Some(rgb(0x383132)) }) }) { mut v =>
+        symbol(mut v, "icon", "rectangle.split.2x1", 13.0, INK)
+    }
+    v.on_click(.Split)
+    v.describe(0, "Close Split View")
+}
+
+priv fn divider(mut v: ui.View<Msg>) {
+    v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(LINE)) }) })
+}

@@ -24,10 +24,11 @@ key Enter
 settle
 expect shows Tags for notes.txt
 expect shows Find or create a tag
-expect shows Return adds or removes the tag
+expect shows Return closes Tags
 type Design
 settle
 expect shows Add “Design”
+expect shows Return adds the tag
 expect shows New tag
 key Esc
 settle

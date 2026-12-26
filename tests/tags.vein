@@ -50,6 +50,11 @@ settle
 expect shows Blue
 expect shows Blueberry
 expect shows ✓
+expect shows Return adds the tag
+key Down
+settle
+expect shows Return removes the tag
+key Up
 key Enter
 settle
 key f c

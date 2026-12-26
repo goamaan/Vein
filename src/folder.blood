@@ -28,6 +28,8 @@ priv shareable extern service Darwin {
     fn listxattr(path: std.ffi.CStr, mut into: [u8], options: i32) -> i64 fails { std.os.Errno } = "listxattr"
     fn getxattr(path: std.ffi.CStr, name: std.ffi.CStr, mut into: [u8], at: u32, options: i32) -> i64 fails { std.os.Errno } = "getxattr"
     fn rmdir(path: std.ffi.CStr) -> i32 fails { std.os.Errno } = "rmdir"
+    fn open_only(path: std.ffi.CStr, flags: i32) -> i32 fails { std.os.Errno } = "open"
+    fn close_only(fd: i32) -> i32 = "close"
     fn opendir(path: std.ffi.CStr) -> u64 = "opendir"
     fn dirfd(dir: u64) -> i32 = "dirfd"
     fn closedir(dir: u64) -> i32 = "closedir"
@@ -211,6 +213,38 @@ priv fn scan_fast(dir: str, hidden: bool) -> Vec<Entry> needs { Darwin, std.sys.
     scan(dir, hidden)?
 }
 
+/// Why a folder could not be listed.
+@derive(Copy)
+priv enum Unread {
+    None
+    /// Nothing is there, or it isn't a folder.
+    Gone
+    /// macOS keeps it from Vein until Vein is allowed in Privacy & Security.
+    Private
+    /// The account itself may not look inside.
+    Denied
+    /// The disk or server failed.
+    Broken
+}
+
+/// macOS refuses protected folders with "not permitted" and ordinary ones with "access denied". The standard
+/// library reports both the same way, so the folder is opened once more to tell them apart.
+priv fn why_unread(path: str, e: std.sys.IoError) -> Unread needs { Darwin } {
+    match e.kind {
+        .NotFound | .NotDir => .Gone
+        .Denied => provide { std.mem.Arena } {
+            let .Ok(p) = try std.ffi.CStr.from_str(path) else { return .Denied }
+            // Read only, folders only, without waiting, and closed again if another program starts.
+            match try Darwin.open_only(p, 0x1100004) {
+                .Ok(fd) => { let _ = Darwin.close_only(fd); .Broken }
+                .Err(no) => refusal(no.code)
+            }
+        }
+        _ => .Broken
+    }
+}
+priv fn refusal(errno: i32) -> Unread { if errno == 1 { .Private } else if errno == 2 || errno == 20 { .Gone } else { .Denied } }
+
 /// Adds up a folder without following links or leaving its disk. None when it was cancelled.
 priv fn folder_bytes(root: str, going: || -> bool) -> Option<u64> needs { Darwin } {
     let stack: Vec<str> = [root.clone()]
@@ -362,9 +396,20 @@ priv fn seek_filtered(root: str, f: Filter, hidden: bool, home: str, going: || -
 /// One part of a folder in the Veins view: its largest contents, two levels down.
 priv struct Twig { name: str, bytes: u64 = 0, count: u64 = 0, folder: bool = false, kids: Vec<Twig> = [] }
 
-priv fn keep_largest(mut kids: Vec<Twig>, most: u64) {
-    kids.sort_by(|a, b| b.bytes.cmp(a.bytes).then(std.text.cmp(a.name, b.name)))
-    while kids.len() > most { let _ = try kids.pop() }
+/// The visible branches fit in six slots. Keep those in order as the
+/// scan runs instead of repeatedly sorting and discarding large batches.
+priv fn offer_twig(mut kids: Vec<Twig>, move kid: Twig) {
+    let at = kids.len()
+    while at > 0 {
+        let prev = kids[at - 1]
+        if prev.bytes > kid.bytes || (prev.bytes == kid.bytes && !(std.text.cmp(kid.name, prev.name) is .Less)) { break }
+        at -= 1
+    }
+    if at == TWIGS { return }
+    if kids.len() == TWIGS { let _ = try kids.pop() }
+    kids.push(move kid)
+    let i = kids.len() - 1
+    while i > at { kids.swap(i, i - 1); i -= 1 }
 }
 
 /// Adds up one folder with its largest contents, `deep` levels down. The gauges hear about
@@ -399,9 +444,7 @@ priv fn grow_twig(path: str, name: str, deep: u64, disk: u32, meter: u64, gen: u
             if raw.object == 2 { below.push(raw.name.clone()) }
             else {
                 twig.bytes += raw.bytes
-                twig.kids.push(Twig { name: raw.name.clone(), bytes: raw.bytes })
-                // A folder of a million files needs only its largest few.
-                if twig.kids.len() > 256 { keep_largest(mut twig.kids, TWIGS) }
+                offer_twig(mut twig.kids, Twig { name: raw.name.clone(), bytes: raw.bytes })
             }
         }
     }
@@ -410,10 +453,8 @@ priv fn grow_twig(path: str, name: str, deep: u64, disk: u32, meter: u64, gen: u
         let .Some(kid) = grow_twig(std.path.join(path, b), b, deep - 1, on, meter, gen) else { return .None }
         twig.bytes += kid.bytes
         twig.count += kid.count
-        twig.kids.push(move kid)
-        if twig.kids.len() > 256 { keep_largest(mut twig.kids, TWIGS) }
+        offer_twig(mut twig.kids, move kid)
     }
-    keep_largest(mut twig.kids, TWIGS)
     .Some(move twig)
 }
 priv const TWIGS: u64 = 6

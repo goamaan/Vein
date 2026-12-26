@@ -14,3 +14,12 @@ expect selected copy.txt
 expect file Archive/copy.txt identical
 expect file report.txt identical
 expect file separate.txt different
+key k c
+type Show Duplicates
+key Enter
+settle
+key Down
+key Enter
+settle
+expect path .
+expect selected report.txt

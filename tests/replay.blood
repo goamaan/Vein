@@ -13,7 +13,7 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
                 assert here == s.home || here.starts_with("${s.home}/")
                 if here == stall { assert on.read.try_send(job.clone()).is_ok(); continue }
                 if here == refuse {
-                    assert on.replies.try_send(.Listed { gen, other, path: here.clone(), items: [], ok: false, stamp: 0, locked: false, took: 0 }).is_ok()
+                    assert on.replies.try_send(.Listed { gen, other, path: here.clone(), items: [], ok: false, stamp: 0, locked: false, took: 0, why: .Private }).is_ok()
                     continue
                 }
             }
@@ -36,7 +36,7 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
         let .Ok(job) = on.index.try_recv() else { break }
         if job is .Duplicates { serial, folder, home, hidden } {
             assert folder.starts_with("${s.home}/") && home == s.home
-            let result = duplicate_files(folder, home, hidden, on.index)
+            let result = duplicate_files(folder, home, hidden, on.index, on.replies, serial)
             assert on.replies.try_send(.Indexed { serial, paths: result.paths.clone(), groups: result.groups.clone(), note: result.note.clone() }).is_ok()
         }
         if job is .Index { serial, folder, query, .. } && !query.is_empty() {
@@ -161,6 +161,18 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "selected" => assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == p[2]
                 "loading" => assert s.loading
                 "error" => assert s.toast_bad
+                "refused" => assert s.unread is .Private && s.rows.is_empty() && s.still == (p.len() > 2)
+                "opening" => assert s.slow
+                "other-opening" => assert split(s) && s.other.slow && s.other.loading
+                "other-refresh" => {
+                    let contents = browser_id().child("body").child("other").child("contents")
+                    assert s.other.slow && s.other.loading && scene.rect_of(contents.child("rows")).is_some()
+                    assert scene.rect_of(contents.child("waiting")).is_none()
+                }
+                "other-refused" => assert split(s) && s.other.failed && s.other.unread is .Private && !can_send_across(s)
+                "single" => assert !split(s)
+                "says" => assert s.toast == line[12..]
+                "quit" => assert scene.quit
                 "rows" => assert "${s.rows.len()}" == p[2]
                 "peek" => assert s.peek && s.page_lines[0] == p[2]
                 "clash" => assert !s.tangles.is_empty()

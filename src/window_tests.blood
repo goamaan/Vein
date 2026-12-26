@@ -59,10 +59,10 @@ test "the old folder stays until the new one arrives, and a late reply is ignore
     assert s.path == "/demo/Work" && s.forward.len() == 1
 }
 
-test "a folder that can't be opened leaves you where you were" {
+test "a folder that isn't there leaves you where you were" {
     let s = sample(3)
     change(mut s, .Go("/demo/Locked"))
-    hear(mut s, .Listed { gen: s.gen, path: "/demo/Locked", items: [], ok: false, stamp: 0, locked: false, took: 1 })
+    hear(mut s, .Listed { gen: s.gen, path: "/demo/Locked", items: [], ok: false, stamp: 0, locked: false, took: 1, why: .Gone })
     assert s.path == "/demo/Work" && s.rows.len() == 4 && s.toast_bad && s.back.is_empty()
 }
 
@@ -440,6 +440,7 @@ test "an earlier change finishing never swaps what a menu or the rename window a
     arrive(mut s, "/demo/Work", move items, 4)
     s.outbox = []
     change(mut s, .ManyGo)
+    assert s.saving == 1
     assert s.outbox[0] is .Act { op: .RenameMany { paths, ids, names } } && paths == ["/demo/Work/file 0.txt", "/demo/Work/file 1.txt"] && ids == ["1:2", "1:3"] && names == ["trip 0.txt", "trip 1.txt"]
 }
 
@@ -732,6 +733,7 @@ test "leaving a folder that is being counted never leaves the count running" {
     t.sizing = true
     t.growing = 1
     t.gen = 5
+    t.went = true
     hear(mut t, .Listed { gen: 5, path: "/demo/gone", items: [], ok: false, stamp: 0, locked: false, took: 0 })
     assert t.growing == 20 && t.outbox.len() == 20
 }
@@ -981,6 +983,24 @@ test "Open With icon work is bounded, follows the filter and leaves closed picke
     s.asked = Set.new()
     want_pictures(mut s)
     assert s.outbox.is_empty()
+}
+
+test "the six largest Veins children keep earlier names on equal sizes" {
+    let kids: Vec<Twig> = []
+    for name in ["j","i","h","a","b","g","f","d","c","e"] {
+        offer_twig(mut kids, Twig { name: name.clone(), bytes: 4 })
+    }
+    offer_twig(mut kids, Twig { name: "folder", bytes: 6, kids: [Twig { name: "nested" }] })
+    assert kids.len() == 6 && kids[0].name == "folder" && kids[0].kids[0].name == "nested"
+    assert kids[1].name == "a" && kids[5].name == "e"
+}
+
+test "palette keeps the first nine equally ranked commands in stable order" {
+    let s = sample(3)
+    let items = commands(s)
+    let shown = suggestions(s)
+    assert shown.len() == 9
+    for i in 0..shown.len() { assert shown[i].title == items[i].title }
 }
 
 test "batch rename adds both ends and numbers without truncating names or extensions" {

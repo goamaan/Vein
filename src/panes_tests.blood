@@ -49,8 +49,9 @@ test "split refuses unready targets and ignores old inactive replies" {
     change(mut s, .Split)
     hear(mut s, .Listed { gen: serial, path: "/stale", directory: "1:2", items: [], ok: true, stamp: 1, locked: false, took: 1, other: true })
     assert s.other.loading && s.other.path != "/stale"
+    say(mut s, "Copied 1 item", false, true)
     hear(mut s, .Listed { gen: s.other_gen, path: "/gone", items: [], ok: false, stamp: 1, locked: false, took: 1, other: true })
-    assert s.other.failed && !can_send_across(s)
+    assert s.other.failed && !can_send_across(s) && s.toast_undo && s.toast == "Copied 1 item"
 }
 
 test "split transfer keeps its destination through conflicts and refuses a replacement folder" {
@@ -238,4 +239,129 @@ test "split Tab during refresh immediately redirects subsequent commands" {
     s.peek = true
     change(mut s, .View("Grid"))
     assert split(s) && s.view == "List"
+}
+
+test "split reads a stalled path once across both panes and drops late replies after Cancel" {
+    let s = sample(2)
+    pick(mut s, 0, false, false)
+    change(mut s, .Split)
+    let first = s.other_gen
+    change(mut s, .OtherLoading(first))
+    let cancel = browser_id().child("body").child("other").child("contents").child("waiting").child("cancel")
+    activate(mut s, cancel)
+    assert !split(s) && s.waiting.len() == 1
+    change(mut s, .Go("/demo/Work/Archive"))
+    assert s.adopted == first && s.waiting.len() == 1
+    hear(mut s, .Listed { gen: first, other: true, path: "/demo/Work/Archive", items: [], ok: false, stamp: 0, locked: false, took: 0, why: .Gone })
+    assert s.loading && s.waiting.len() == 1 && s.adopted == 0
+    answer_with(mut s, "/demo/Work/Archive", one_file("fresh"), .None)
+    assert s.path == "/demo/Work/Archive" && s.items[0].name == "fresh" && !split(s) && s.waiting.is_empty()
+}
+
+test "split isolates refused, missing and working folders across Tab and retry" {
+    let s = split_sample()
+    change(mut s, .SwitchPane)
+    change(mut s, .Go("/demo/Denied"))
+    answer_with(mut s, "/demo/Denied", [], .Private)
+    assert s.unread is .Private && s.right && s.rows.is_empty()
+    change(mut s, .SwitchPane)
+    assert s.unread is .None && !s.right && s.other.unread is .Private && s.other.failed
+    change(mut s, .RetryOther)
+    let gen = s.other_gen
+    hear(mut s, .Listed { gen, other: true, path: "/demo/Denied", items: [], ok: false, stamp: 0, locked: false, took: 0, why: .Gone })
+    assert s.other.unread is .Gone && s.other.failed && s.path == "/demo/Work"
+    assert !can_send_across(s)
+    change(mut s, .RetryOther)
+    hear(mut s, .Listed { gen: s.other_gen, other: true, path: "/demo/Denied", directory: "1:98", items: one_file("available"), ok: true, stamp: 2, locked: false, took: 1 })
+    change(mut s, .SwitchPane)
+    assert s.right && s.path == "/demo/Denied" && s.unread is .None && s.items[0].name == "available"
+}
+
+test "split keeps the tab on screen while another visit is cancelled" {
+    let s = split_sample()
+    s.tabs = [Tab { here: spot(s) }]
+    change(mut s, .SwitchPane)
+    change(mut s, .GoTab("/demo/Far"))
+    change(mut s, .Slow(s.gen))
+    assert s.shown == 0 && s.tab == 1 && leaving(s)
+    change(mut s, .Escape)
+    assert s.tab == 0 && s.path == "/demo/Work/Archive"
+    change(mut s, .SwitchPane)
+    assert s.path == "/demo/Work" && s.shown == 0 && s.tabs.len() == 1 && s.other.tabs.len() == 2
+}
+
+test "split cancelled retry leaves refused tabs reachable and ignores its late answer" {
+    let s = split_sample()
+    change(mut s, .SwitchPane)
+    change(mut s, .GoTab("/demo/Denied"))
+    answer_with(mut s, "/demo/Denied", [], .Private)
+    assert s.unread is .Private && s.tab == 1 && s.shown == 1
+    change(mut s, .SwitchPane)
+    assert s.other.failed && s.other.tabs.len() == 2
+    change(mut s, .RetryOther)
+    let retry = s.other_gen
+    change(mut s, .OtherLoading(retry))
+    change(mut s, .Escape)
+    assert split(s) && !s.other.loading && s.other.failed && s.other.tabs.len() == 2
+    hear(mut s, .Listed { gen: retry, other: true, path: "/demo/Denied", directory: "1:77", items: one_file("late"), ok: true, stamp: 2, locked: false, took: 1 })
+    change(mut s, .SwitchPane)
+    assert s.right && s.unread is .Private && s.rows.is_empty() && s.tab == 1
+    change(mut s, .TabPick(0))
+    assert s.going.path == "/demo/Work/Archive"
+    answer_with(mut s, "/demo/Work/Archive", one_file("ok"), .None)
+    assert s.unread is .None && s.shown == 0 && s.rows.len() == 1
+}
+
+test "split slow refresh retains visible rows and an empty folder stays identifiable" {
+    let s = split_sample()
+    change(mut s, .Refresh)
+    change(mut s, .OtherLoading(s.other_gen))
+    let scene = drawn(s, 1120.0, 720.0)
+    let text = words(scene)
+    assert text.contains("note 0") && text.contains("Loading…") && !text.contains("Cancel")
+    change(mut s, .Escape)
+    assert s.other.loading && s.other.slow
+    s.other.rows = []
+    s.other.items = []
+    s.other.picked = []
+    assert words(drawn(s, 1120.0, 720.0)).contains("Empty folder")
+}
+
+test "split refused pane has separate open, retry and privacy actions" {
+    let s = split_sample()
+    let target = "/demo/Documents/Project"
+    s.other.path = target.clone()
+    refresh_other(mut s)
+    hear(mut s, .Listed { gen: s.other_gen, other: true, path: target.clone(), items: [], ok: false, stamp: 0, locked: false, took: 1, why: .Private })
+    let empty = browser_id().child("body").child("other").child("contents").child("empty")
+    let ways = empty.child("ways")
+    let compact = drawn(s, 480.0, 320.0)
+    assert words(compact).contains("Allow…")
+    let .Some(button) = compact.rect_of(ways.child("allow")) else { assert false; return }
+    assert button.x >= 240.0 && button.x + button.w <= 480.0 && button.y + button.h <= 288.0
+    let scene = drawn(s, 1120.0, 720.0)
+    assert words(scene).contains("Open Privacy & Security")
+    let .Some(allow) = scene.rect_of(ways.child("allow")) else { assert false; return }
+    s.outbox = []
+    pane_input(mut s, mut scene, .Down { x: allow.x + 5.0, y: allow.y + 5.0 })
+    pane_input(mut s, mut scene, .Up { x: allow.x + 5.0, y: allow.y + 5.0 })
+    assert !s.right && !s.other.loading && s.outbox.len() == 1
+    assert s.outbox[0] is .Launch { paths, .. } && paths[0].ends_with("?Privacy_FilesAndFolders")
+    s.outbox = []
+    s.other.path = "/demo/Library/Mail"
+    activate(mut s, ways.child("allow"))
+    assert s.outbox[0] is .Launch { paths, .. } && paths[0].ends_with("?Privacy_AllFiles")
+    s.other.path = target.clone()
+    let .Some(body) = scene.rect_of(empty) else { assert false; return }
+    pane_input(mut s, mut scene, .Down { x: body.x + 16.0, y: body.y + 14.0 })
+    pane_input(mut s, mut scene, .Up { x: body.x + 16.0, y: body.y + 14.0 })
+    assert s.right && s.unread is .Private && s.path == target && s.rows.is_empty()
+    let refused = words(drawn(s, 1120.0, 720.0))
+    assert refused.contains("Can’t be opened") && !refused.contains("0 items")
+    s.unread = .Gone
+    assert words(drawn(s, 1120.0, 720.0)).contains("Not found")
+    s.unread = .Private
+    change(mut s, .SwitchPane)
+    activate(mut s, ways.child("retry"))
+    assert !s.right && s.other.loading
 }

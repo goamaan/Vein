@@ -126,3 +126,20 @@ test "unfinished search filters preserve matching rows without an error" {
         assert preset
     }
 }
+
+test "a complete filter fits with Clear and, on wide fields, Save Search" {
+    let s = sample(3)
+    s.query = "kind:pdf"
+    for points in 480..1000u64 { for rail in [false, true] {
+        s.rail = rail
+        let scene = drawn(s, points.to_f32(), 420.0)
+        let search = browser_id().child("tools").child("search")
+        let .Some(box) = scene.rect_of(search) else { assert false; return }
+        let .Some(clear) = scene.rect_of(search.child("Clear search")) else { assert false; return }
+        let .Some(field) = scene.rect_of(search.child("filter")) else { assert false; return }
+        assert field.w > 0.0 && field.x + field.w <= clear.x && clear.x + clear.w <= box.x + box.w
+        if scene.rect_of(search.child("Save Search")) is .Some(save) {
+            assert box.w >= 220.0 && save.x >= field.x + field.w && save.x + save.w <= clear.x
+        } else { assert box.w < 220.0 }
+    } }
+}

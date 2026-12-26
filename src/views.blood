@@ -188,9 +188,11 @@ priv fn details(s: State, mut v: ui.View<Msg>) {
         v.col("picture", ui.Box { h: .Fixed(120.0), align: .Center, justify: .Center }) { mut v => v.system_symbol("icon", if s.picks > 0 { "square.on.square" } else { "folder.fill" }, 64.0, 52.0, 1, .Color { color: rgb(if s.picks > 0 { 0x857b7c } else { RED }) }) }
         v.text_box("title", if s.picks > 0 { "${grouped(n)} selected" } else { fit(mut v, display_name(title_of(s, s.path)), INFO - 32.0, title) }, .Fill, .Fixed(20.0), ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
         v.spacer("gap2", .Fixed(1.0), .Fixed(4.0))
-        fact(mut v, "Folders", grouped(folders))
-        fact(mut v, "Files", grouped(n - folders))
-        fact(mut v, "Size", size_text(total))
+        // Nothing is known about a folder that can't be read, so don't say it holds nothing.
+        let unknown = s.picks == 0 && !(s.unread is .None)
+        fact(mut v, "Folders", if unknown { "—" } else { grouped(folders) })
+        fact(mut v, "Files", if unknown { "—" } else { grouped(n - folders) })
+        fact(mut v, "Size", if unknown { "—" } else { size_text(total) })
         fact(mut v, "Where", short_path(s, if s.picks > 0 { s.path.clone() } else { folder_of(s.path) }))
         if s.picks == 0 { permission_rows(s, mut v) }
     }

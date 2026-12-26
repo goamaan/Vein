@@ -960,3 +960,27 @@ test "Finder location shortcuts and Add to Sidebar reach the browser" {
         assert s.going.path == paths[i]
     }
 }
+
+test "Open With icon work is bounded, follows the filter and leaves closed pickers idle" {
+    let s = sample(1)
+    pick(mut s, 1, false, false)
+    choose_app(mut s)
+    let paths: Vec<str> = []
+    for i in 0..100u64 { paths.push("/demo/Editor $i.app") }
+    hear(mut s, .Handlers { serial: s.picker.serial, apps: Applications { paths } })
+    s.outbox = []
+    want_pictures(mut s)
+    want_pictures(mut s)
+    assert s.outbox.len() == 6 && s.asked.len() == 6
+    assert s.outbox[0] is .Thumb { key, path, side: 64 } && key == "A:/demo/Editor 0.app" && path == "/demo/Editor 0.app"
+    s.asked = Set.new()
+    s.outbox = []
+    change(mut s, .Ask("Editor 99"))
+    want_pictures(mut s)
+    assert s.outbox.len() == 1 && s.outbox[0] is .Thumb { path, .. } && path == "/demo/Editor 99.app"
+    change(mut s, .Escape)
+    s.outbox = []
+    s.asked = Set.new()
+    want_pictures(mut s)
+    assert s.outbox.is_empty()
+}

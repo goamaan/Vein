@@ -39,6 +39,10 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
     while on.help.len() > 0 {
         let .Ok(job) = on.help.try_recv() else { break }
         match job {
+            .Handlers { serial, .. } => {
+                let apps = Applications { paths: ["/Demo/Reader.app", "/Demo/Editor.app"], preferred: "/Demo/Reader.app" }
+                assert on.replies.try_send(.Handlers { serial, apps }).is_ok()
+            }
             .CopyText { text } => log.push("pbcopy $text")
             .Eject { path } => log.push("diskutil $path")
             .Launch { app, paths, .. } => log.push("open $app ${leaf(paths[0])}")

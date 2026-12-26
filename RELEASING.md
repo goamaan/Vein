@@ -17,7 +17,7 @@ For both the version PR and the release council, use the three council providers
 
 ## Exact release check
 
-The required PR job tests the combined merge tree. A release also needs a successful `release-check` for the actual merge commit SHA. Regular main pushes do not start a second macOS build.
+Before marking the version PR ready, run `make verify-pr PR=123` with its number on the reviewed local branch, then push that exact verified head. The owner’s Mac tests the proposed tree. The required Linux job checks the local result against GitHub’s merge checkout. After merge, the manual dispatch runs the full suite independently on GitHub macOS without a local result. A release also needs a successful `release-check` for the actual merge commit SHA. Regular main pushes do not start a second macOS build.
 
 After the version PR merges, dispatch **CI** from **main** with the full 40-character merge SHA as `expected_sha`. Coordinate with the lead to hold the next merge until this run exists at the intended SHA. From a clean checkout of that commit you can use the following command.
 

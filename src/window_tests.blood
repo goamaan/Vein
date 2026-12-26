@@ -561,6 +561,15 @@ test "a press inside a branch of Veins, or on the other side, leaves nothing of 
         change(mut s, .Release)
         assert selected(s) == before
     }
+    // The same for a selection box that was never let go.
+    for other in [false, true] {
+        let s = split_sample()
+        change(mut s, .Press { x: 100.0, y: 400.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false })
+        assert s.band && s.held
+        if other { change(mut s, .OtherPress { row: 1, toggle: false, range: false, menu: false, x: 5.0, y: 50.0 }) }
+        else { change(mut s, .TwigPress { path: "/demo/Work/Archive/x", folder: false, keep: false, right: false, x: 5.0, y: 50.0 }) }
+        assert !s.held && !s.band && s.picks == (if other { 1 } else { 0 })
+    }
 }
 
 test "a press on empty space selects nothing by itself, whatever a refresh brings under it" {

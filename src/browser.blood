@@ -1424,7 +1424,8 @@ priv fn change(mut s: State, move msg: Msg) {
         .OpenWith => choose_app(mut s)
         .UseApp(p) => use_app(mut s, p)
         .Preferences => {
-            if s.many || !s.doomed.is_empty() || !s.tangles.is_empty() || s.renaming { return }
+            if s.many || !s.doomed.is_empty() || !s.tangles.is_empty() { return }
+            commit_edit(mut s)
             s.peek = false
             s.finder = false
             s.preferences = true

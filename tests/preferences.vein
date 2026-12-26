@@ -51,3 +51,18 @@ key Enter
 settle
 expect selected Project
 expect path .
+
+# Settings commits an inline name first, just like the command palette.
+key F2
+key a c
+type Plans
+key , c
+settle
+expect shows Reset to Defaults
+expect absent Project
+key Esc
+settle
+expect selected Plans
+key z c
+settle
+expect selected Project

@@ -131,7 +131,7 @@ priv fn other_arrived(mut s: State, path: str, directory: str, move items: Vec<E
         return
     }
     s.other.still = false
-    let temp = State { home: s.home.clone(), page: s.page }
+    let temp = State { home: s.home.clone(), today: s.today, page: s.page }
     exchange(mut temp, mut s.other)
     // Never implicitly select a replacement that took a parked file’s name.
     let previous: Map<str, str> = Map.new()

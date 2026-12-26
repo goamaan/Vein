@@ -293,9 +293,14 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
         .Down { button, clicks } => {
             let menu = button is .Right || m.ctrl
-            if clicks == 2 && !menu && s.view == "Veins" {
-                // A folder deeper down opens straight away.
-                if node_at(s, e.x, e.y, w, h) is .Some(n) { if n.level > 1 { return .Send(.Go(if n.folder { n.path.clone() } else { folder_of(n.path) })) } }
+            if s.view == "Veins" {
+                if node_at(s, e.x, e.y, w, h) is .Some(n) {
+                    if n.level > 1 {
+                        // A folder deeper down opens straight away.
+                        if clicks == 2 && !menu { return .Send(.Go(if n.folder { n.path.clone() } else { folder_of(n.path) })) }
+                        return .Send(.TwigPress { path: n.path.clone(), folder: n.folder, keep: m.cmd || m.shift, right: menu, x: e.rect.x + e.x, y: e.rect.y + e.y })
+                    }
+                }
             }
             let row = row_at(s, e.x, e.y, w, h)
             if is_edited(s, row) && !menu { return .Pass }
@@ -563,16 +568,22 @@ priv fn toast(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn context_menu(s: State, mut v: ui.View<Msg>) {
-    if !s.menu { return }
+/// What the right-click menu offers for the selection, or for the open folder.
+priv fn menu_items(s: State) -> Vec<Choice> {
     let items: Vec<Choice> = []
     let any = s.picks > 0
     for c in commands(s) {
         let wanted = if any { has_ext(["Open", "Open With…", "Peek", "Put Back", "Delete Forever…", "Rename", "Duplicate", "Copy", "Cut", "Copy Path", "Show in Finder", "Open in Terminal", "Move to Trash"], c.title) }
             else { has_ext(["New Folder", "Empty Trash…", "Copy Path", "Show in Finder", "Open in Terminal", "Show Hidden Files", "Hide Hidden Files"], c.title) }
         let folder = s.picks == 0 || (s.picks == 1 && s.items[s.rows[chosen(s)]].folder)
-        if wanted || c.msg is .Tags || c.msg is .Details || c.msg is .Across(_) || (folder && (c.msg is .Pin || c.msg is .Unpin(_))) || c.title.starts_with("Paste ") || (any && s.picks > 1 && c.title.starts_with("Rename ")) { items.push(c.clone()) }
+        if wanted || c.msg is .Tags || c.msg is .Details || (c.msg is .Across(_) && can_send_across(s)) || (folder && (c.msg is .Pin || c.msg is .Unpin(_))) || c.title.starts_with("Paste ") || (any && s.picks > 1 && c.title.starts_with("Rename ")) { items.push(c.clone()) }
     }
+    items
+}
+
+priv fn context_menu(s: State, mut v: ui.View<Msg>) {
+    if !s.menu { return }
+    let items = s.menu_rows
     let vp = v.vp()
     let tall = items.len().to_f32() * 28.0 + 12.0
     let x = std.num.max(std.num.min(s.menu_x, vp.w - 232.0), 8.0)
@@ -590,8 +601,8 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
                 v.key(.Escape, ui.Mods {}, .Escape)
                 let hover = v.style(ui.Style { radius: 5.0, hover_bg: .Some(rgb(PICKED)) })
                 for i in 0..items.len() {
-                    v.row_ix(i, ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: hover }) { mut v =>
-                        v.on_click(items[i].msg.clone())
+                    v.row(row_id(s, items[i]), ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: hover }) { mut v =>
+                        v.on_click(.MenuPick { name: row_id(s, items[i]), aim: s.menu_aim })
                         symbol(mut v, "icon", items[i].icon, 12.0, SOFT)
                         v.text_box("title", fit(mut v, items[i].title, 131.0, ui.Font.sized(BODY, ui.FACE_REGULAR)), .Fill, .Fixed(17.0), ink(mut v, INK, BODY, ui.FACE_REGULAR))
                         v.text("key", items[i].note, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
@@ -652,7 +663,9 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
     let tagging = !s.tag_path.is_empty()
     let row_h: f32 = if s.indexed.duplicates { 42.0 } else { 34.0 }
     let room = std.num.clamp((v.height() * 0.86 - (if apps || indexed || tagging { 145.0 } else { 82.0 })) / row_h, 1.0, 9.0).to_u64()
-    let first = (s.ask_at / room) * room
+    let at = ask_row(s, list)
+    let from = if at == UNKNOWN { 0 } else { at }
+    let first = (from / room) * room
     v.stack("finder", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(rgb(0x0a0809).with_alpha(0.45)), fade_enter: true, transition: .Curve(ui.motion.LEAD.enter) }) }) { mut v =>
         v.rect("shade", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
         v.on_click(.Escape)
@@ -668,7 +681,7 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                 v.key(.Char('k'), ui.Mods { cmd: true }, .Escape)
                 v.key(.Down, ui.Mods {}, .AskMove(1))
                 v.key(.Up, ui.Mods {}, .AskMove(-1))
-                v.key(.Enter, ui.Mods {}, if tagging && !s.tag_highlight { Msg.Escape } else { Msg.AskPick(s.ask_at) })
+                v.key(.Enter, ui.Mods {}, if tagging && !s.tag_highlight { Msg.Escape } else { Msg.AskPick("") })
                 if indexed || tagging {
                     let scope = if s.indexed.duplicates { "Duplicates in “${display_name(title_of(s, s.indexed.folder))}”" } else if tagging { "Tags for ${display_name(leaf(s.tag_path))}" } else if s.indexed.folder.is_empty() { "Search This Mac by name" } else { "Search inside documents in “${display_name(title_of(s, s.indexed.folder))}”" }
                     v.row("scope", ui.Box { h: .Fixed(32.0), align: .End, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
@@ -702,10 +715,12 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                         v.row("none", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", if tagging { if s.loading || s.picks == 0 || s.inspection.waiting { "Reading tags…" } else if !tags_ready(s) { "Tags are unavailable for this item." } else { "Enter a shorter tag name." } } else if indexed { index_message(s) } else if apps && s.picker.waiting { "Finding applications…" } else if apps && s.picker.apps.paths.is_empty() { "No registered app opens the selection" } else { "Nothing matches" }, ink(mut v, SOFT, BODY, ui.FACE_REGULAR)) }
                     }
                     for i in first..std.num.min(first + room, list.len()) {
-                        let on = i == s.ask_at && (!tagging || s.tag_highlight)
+                        let on = i == at && (!tagging || s.tag_highlight)
                         let look = v.style(ui.Style { radius: 7.0, bg: if on { .Some(rgb(PICKED)) } else { .None }, hover_bg: .Some(rgb(if on { PICKED } else { RAISED })) })
-                        v.row_ix(i, ui.Box { h: .Fixed(row_h), align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
-                            v.on_click(.AskPick(i))
+                        let id = row_id(s, list[i])
+                        // Known by what it does, so a press never ends on another row that has moved under the pointer.
+                        v.row("$i $id", ui.Box { h: .Fixed(row_h), align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
+                            v.on_click(.AskClick { row: id.clone(), slot: i - first, room })
                             if s.indexed.duplicates && i < s.indexed.groups.len() {
                                 v.describe(0, display_name(s.indexed.paths[i]))
                                 duplicate_row(s, mut v, i)
@@ -719,23 +734,23 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                         }
                     }
                 }
-                if (indexed && !s.indexed.paths.is_empty()) || tagging || (apps && s.ask_at < list.len()) {
+                if (indexed && !s.indexed.paths.is_empty()) || tagging || (apps && at < list.len()) {
                     rule(mut v, "bottom")
                     v.row("location", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
                         let detail = if tagging {
                             if !s.tag_highlight { "Return closes Tags" }
-                            else if s.ask_at >= list.len() { "Esc closes Tags" }
-                            else if list[s.ask_at].msg is .Tag(value) && s.inspection.tags.names.contains(value) { "Return removes the tag" }
+                            else if at >= list.len() { "Esc closes Tags" }
+                            else if list[at].msg is .Tag(value) && s.inspection.tags.names.contains(value) { "Return removes the tag" }
                             else { "Return adds the tag" }
                         } else if indexed {
                             if !s.indexed.note.is_empty() && !list.is_empty() { s.indexed.note.clone() } else { "Return shows it in its folder" }
-                        } else if list[s.ask_at].msg is .UseApp(path) { display_name(short_path(s, path)) } else { "" }
+                        } else if list[at].msg is .UseApp(path) { display_name(short_path(s, path)) } else { "" }
                         let label = fit(mut v, detail, std.num.min(v.vp().w - 214.0, 372.0), ui.Font.sized(DETAIL, ui.FACE_REGULAR))
                         v.text_box("path", label, .Fill, .Fixed(16.0), ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
                         if list.len() > room {
-                            tool(mut v, "Previous results", "chevron.up", first > 0, .AskMove(first.to_i64() - 1 - s.ask_at.to_i64()))
+                            tool(mut v, "Previous results", "chevron.up", first > 0, .AskMove(first.to_i64() - 1 - from.to_i64()))
                             v.text("count", "${first + 1}–${std.num.min(first + room, list.len())} of ${list.len()}", ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
-                            tool(mut v, "Next results", "chevron.down", first + room < list.len(), .AskMove((first + room - s.ask_at).to_i64()))
+                            tool(mut v, "Next results", "chevron.down", first + room < list.len(), .AskMove((first + room - from).to_i64()))
                         }
                     }
                 }

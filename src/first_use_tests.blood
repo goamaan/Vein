@@ -243,7 +243,6 @@ test "refreshing a folder that has stopped answering leaves room for others" {
     assert asked(s, "/demo/Work") == 1
     // A new item is chosen from the reading that has it, not from the one that began before it was made.
     s.want = ["new.txt"]
-    s.touched = false
     hear(mut s, .Listed { gen: first, path: "/demo/Work", items: one_file("old.txt"), ok: true, stamp: 2, locked: false, took: 1 })
     assert s.loading && s.rows.len() > 1 && asked(s, "/demo/Work") == 2
     answer_with(mut s, "/demo/Work", one_file("new.txt"), .None)

@@ -1,0 +1,34 @@
+dir Sub
+file Sub/secret.txt s
+file alpha.txt a
+settle
+key Home
+key Enter
+settle
+key Home
+key x c
+key Up c
+settle
+key End
+expect selected alpha.txt
+# Neither of these is the name of a file here, and neither may stand for a command that changes one.
+key k c
+type to
+key Enter
+settle
+key Esc
+key k c
+type 1
+key Enter
+settle
+key Esc
+expect file alpha.txt a
+expect file Sub/secret.txt s
+expect absent secret.txt
+settle
+key End
+expect selected alpha.txt
+key k c
+type trash
+frames 3
+expect shows Move to Trash

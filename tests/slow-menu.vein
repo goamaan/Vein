@@ -1,0 +1,70 @@
+# A right-click menu is open over a list that another folder replaces, or that loses the file. It closes, and nothing is done.
+dir Apples
+dir Berries
+file Apples/apple.txt a
+file Berries/berry.txt b
+file Berries/other.txt o
+settle
+key Home
+key Enter
+settle
+expect path Apples
+key t c
+settle
+key Up c
+settle
+key Home
+key Down
+key Enter
+settle
+expect path Berries
+key Home
+expect selected berry.txt
+key 1 c
+settle
+expect path Apples
+stall Berries
+key 2 c
+frames 60
+menu 400 150 0
+frames 20
+expect selected apple.txt
+expect shows Move to Trash
+release Berries
+settle
+expect path Berries
+expect unselected
+expect no-menu
+expect file Apples/apple.txt a
+expect file Berries/berry.txt b
+# While it is open over the same thing, it works.
+key Home
+expect selected berry.txt
+stall Berries
+key r c
+menu 400 150 0
+frames 20
+release Berries
+settle
+expect selected berry.txt
+item Move to Trash
+settle
+expect absent Berries/berry.txt
+key z c
+settle
+expect file Berries/berry.txt b
+# The file goes away under it.
+key Home
+expect selected berry.txt
+stall Berries
+key r c
+menu 400 150 0
+frames 20
+expect shows Move to Trash
+vanish Berries/berry.txt
+release Berries
+settle
+expect unselected
+expect no-menu
+expect file Berries/other.txt o
+expect absent Berries/New%20Folder

@@ -1,0 +1,20 @@
+# The list has the keyboard again after a command from ⌘K that searches or reads the folder again.
+file a.pdf a
+file b.pdf b
+settle
+key k c
+type Find PDFs
+key Enter
+settle
+expect rows 2
+expect selected a.pdf
+key End
+expect selected b.pdf
+key k c
+type Show Hidden
+key Enter
+settle
+key Home
+expect selected a.pdf
+key End
+expect selected b.pdf

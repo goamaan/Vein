@@ -166,7 +166,7 @@ test "the tag picker closes if a completed operation selects another file or a r
     for replacement in [false, true] {
         let s = sample(2)
         pick(mut s, 1, false, false)
-        s.touched = false
+        s.act_hands = [s.hands]
         s.acting = 1
         show_tags(mut s)
         inspect(mut s)

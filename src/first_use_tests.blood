@@ -490,7 +490,7 @@ test "a search given up before its folder opens selects nothing there" {
 
 test "an unfinished filter chooses nothing, before the folder opens or after" {
     for early in [true, false] {
-        for q in ["kind:", "kind:pd", "kind:pfd", "size:>", "  ", "file kind:p"] {
+        for q in ["kind:", "kind:pd", "kind:pfd", "size:>", "name:", "name:  ", "  ", "file kind:p"] {
             let s = if early { State { home: "/demo" } } else { sample(5) }
             if early { request(mut s, Spot { path: "/demo" }) }
             change(mut s, .Query(q.clone()))
@@ -508,6 +508,8 @@ test "an unfinished filter chooses nothing, before the folder opens or after" {
         // Going back over it keeps what was chosen, and only that.
         change(mut s, .Query("kind:tex"))
         assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == "file 0.txt"
+        change(mut s, .Escape)
+        assert s.query == "" && s.picks == 1 && s.items[s.rows[chosen(s)]].name == "file 0.txt"
     }
 }
 

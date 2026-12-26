@@ -70,7 +70,7 @@ priv fn read_filter(query: str, today: i64) -> Filter {
     let f = Filter {}
     let lower = std.text.lower(query.trim())
     if !lower.contains(":") { f.text = move lower; return f }
-    if lower.starts_with("name:") { f.text = lower[5..].trim(); return f }
+    if lower.starts_with("name:") { f.text = lower[5..].trim(); if f.text.is_empty() { f.hint = "Try name:report" }; return f }
     let words: Vec<str> = []
     let tokens = lower.split(" ")
     for i in 0..tokens.len() {

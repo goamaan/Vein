@@ -1123,7 +1123,7 @@ priv fn close_window(mut s: State) -> bool {
 
 /// Clears the search and keeps its selected item selected.
 priv fn clear_search(mut s: State) {
-    let name = spot(s).name
+    let name = if s.picks == 1 { s.items[s.rows[chosen(s)]].name.clone() } else { spot(s).name }
     s.query = ""
     s.eager = false
     drop_found(mut s)

@@ -31,9 +31,11 @@ chmod 000 locked
 echo temp >"$TMPDIR/file"
 echo ran
 exit "$2""#
+        // Deliver a second termination request exactly as cleanup begins.
+        let interrupt = r#"rm() { kill -TERM "$$"; command rm "$@"; }; source run.sh"#
         for status in [0u64, 37, 99] {
             let rev = if status == 99 { "--help" } else { head.clone() }
-            let cmd = ci_command("$repo/sub", "/bin/bash", ["run.sh", move rev, "/bin/bash", "-c", probe.clone(), "probe", "two words", "$status"])
+            let cmd = ci_command("$repo/sub", "/bin/bash", ["-c", interrupt.clone(), "fixture", move rev, "/bin/bash", "-c", probe.clone(), "probe", "two words", "$status"])
             cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=$root", "TMPDIR=$root/temp space", "GIT_CONFIG_NOSYSTEM=1", "BLOOD_DB=$root/store"])
             let result = std.sys.Process.run_status(cmd)?
             if status == 99 {

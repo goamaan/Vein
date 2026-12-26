@@ -12,6 +12,7 @@ echo "Experiment on $commit" >&2
 
 cleanup() {
     local status=$?
+    trap '' HUP INT TERM
     if ! rm -rf -- "$work" 2>/dev/null; then
         # A permission test may have left a directory unreadable. Only change
         # directories in our own tree, never symlink targets or hard-linked files.

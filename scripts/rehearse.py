@@ -21,6 +21,8 @@ class Local:
         return self.flow.git("rev-parse", "main")
 
     def tag(self, tag):
+        if self.remote and self.fault == "after-create":
+            raise ConnectionError("simulated lookup interruption")
         if self.remote and not self.remote["draft"]:
             return self.release_sha
         return self.main() if self.fault == "tag" else None
@@ -119,6 +121,11 @@ def rehearse(flow, scenarios):
         git("merge", "--no-ff", "-qm", "Merge version PR", "release/v0.1.0")
         host.release_sha = host.main()
         git("commit", "-q", "--allow-empty", "-m", "A later merge")
+        host.fault = "after-create"
+        try:
+            flow.ship(host, "1", "0.1.0")
+        except ConnectionError:
+            print("Resuming after draft creation")
         host.fault = "interrupt"
         try:
             flow.ship(host, "1", "0.1.0")

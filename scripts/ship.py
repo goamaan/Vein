@@ -316,7 +316,9 @@ def ship(host, pr, v, action="stage"):
     if not release:
         require(not host.tag(tag), "remote tag already exists")
         release = host.api("releases", "POST", {**spec, "draft": True})
-        validate(host, release, spec)
+        # Journal the response before the next remote lookup can fail.
+        require(release["draft"] and all(release[k] == value for k, value in spec.items()),
+                "unexpected draft response")
         save_record(draft, {"id": release["id"], "commit": commit, "tag": tag})
     assets = validate(host, release, spec)
     for name in FILES:

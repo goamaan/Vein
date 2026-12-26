@@ -18,6 +18,7 @@ test "release rehearsal refuses changed bytes, wrong refs, skipped checks and mi
         ]
         for c in cases { cmd.args.push(c.0.clone()) }
         let result = std.sys.Process.run(cmd)?
+        assert result.stdout.contains("Resuming after draft creation")
         assert result.stdout.contains("Resuming interrupted upload")
         assert result.stdout.contains("confirmed normal") && result.stdout.contains("confirmed owner")
         assert result.stdout.contains("Resuming after lost response") && result.stdout.contains("confirmed lost")

@@ -5,7 +5,7 @@ include Makefile
 ci-all: ci-package
 
 # Finish the inexpensive repository checks before starting any compiler.
-driver host-check budget-driver: rules
+language driver host-check budget-driver: rules
 
 # The app and language checks use the root Blood store. The three
 # drivers build in isolated directories and can use the other slot.

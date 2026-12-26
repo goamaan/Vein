@@ -17,7 +17,7 @@ The separate Blood driver replaces the native entry point in a disposable build 
 
 ## Parallel CI
 
-CI runs `make -j2 -f scripts/ci.mk ci-all` on one Mac. It runs the same commands as `make check smoke`. Driver builds can overlap the language checks and app build. The app waits for the language checks because they use the same Blood store. Both budget passes run after all builds, scripted journeys and native callbacks finish. Smoke runs last.
+CI runs `make -j2 -f scripts/ci.mk ci-all` on one Mac. It runs the same commands as `make check smoke`. Repository rules run first. Driver builds can then overlap the language checks and app build. The app waits for the language checks because they use the same Blood store. Both budget passes run after all builds, scripted journeys and native callbacks finish. Smoke runs last.
 
 # Budgets
 

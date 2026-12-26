@@ -5,12 +5,12 @@
 SIGN ?= -
 RELEASE_FLAGS := --release --opt 2 --lto full
 
+# Sign a copy so codesign never mutates Blood's cached link output.
 app:
 	mkdir -p dist/Vein.app/Contents/MacOS dist/Vein.app/Contents/Resources
 	cp assets/Vein.icns dist/Vein.app/Contents/Resources/
 	plutil -lint Info.plist
 	cp Info.plist dist/Vein.app/Contents/
-	# Sign a copy so codesign never mutates Blood's cached link output.
 	blood build $(RELEASE_FLAGS) -o dist/Vein-bin
 	install -m 755 dist/Vein-bin dist/Vein.app/Contents/MacOS/Vein
 	codesign --force --sign "$(SIGN)" dist/Vein.app
@@ -18,8 +18,7 @@ app:
 
 check: ci-language e2e budgets host-check
 
-# Give make a runnable language target while the repository rules run.
-# Otherwise both drivers can claim the two slots before lint even starts.
+# CI adds the rules prerequisite to each compiler target in scripts/ci.mk.
 .PHONY: language
 ci-language: rules language
 

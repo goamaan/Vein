@@ -1,5 +1,7 @@
 # What comes next
 
+Settings (⌘,) lets you match Reduce Motion on macOS or reduce motion in Vein, use Return to open or rename the selection, and choose whether Delete goes back. ⌘↓ still opens files and F2 still renames them.
+
 With multiple items selected, F2 previews a batch rename. Use ⌘1 for Replace Text, ⌘2 for Add Text and ⌘3 for Name and Number. Add Text inserts a prefix or a suffix before the file extension. Numbering follows the visible order and accepts a starting number and a minimum width.
 
 Find Duplicates in ⌘K groups matching file contents in the current folder and below it. Press Return to reveal a match. Use Show Duplicates in ⌘K to reopen the last scan without reading the files again. Esc cancels a scan. It skips empty files, links, app bundles and cloud placeholders. It compares the data in each file, so tags and other metadata can differ. The scan reports limits and skipped items and never deletes anything.
@@ -19,7 +21,7 @@ The order reflects how often we expect a feature to help, the time it saves and 
 | Priority | Work | Expected use | Benefit | Cost |
 | --- | --- | --- | --- | --- |
 | 1 | Edit permissions | Frequent for some workflows | Keep existing organization and access settings | Large, including undo and conflict handling |
-| 2 | Reduced motion, light appearance and keyboard settings | Daily for people who need them | Make the window comfortable to use | Medium |
+| 2 | Light appearance and more keyboard settings | Daily for people who need them | Make the window comfortable to use | Medium |
 | 3 | Rename presets | Occasional | Save repetitive work and verify file contents | Medium to large |
 | 4 | Organize into folders with a preview of every move | Occasional | Sort a backlog in one pass | Large |
 

@@ -22,7 +22,7 @@ Package {
             "initWithPasteboardWriter:", "isKindOfClass:", "locationInWindow", "objc_autoreleasePoolPop",
             "objc_autoreleasePoolPush", "objc_getClass", "objectAtIndex:", "pasteboardWithName:",
             "propertyListForType:", "registerForDraggedTypes:", "sel_registerName", "setDraggingFrame:contents:",
-            "setPropertyList:forType:", "sharedApplication", "sharedWorkspace", "shellHandle",
+            "setPropertyList:forType:", "sharedApplication", "sharedWorkspace", "accessibilityDisplayShouldReduceMotion", "shellHandle",
             "stringWithUTF8String:", "subviews", "type", "vein_*", "windows"
         ]
         macos: Link { frameworks: ["AppKit", "CoreGraphics", "QuickLook"] }

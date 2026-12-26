@@ -1150,3 +1150,57 @@ test "rename modes keep separate drafts and bad numbering leaves the originals v
     change(mut s, .Rename)
     assert s.many_prefix.is_empty() && s.many_base.is_empty() && s.many_find.is_empty()
 }
+
+
+test "preferences keep defaults, honor system motion and round-trip keyboard choices" {
+    let s = sample(2)
+    assert !reduced(s) && !return_renames(s)
+    change(mut s, .Preferences)
+    assert s.preferences && !s.finder
+    change(mut s, .Option { key: "Motion", value: "Reduced" })
+    change(mut s, .Option { key: "Return key", value: "Renames" })
+    assert reduced(s) && return_renames(s)
+    let saved = parse_options(options_text(s.options))
+    assert saved.motion == "reduced" && saved.return_key == "rename"
+    change(mut s, .Option { key: "Reset", value: "" })
+    assert !return_renames(s) && !reduced(s)
+    s.system_reduced = true
+    assert reduced(s)
+    change(mut s, .Escape)
+    assert !s.preferences && !s.finder
+}
+
+test "preferences tolerate damaged files and preserve unknown keys" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-prefs")?
+        defer tmp.close_quiet()
+        let store = std.sys.Fs.resolve(tmp.path())?
+        assert read_options(store).return_key == "open"
+        assert save_options(store, "version=1\nappearance=light\nmotion=other\nfuture=keep\ndelete_key=none\n")
+        let settings = read_options(store)
+        assert settings.appearance == "light" && settings.motion == "system" && settings.delete_key == "none"
+        assert options_text(settings).contains("future=keep")
+        assert parse_options("broken").motion == "system"
+    }
+}
+
+test "preferences preserve a newer version and never obscure pending conflicts" {
+    let s = sample(2)
+    s.options = parse_options("version=2\nfuture=keep\nreturn_key=rename\ndelete_key=forward\nappearance=contrast\n")
+    change(mut s, .Preferences)
+    change(mut s, .Option { key: "Motion", value: "Reduced" })
+    let saved = options_text(s.options)
+    assert saved.starts_with("version=2\n") && saved.contains("future=keep") && saved.contains("return_key=rename")
+    assert saved.contains("delete_key=forward\n") && saved.contains("appearance=contrast\n")
+    assert enter_offset(s, 15.0) == 0.0
+    let op = Op.Transfer { paths: ["/a/one"], ids: ["1"], dir: "/demo/Work", copy: true, cut: false, ask: true, plan: [] }
+    hear(mut s, .Tangled { op, list: [one_clash("/a/one", false)] })
+    assert !s.preferences && s.tangles.len() == 1
+    change(mut s, .Preferences)
+    assert !s.preferences
+    change(mut s, .Escape)
+    assert s.tangles.is_empty()
+    s.many = true
+    change(mut s, .Preferences)
+    assert !s.preferences && s.many
+}

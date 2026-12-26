@@ -156,6 +156,9 @@ priv fn helper(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, st
                 let sent = try { let done = feed(cmd, text)?; done.status is .Code { code: 0 } } catch { std.sys.IoError { .. } | std.os.Errno { .. } => false }
                 let _ = replies.send(.Note { text: if sent { "" } else { "Couldn’t reach the clipboard." } })
             }
+            .SaveOptions(text) => {
+                if !save_options(store, text) { let _ = replies.send(.Note { text: "Couldn’t save settings. Changes will last until you quit." }) }
+            }
             .Save { text } => {
                 if !write_preferences(store, text) { let _ = replies.send(.Note { text: "Couldn’t save preferences. Changes will last until you quit." }) }
             }
@@ -289,6 +292,7 @@ priv fn hear(mut s: State, move reply: Reply) {
             acted(mut s)
             s.peek = false
             s.finder = false
+            s.preferences = false
             s.many = false
             s.closing = false
             // Answers already given still stand, or two names could be asked about in turn forever.
@@ -557,6 +561,9 @@ priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
 priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) needs { std.sys.Clock, Mac, Darwin, ui.WindowHost } {
     // Until the new picture arrives, only allow stepping, closing and housekeeping.
     if s.holding && !during_handoff(msg) { return }
+    if s.host != 0 && (msg is .Start || msg is .Tick) {
+        s.system_reduced = Mac.reduce_motion(Mac.workspace(Mac.space_class())) != 0
+    }
     // Draw, the progress delay and the rate calculation share one monotonic sample.
     if s.acting > 0 && (msg is .Tick || msg is .Poll) { s.flow_now = std.sys.Clock.now() }
     let old_toast = s.toast_n
@@ -663,11 +670,11 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             _ => on.help.try_send(job.clone())
         }
     }
-    if s.renaming && s.edit_focus { cmds.focus(rename_id(s)); s.edit_focus = false; s.refocus = false }
+    if s.renaming && s.edit_focus && !s.preferences { cmds.focus(rename_id(s)); s.edit_focus = false; s.refocus = false }
     if s.finder && !old_scope { cmds.focus(ask_id()) }
     else if s.many && !was_many || (s.many && number) { cmds.focus(many_id(s)) }
     else if find { cmds.focus(search_id()) }
-    else if s.refocus && !s.renaming && !s.many && !s.finder { cmds.focus(list_id()) }
+    else if s.refocus && !s.preferences && !s.renaming && !s.many && !s.finder { cmds.focus(list_id()) }
     s.refocus = false
     if s.toast_n != old_toast { cmds.after(std.time.millis(if s.toast_bad { 7000 } else { 4500 }), .Dismiss(s.toast_n)) }
     if !s.polling && (s.indexed.waiting || s.other.loading || s.inspection.waiting || (s.finder && s.picker.waiting) || s.loading || s.acting > 0 || s.sizing || s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0) {
@@ -765,6 +772,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
         if state.saved.len() >= 50 { break }
         if q.path.starts_with("/") && q.path.len() <= 4096 && q.path == std.path.normalize(q.path) && q.query.len() <= 1024 && !q.query.trim().is_empty() { state.saved.push(q.clone()) }
     }
+    state.options = read_options(store)
     state.favorites = saved.favorites.clone()
     state.view = if saved.view == "Grid" || mapped(saved.view) { saved.view.clone() } else { "List" }
     state.details = saved.details

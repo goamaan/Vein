@@ -215,7 +215,7 @@ priv fn vein_line(s: State, mut v: ui.View<Msg>, width: f32) {
         v.rect("rest", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(rgb(LINE)) }) })
         if s.acting > 0 || s.seeking || s.slow || (s.loading && s.path.is_empty()) {
             v.canvas("pulse", ui.Size { w: width, h: 2.0 }) { mut c, _t =>
-                let st = ui.canvas.StrokeStyle { s1: 0.28, width: 2.0, drift: .Slide { period_ns: 1_100_000_000 }, ..ui.canvas.StrokeStyle.plain(rgb(RED)) }
+                let st = ui.canvas.StrokeStyle { s1: if reduced(s) { 1.0 } else { 0.28 }, width: 2.0, drift: if reduced(s) { .Still } else { .Slide { period_ns: 1_100_000_000 } }, ..ui.canvas.StrokeStyle.plain(rgb(RED)) }
                 c.line(ui.canvas.Pt.new(0.0, 1.0), ui.canvas.Pt.new(width, 1.0), st)
             }
         }
@@ -358,9 +358,9 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
                 .Home => .Send(.Edge { end: false, extend: m.shift })
                 .End => .Send(.Edge { end: true, extend: m.shift })
                 .Space => if repeat { .Take } else { .Send(.Peek) }
-                .Enter => if repeat { .Take } else { .Send(.Open) }
+                .Enter => if repeat { .Take } else if return_renames(s) { .Send(.Rename) } else { .Send(.Open) }
                 .Delete => .Send(.Trash)
-                .Backspace => if repeat { .Take } else { .Send(.Back) }
+                .Backspace => if repeat { .Take } else if s.options.delete_key == "none" { .Take } else { .Send(.Back) }
                 _ => .Pass
             }
         }
@@ -505,7 +505,7 @@ priv fn opening(s: State, mut v: ui.View<Msg>) {
     let above: f32 = if flowing(s) { 56.0 } else if !s.toast.is_empty() && !(s.peek && s.picks == 1) { 48.0 } else { 0.0 }
     v.col("opening", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: FOOT + 16.0 + above }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         let back = leaving(s)
-        v.row("card", ui.Box { w: .Hug, h: .Fixed(40.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 14.0, right: if back { 6.0 } else { 14.0 } }, style: floating(mut v) }) { mut v =>
+        v.row("card", ui.Box { w: .Hug, h: .Fixed(40.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 14.0, right: if back { 6.0 } else { 14.0 } }, style: floating(s, mut v) }) { mut v =>
             let font = ui.Font.sized(BODY, ui.FACE_REGULAR)
             v.text("text", "Opening “${fit(mut v, display_name(title_of(s, s.going.path)), 220.0, font)}”…", ink(mut v, INK, BODY, ui.FACE_REGULAR))
             if back { button(mut v, "stop", "Cancel", false, true, .StopOpening) }
@@ -514,10 +514,10 @@ priv fn opening(s: State, mut v: ui.View<Msg>) {
 }
 
 /// The look of small cards at the bottom of the window.
-priv fn floating(mut v: ui.View<Msg>) -> ui.StyleId {
+priv fn floating(s: State, mut v: ui.View<Msg>) -> ui.StyleId {
     v.style(ui.Style {
         bg: .Some(rgb(0x2c2627)), border: .Some(rgb(0x413839)), border_w: 1.0, radius: 10.0, overlay: true, blocks_input: false
-        shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.4, fade_enter: true, fade_exit: true, enter_dy: 10.0
+        shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.4, fade_enter: true, fade_exit: true, enter_dy: enter_offset(s, 10.0)
     })
 }
 
@@ -554,7 +554,7 @@ priv fn status(s: State, mut v: ui.View<Msg>) {
 priv fn toast(s: State, mut v: ui.View<Msg>) {
     if s.toast.is_empty() || (s.peek && s.picks == 1) || flowing(s) { return }
     v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: FOOT + 16.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-        let style = floating(mut v)
+        let style = floating(s, mut v)
         v.row("card", ui.Box { w: .Hug, h: .Fixed(40.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 14.0, right: if s.toast_undo { 6.0 } else { 14.0 } }, style }) { mut v =>
             if s.toast_bad { symbol(mut v, "alert", "exclamationmark.triangle.fill", 13.0, AMBER) }
             v.text("text", s.toast, ink(mut v, INK, BODY, ui.FACE_REGULAR))
@@ -660,7 +660,7 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
         v.col("frame", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.num.max(v.vp().h * 0.14, 24.0), left: 16.0, right: 16.0 } }) { mut v =>
             let style = v.style(ui.Style {
                 overlay: true, bg: .Some(rgb(0x231e1f)), border: .Some(rgb(0x433a3b)), border_w: 1.0, radius: 12.0
-                shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: -8.0, transition: .Curve(ui.motion.SWIFT.enter)
+                shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: enter_offset(s, -8.0), transition: .Curve(ui.motion.SWIFT.enter)
             })
             v.col("card", ui.Box { max_w: 560.0, style }) { mut v =>
                 // A layer over the window only hears keys declared inside it.
@@ -750,6 +750,7 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
     v.key(.Char(KEY_DROP_COPY), none, .Drop { copy: true })
     v.key(.Char(KEY_DRAG_END), none, .DragEnd)
     v.key(.Escape, none, .Escape)
+    v.key(.Char(','), cmd, .Preferences)
     v.key(.Char('k'), cmd, .Finder)
     v.key(.Char('p'), more, .Finder)
     if s.renaming { v.key(.Enter, none, .CommitEdit) }
@@ -758,7 +759,7 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
         let across = lanes(s.view, s.wide).to_i64()
         v.key(.Down, none, .Move { by: across, extend: false })
         v.key(.Up, none, .Move { by: 0 - across, extend: false })
-        v.key(.Enter, none, .Open)
+        v.key(.Enter, none, if return_renames(s) { Msg.Rename } else { Msg.Open })
     }
     v.key(.F { n: 2 }, none, .Rename)
     if !split(s) { v.key(.F { n: 5 }, none, .Refresh) }
@@ -824,6 +825,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
         context_menu(s, mut v)
         rename_sheet(s, mut v)
         finder(s, mut v)
+        settings_sheet(s, mut v)
         clash_sheet(s, mut v)
         delete_sheet(s, mut v)
     }

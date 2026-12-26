@@ -1,0 +1,53 @@
+file note.txt demo
+settle
+key , c
+key Tab
+key Tab
+key Tab
+key Tab
+key Space
+key Enter
+key Down
+key Enter
+key a c
+type new.txt
+key Enter
+settle
+expect file new.txt demo
+key z c
+settle
+expect file note.txt demo
+
+# Return should still rename a match while the search field has focus.
+key f c
+type note
+settle
+expect selected note.txt
+key Enter
+key a c
+type changed.txt
+key Enter
+settle
+expect file changed.txt demo
+key z c
+settle
+expect file note.txt demo
+key Esc
+settle
+
+# A folder can finish opening behind Settings. Its pending rename
+# should receive the next keystrokes only once the sheet closes.
+stall .
+key n cs
+frames 8
+key , c
+release .
+settle
+type Ignore
+key Esc
+settle
+type Project
+key Enter
+settle
+expect selected Project
+expect path .

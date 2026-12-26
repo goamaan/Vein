@@ -1,0 +1,93 @@
+namespace vein
+
+priv struct Options {
+    version: str = "1"
+    motion: str = "system"
+    return_key: str = "open"
+    delete_key: str = "back"
+    appearance: str = "system"
+    extra: str = ""
+}
+
+priv fn reduced(s: State) -> bool { s.system_reduced || s.options.motion == "reduced" }
+priv fn enter_offset(s: State, offset: f32) -> f32 { if reduced(s) { 0.0 } else { offset } }
+priv fn return_renames(s: State) -> bool { s.options.return_key == "rename" && !mapped(s.view) && !s.peek }
+
+/// One key per line. Preserve keys this build does not know.
+priv fn parse_options(text: str) -> Options {
+    let options = Options {}
+    let lines = text.lines()
+    if lines.is_empty() || !lines[0].starts_with("version=") { return options }
+    let version = lines[0][8..].clone()
+    let n: Option<u64> = try std.num.parse_u64(version)
+    let .Some(number) = n else { return options }
+    // The controls only act on exact supported values. Keep newer values
+    // verbatim when changing an unrelated preference in an older build.
+    let newer = number > 1
+    options.version = move version
+    for i in 1..lines.len() {
+        let line = lines[i]
+        if line.starts_with("motion=") { if newer || line == "motion=reduced" { options.motion = line[7..].clone() } }
+        else if line.starts_with("return_key=") { if newer || line == "return_key=rename" { options.return_key = line[11..].clone() } }
+        else if line.starts_with("delete_key=") { if newer || line == "delete_key=none" { options.delete_key = line[11..].clone() } }
+        else if line.starts_with("appearance=") { if newer || line == "appearance=light" || line == "appearance=dark" { options.appearance = line[11..].clone() } }
+        else if line.contains("=") { options.extra.push("$line\n") }
+    }
+    move options
+}
+
+priv fn options_text(o: Options) -> str {
+    "version=${o.version}\nmotion=${o.motion}\nreturn_key=${o.return_key}\ndelete_key=${o.delete_key}\nappearance=${o.appearance}\n${o.extra}"
+}
+
+priv fn read_options(store: str) -> Options needs { std.sys.Fs } {
+    if store.is_empty() { return Options {} }
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded_nofollow(std.path.join(store, "preferences.conf"), 16384) else { return Options {} }
+    parse_options(data.to_str() ?? "")
+}
+
+priv fn save_options(store: str, text: str) -> bool needs { std.sys.Fs } {
+    !store.is_empty() && text.len() <= 16384 && (try std.sys.Fs.write_atomic(std.path.join(store, "preferences.conf"), text)).is_ok()
+}
+
+priv fn set_option(mut s: State, key: str, value: str) {
+    if !s.preferences { return }
+    match key {
+        "Motion" => s.options.motion = if value == "Reduced" { "reduced" } else { "system" }
+        "Return key" => s.options.return_key = if value == "Renames" { "rename" } else { "open" }
+        "Delete key" => s.options.delete_key = if value == "Does Nothing" { "none" } else { "back" }
+        "Reset" => s.options = Options { version: s.options.version.clone(), extra: s.options.extra.clone() }
+        _ => return
+    }
+    s.outbox.push(.SaveOptions(options_text(s.options)))
+}
+
+priv fn option_row(mut v: ui.View<Msg>, key: str, left: str, right: str, second: bool) {
+    v.row(key, ui.Box { h: .Fixed(30.0), align: .Center, gap: 12.0 }) { mut v =>
+        v.text_box("label", key, .Fixed(92.0), .Fixed(17.0), ink(mut v, INK, BODY, ui.FACE_REGULAR))
+        v.row("choices", ui.Box { h: .Fixed(28.0), align: .Center, gap: 2.0, pad: ui.Insets.all(2.0), style: v.style(ui.Style { radius: 7.0, bg: .Some(rgb(CANVAS)) }) }) { mut v =>
+            mode_tab(mut v, left, !second, .Option { key: key.clone(), value: left.clone() })
+            mode_tab(mut v, right, second, .Option { key: key.clone(), value: right.clone() })
+        }
+    }
+}
+
+priv fn settings_sheet(s: State, mut v: ui.View<Msg>) {
+    if !s.preferences { return }
+    sheet(s, mut v, "preferences", 464.0) { mut v => settings_body(s, mut v) }
+}
+
+priv fn settings_body(s: State, mut v: ui.View<Msg>) {
+    let changed = s.options.motion != "system" || s.options.return_key != "open" || s.options.delete_key != "back" || s.options.appearance != "system"
+    v.key(.Char(','), ui.Mods { cmd: true }, .Escape)
+    v.key(.Enter, ui.Mods {}, .Escape)
+    v.text("title", "Settings", ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
+    option_row(mut v, "Motion", "Match macOS", "Reduced", s.options.motion == "reduced")
+    option_row(mut v, "Return key", "Opens", "Renames", s.options.return_key == "rename")
+    option_row(mut v, "Delete key", "Goes Back", "Does Nothing", s.options.delete_key == "none")
+    v.row("foot", ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
+        button(mut v, "reset", "Reset to Defaults", false, changed, .Option { key: "Reset", value: "" })
+        v.space()
+        button(mut v, "done", "Done", true, true, .Escape)
+    }
+}

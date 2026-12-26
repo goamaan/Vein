@@ -353,3 +353,19 @@ settle
 expect shows Duplicates in “Work”
 key Esc
 settle
+# Both states of Reset to Defaults and the selected segments.
+key , c
+settle
+expect shows Reset to Defaults
+expect shows Match macOS
+expect shows Does Nothing
+key Tab
+key Tab
+key Space
+settle
+expect shows Reduced
+size 480 320
+settle
+expect shows Reset to Defaults
+key Esc
+settle

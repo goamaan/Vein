@@ -31,3 +31,56 @@ test "sorting only reverses the primary key and keeps natural and literal ties" 
         }
     }
 }
+
+test "one bulk buffer covers nested folder sizes, branches and name search" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-buffer")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let name = "a long filename beyond inline storage 旅行.txt"
+        for i in 0..16 {
+            std.sys.Fs.make_dir_all("$root/dir$i/sub")?
+            append_to("$root/dir$i/sub/$name", "abc")?
+        }
+        // A buffer per directory would cost over 8 MiB on this fixture.
+        let start = std.perf.heap_bytes()
+        assert folder_bytes(root, || true) == .Some(48)
+        assert std.perf.heap_bytes() - start < 1_048_576
+        let before = std.perf.heap_bytes()
+        let .Some(tree) = grow_twig(root, "root", 2, 0, 0, 1) else { assert false; return }
+        assert tree.bytes == 48 && tree.count == 48 && tree.kids.len() == 6
+        assert std.perf.heap_bytes() - before < 1_048_576
+        let hits: Set<str> = Set.new()
+        let search = std.perf.heap_bytes()
+        seek(root, "filename", false, root, || true, |move items| {
+            for e in items { let _ = hits.insert(e.name.clone()) }
+            true
+        })
+        assert std.perf.heap_bytes() - search < 1_048_576
+        assert hits.len() == 16
+        for i in 0..16 { assert hits.contains("dir$i/sub/$name") }
+    }
+}
+
+test "bulk names survive later batches, cancellation and an empty listing" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-batches")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        std.sys.Fs.make_dir_all("$root/large")?
+        std.sys.Fs.make_dir_all("$root/empty")?
+        let prefix = ""
+        for _ in 0..10 { prefix.push("long-旅行-name-123456") }
+        // Names alone exceed the kernel buffer, even without metadata.
+        for i in 0..1300 { append_to("$root/large/$prefix-$i", "ok")? }
+        let buffer = DirectoryBuffer {}
+        let items = scan_buffered("$root/large", false, mut buffer)?
+        assert items.len() == 1300
+        assert !bulk_while("$root/large", mut buffer, |move _| false)
+        assert !bulk("$root/missing", mut buffer, |move _| ())
+        assert scan_buffered("$root/empty", false, mut buffer)?.is_empty()
+        let names: Set<str> = Set.new()
+        for e in items { assert e.bytes == 2 && names.insert(e.name.clone()) }
+        for i in 0..1300 { assert names.contains("$prefix-$i") }
+    }
+}

@@ -77,7 +77,8 @@ test "duplicate finder stops enumerating inside the first batch on cancellation"
         let root = std.sys.Fs.resolve(tmp.path())?
         for i in 0..12 { std.sys.write_text("$root/$i", "data")? }
         let visits: u64 = 0
-        let completed = bulk_while(root) { move raw =>
+        let buffer = DirectoryBuffer {}
+        let completed = bulk_while(root, mut buffer) { move raw =>
             let _ = raw
             visits += 1
             visits < 3

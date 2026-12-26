@@ -657,7 +657,11 @@ priv fn duplicate_row(s: State, mut v: ui.View<Msg>, i: u64) {
 
 priv fn finder(s: State, mut v: ui.View<Msg>) {
     if !s.finder { return }
-    let list = suggestions(s)
+    if plain_palette(s) && s.ask_list is .Some(list) { finder_rows(s, mut v, list) }
+    else { finder_rows(s, mut v, suggestions(s)) }
+}
+
+priv fn finder_rows(s: State, mut v: ui.View<Msg>, list: Vec<Choice>) {
     let apps = !s.picker.files.is_empty()
     let indexed = s.indexed.active
     let tagging = !s.tag_path.is_empty()

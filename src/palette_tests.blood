@@ -1,0 +1,145 @@
+namespace vein
+
+test "typing and drawing in the palette cost less than two suggestion builds" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let s = sample(32)
+        // Distinct nonmatching places make the temporary set in each ranking
+        // much larger than a frame. Measure one build on this same fixture.
+        for i in 0..2048u64 { s.back.push(Spot { path: "/demo/archive-$i" }) }
+        pick(mut s, 1, false, false)
+        let on = new_lines()
+        defer release_lines(move on)
+        let scene = drawn(s, 1120.0, 720.0)
+        let shell = ui.FakeShell {}
+        let _ = run_update(mut s, .Finder, on)
+        let _ = run_update(mut s, .Ask("rena"), on)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let start = std.perf.heap_bytes()
+        let list = suggestions(s)
+        let one = std.perf.heap_bytes() - start
+        assert one > 100000 && list.len() == 1 && list[0].title == "Rename"
+        for msg in [Msg.Ask("renam"), Msg.AskMove(1)] {
+            let before = std.perf.heap_bytes()
+            let _ = run_update(mut s, msg.clone(), on)
+            scene.invalidate()
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+            let spent = std.perf.heap_bytes() - before
+            assert s.finder && s.ask_on.starts_with("Rename")
+            assert spent < 2 * one
+        }
+    }
+}
+
+test "a file disappearing between the last draw and activation never runs Move to Trash in its place" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for click in [false, true] {
+            let s = sample(2)
+            s.items[2] = Entry { name: "move.txt", search: "move.txt", kind: "Text", identity: "1:4" }
+            pick(mut s, 1, false, false)
+            let on = new_lines()
+            defer release_lines(move on)
+            let _ = run_update(mut s, .Finder, on)
+            let _ = run_update(mut s, .Ask("move"), on)
+            let scene = drawn(s, 1120.0, 720.0)
+            assert words(scene).contains("move.txt") && s.ask_on.starts_with("move.txt")
+            let msg = if click { click_on(s, "move.txt", 9) } else { Msg.AskPick("") }
+            // Same number of files, same selection. No update or draw in between.
+            s.items[2] = Entry { name: "other.txt", search: "other.txt", kind: "Text", identity: "1:5" }
+            assert suggestions(s)[0].msg is .Trash
+            let _ = run_update(mut s, move msg, on)
+            assert !s.finder && s.toast.contains("nothing was done")
+            assert selected(s) == ["/demo/Work/file 0.txt"] && s.acting == 0 && on.work.len() == 0
+        }
+    }
+}
+
+priv fn check_palette(s: State) {
+    if !plain_palette(s) { assert s.ask_list.is_none(); return }
+    let .Some(rows) = s.ask_list else { assert false; return }
+    let now = suggestions(s)
+    assert rows.len() == now.len() && rows.len() <= 9
+    for i in 0..now.len() {
+        assert row_id(s, rows[i]) == row_id(s, now[i])
+        assert rows[i].title == now[i].title && rows[i].note == now[i].note && rows[i].icon == now[i].icon
+    }
+}
+
+test "palette redraw follows updates without replacing the pinned command" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let s = sample(3)
+        pick(mut s, 1, false, false)
+        let on = new_lines()
+        defer release_lines(move on)
+        let _ = run_update(mut s, .Finder, on)
+        check_palette(s)
+        let _ = run_update(mut s, .Ask("move"), on)
+        check_palette(s)
+        let pinned = s.ask_on.clone()
+        let seen = s.ask_rows.clone()
+        assert pinned.starts_with("Move to Trash")
+        let _ = run_update(mut s, .Refresh, on)
+        check_palette(s)
+        let items = s.items.clone()
+        items[2] = Entry { name: "move.txt", search: "move.txt", kind: "Text", identity: "1:4" }
+        answer_with(mut s, "/demo/Work", items, .None)
+        assert s.ask_list.is_none()
+        let _ = run_update(mut s, .Release, on)
+        check_palette(s)
+        assert s.ask_on == pinned && s.ask_rows == seen && ask_row(s, suggestions(s)) == 1
+        assert words(drawn(s, 1120.0, 720.0)).contains("move.txt")
+        let _ = run_update(mut s, .Ask("move to"), on)
+        check_palette(s)
+        assert s.ask_look
+        let _ = run_update(mut s, .AskPick(""), on)
+        assert s.finder && s.toast.starts_with("The list changed") && on.work.len() == 0
+        check_palette(s)
+        let _ = run_update(mut s, .Escape, on)
+        check_palette(s)
+    }
+}
+
+test "the command palette never supplies rows for another picker" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for mode in [Msg.Tags, Msg.OpenWith, Msg.SearchMac] {
+            let s = sample(3)
+            pick(mut s, 1, false, false)
+            let on = new_lines()
+            defer release_lines(move on)
+            let _ = run_update(mut s, .Finder, on)
+            let _ = run_update(mut s, .Ask("rename"), on)
+            check_palette(s)
+            let _ = run_update(mut s, mode.clone(), on)
+            assert s.finder && !plain_palette(s)
+            check_palette(s)
+            let _ = run_update(mut s, .Escape, on)
+            check_palette(s)
+        }
+    }
+}
+
+test "a background change updates displayed rows without updating the remembered rows" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let s = command_scene("two panes")
+        let on = new_lines()
+        defer release_lines(move on)
+        let _ = run_update(mut s, .Finder, on)
+        for q in ["paste", "undo", "rename", "move to"] {
+            let _ = run_update(mut s, .Ask(q.clone()), on)
+            check_palette(s)
+            let seen = s.ask_rows.clone()
+            let pinned = s.ask_on.clone()
+            assert !pinned.is_empty()
+            match q {
+                "paste" => s.clip = []
+                "undo" => s.acting = 1
+                "rename" => { s.acting = 0; change(mut s, .SelectAll) }
+                _ => s.other.path = "/demo/Work/Elsewhere"
+            }
+            let _ = run_update(mut s, .Release, on)
+            check_palette(s)
+            assert s.ask_on == pinned && s.ask_rows == seen
+            assert !as_seen(s, suggestions(s))
+        }
+    }
+}

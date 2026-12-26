@@ -188,6 +188,9 @@ priv struct State {
     ask_on: str = ""
     /// What was listed then. A click just after the list has changed by itself was aimed at this.
     ask_rows: Vec<str> = []
+    /// At most nine plain palette rows for drawing and the next keystroke.
+    /// Unlike ask_rows, these follow background updates. Never used to execute a command.
+    ask_list: Option<Vec<Choice>> = .None
     /// The list had changed by itself when the person last typed or moved the highlight, or at some letter before that, or
     /// listed nothing until now. The next Return then only says so.
     ask_look: bool = false
@@ -1213,6 +1216,7 @@ priv fn privacy_job(home: str, path: str, why: Unread) -> Job {
 
 priv fn change(mut s: State, move msg: Msg) {
     if editing_access(s) && !permission_message(msg) { return }
+    let previous = std.mem.replace(mut s.ask_list, .None)
     let keep_menu = msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_)
     let menu = s.menu
     if !keep_menu { s.menu = false }
@@ -1552,27 +1556,18 @@ priv fn change(mut s: State, move msg: Msg) {
             }
             if !s.tag_path.is_empty() { s.tag_highlight = !q.trim().is_empty(); s.ask_look = false }
             else if q.trim().is_empty() { s.ask_look = false }
-            else if !s.ask.trim().is_empty() && !s.indexed.active && s.picker.files.is_empty() && !as_seen(s, suggestions(s)) { s.ask_look = true }
+            else if !s.ask.trim().is_empty() && !s.indexed.active && s.picker.files.is_empty() {
+                let list = previous ?? suggestions(s)
+                if !as_seen(s, list) { s.ask_look = true }
+            }
             s.ask = move q
             s.ask_at = 0
             s.ask_on = ""
         }
         .AskMove(by) => {
-            let list = suggestions(s)
-            let n = list.len()
-            if n == 0 { return }
-            let from = ask_row(s, list)
-            if shifted(s, list, from, by) { s.ask_look = true }
-            s.ask_on = ""
-            if !s.tag_path.is_empty() && !s.tag_highlight && (by == 1 || by == -1) {
-                s.tag_highlight = true
-                s.ask_at = if by == 1 { 0 } else { n - 1 }
-                return
-            }
-            if !s.tag_path.is_empty() { s.tag_highlight = true }
-            // The highlighted row has gone, so start again from the end the arrow comes from.
-            if from == UNKNOWN && by == 1 { s.ask_at = 0; return }
-            s.ask_at = wrapped(if from == UNKNOWN { 0 } else { from }, by, n)
+            let list = previous ?? suggestions(s)
+            move_highlight(mut s, list, by)
+            if plain_palette(s) { s.ask_list = .Some(move list) }
         }
         .Escape => {
             s.refocus = true
@@ -1791,6 +1786,47 @@ priv fn row_id(s: State, c: Choice) -> str {
 priv fn row_of(s: State, list: Vec<Choice>, id: str) -> u64 {
     for i in 0..list.len() { if row_id(s, list[i]) == id { return i } }
     UNKNOWN
+}
+
+priv fn plain_palette(s: State) -> bool {
+    s.finder && s.tag_path.is_empty() && !s.indexed.active && s.picker.files.is_empty()
+}
+
+priv fn move_highlight(mut s: State, list: Vec<Choice>, by: i64) {
+    let n = list.len()
+    if n == 0 { return }
+    let from = ask_row(s, list)
+    if shifted(s, list, from, by) { s.ask_look = true }
+    s.ask_on = ""
+    if !s.tag_path.is_empty() && !s.tag_highlight && (by == 1 || by == -1) {
+        s.tag_highlight = true
+        s.ask_at = if by == 1 { 0 } else { n - 1 }
+        return
+    }
+    if !s.tag_path.is_empty() { s.tag_highlight = true }
+    // The highlighted row has gone, so start again from the end the arrow comes from.
+    if from == UNKNOWN && by == 1 { s.ask_at = 0; return }
+    s.ask_at = wrapped(if from == UNKNOWN { 0 } else { from }, by, n)
+}
+
+/// Refresh the display after any update. Only a deliberate highlight change
+/// or the first result pins the row ids used by the command safety checks.
+priv fn refresh_palette(mut s: State, joined: bool) {
+    if !s.finder { s.ask_list = .None; return }
+    let plain = plain_palette(s)
+    if !plain && !s.ask_on.is_empty() { return }
+    let ready = std.mem.replace(mut s.ask_list, .None)
+    let list = ready ?? suggestions(s)
+    if s.ask_on.is_empty() {
+        s.ask_rows = []
+        if s.ask_at < list.len() {
+            let at = s.ask_at
+            point_at(mut s, list, at)
+            // Tags always take a moment to read, so the first ones aren't a change.
+            if joined && s.tag_path.is_empty() { s.ask_rows = []; s.ask_look = true }
+        }
+    }
+    if plain { s.ask_list = .Some(move list) }
 }
 
 /// Highlights a row of ⌘K, and remembers what is listed around it.

@@ -1,0 +1,21 @@
+# The first folder is slow. Something is typed in its search field, and then a file in it is found another way.
+file alpha.txt a
+file beta.txt b
+file note.txt n
+stall .
+key f c
+type note
+key k c
+type Search This Mac
+key Enter
+type alpha.txt
+key Enter
+frames 10
+key Enter
+frames 3
+expect loading
+release .
+settle
+expect path .
+expect rows 3
+expect selected alpha.txt

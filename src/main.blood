@@ -318,7 +318,7 @@ priv fn hear(mut s: State, move reply: Reply) {
             let gone = why is .Gone || why is .None
             let stays = !ok && gone && s.went && !s.path.is_empty() && (s.shown == s.tab || s.shown == UNKNOWN)
             // A search in the old folder doesn't follow into the new one.
-            if s.slow && leaving(s) && !stays { s.query = s.going.query.clone(); s.eager = false }
+            if s.slow && leaving(s) && !stays { s.query = s.going.query.clone() }
             let retry = std.mem.replace(mut s.retry, false)
             if ok { s.directory = move directory; let same = s.path == path; s.locked = locked; s.unread = .None; s.slow = false; arrive(mut s, path, move items, stamp); if !same { s.took = took }; if old { reload(mut s) }; return }
             if stays {
@@ -345,7 +345,7 @@ priv fn hear(mut s: State, move reply: Reply) {
         }
         .Counted { gen } => { if gen != s.gen { return }; s.sizing = false; if s.sort == "Size" && !s.renaming && s.query.is_empty() { resort(mut s) } }
         .Found { gen, items } => { if gen == s.seek { add_found(mut s, move items) } }
-        .Sought { gen } => { if gen == s.seek { s.seeking = false; if s.stale { drop_stale(mut s) }; keep_editing(mut s); s.wish = Set.new(); s.keep_top = false; s.eager = false } }
+        .Sought { gen } => { if gen == s.seek { s.seeking = false; if s.stale { drop_stale(mut s) }; keep_editing(mut s); s.wish = Set.new(); s.keep_top = false; s.eager = "" } }
         .Drawn { .. } => {}
         .Note { text } => { if !text.is_empty() { say(mut s, text, text.starts_with("Couldn"), false) } }
         .Acted { out } => {

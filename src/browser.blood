@@ -145,8 +145,8 @@ priv struct State {
     going: Spot = Spot { path: "" }
     /// Search results to select again when a refreshed search finds them.
     wish: Set<str> = Set.new()
-    /// True until a new search has picked its first result.
-    eager: bool = false
+    /// What was searched for, until its best match has been chosen.
+    eager: str = ""
     keep_top: bool = false
     renaming: bool = false
     /// The file being renamed. It stays the same file however the list moves underneath.
@@ -406,7 +406,7 @@ priv fn pick(mut s: State, row: u64, toggle: bool, range: bool) {
         s.anchor = row
     }
     s.cursor = row
-    s.eager = false
+    s.eager = ""
     s.touched = true
 }
 
@@ -599,7 +599,7 @@ priv fn add_found(mut s: State, move items: Vec<Entry>) {
     }
     if s.renaming && s.edit_row == UNKNOWN { for r in 0..s.rows.len() { if is_edited(s, r) { keep_editing(mut s); break } } }
     if s.want_top > s.top && s.keep_top { let top = s.want_top; scroll(mut s, top) }
-    if s.eager && s.picks == 0 && !s.rows.is_empty() { pick(mut s, 0, false, false) }
+    if best_wanted(s) && s.picks == 0 && !s.rows.is_empty() { pick(mut s, 0, false, false) }
 }
 
 /// Swaps results from before a refresh for new ones, remembering which were selected.
@@ -671,7 +671,7 @@ priv fn request(mut s: State, at: Spot) {
     s.keep_top = true
     s.refocus = true
     s.naming = ""
-    s.eager = false
+    s.eager = ""
     s.going = at.clone()
     // Stop counting the last folder.
     s.outbox.push(.Size { gen: s.gen, dir: "", names: [] })
@@ -826,7 +826,7 @@ priv fn arrive(mut s: State, path: str, move items: Vec<Entry>, stamp: i64) {
         }
     }
     // Something was already typed in the search field while the first folder opened.
-    if s.eager && s.picks == 0 && !s.rows.is_empty() { pick(mut s, 0, false, false) }
+    if best_wanted(s) && s.picks == 0 && !s.rows.is_empty() { pick(mut s, 0, false, false) }
     look_deeper(mut s)
     if !same && s.dive.rising { aim_rise(mut s) }
     if !same && mapped(s.view) { s.blooming = true }
@@ -1122,10 +1122,12 @@ priv fn close_window(mut s: State) -> bool {
 }
 
 /// Clears the search and keeps its selected item selected.
+/// Whether the best match is still to be chosen: something was searched for, and is still what is searched for.
+priv fn best_wanted(s: State) -> bool { !s.eager.is_empty() && s.eager == s.query }
+
 priv fn clear_search(mut s: State) {
     let name = if s.picks == 1 { s.items[s.rows[chosen(s)]].name.clone() } else { spot(s).name }
     s.query = ""
-    s.eager = false
     drop_found(mut s)
     look_deeper(mut s)
     choose_names(mut s, if name.is_empty() { [] } else { [move name] })
@@ -1208,8 +1210,8 @@ priv fn change(mut s: State, move msg: Msg) {
             filter(mut s)
             look_deeper(mut s)
             // The best match is chosen as you type. Nothing has been asked for yet while a filter is unfinished.
-            s.eager = !s.query.trim().is_empty() && complete_query(s)
-            if s.eager && !s.rows.is_empty() { pick(mut s, 0, false, false) }
+            s.eager = if s.query.trim().is_empty() || !complete_query(s) { "" } else { s.query.clone() }
+            if best_wanted(s) && !s.rows.is_empty() { pick(mut s, 0, false, false) }
         }
         .Sort(key) => {
             s.down = if key == s.sort { !s.down } else { key == "Size" || key == "Date Modified" }

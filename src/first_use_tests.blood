@@ -471,7 +471,7 @@ test "a search given up before its folder opens selects nothing there" {
         let s = State { home: "/demo" }
         request(mut s, Spot { path: "/demo" })
         change(mut s, .Query("kind:pdf"))
-        assert s.eager
+        assert best_wanted(s)
         change(mut s, if keys == "" { .Query("") } else if keys == "Esc" { .Escape } else { .ClearSearch })
         answer_with(mut s, "/demo", sample(5).items.clone(), .None)
         assert s.query == "" && s.rows.len() == 6 && s.picks == 0
@@ -482,10 +482,23 @@ test "a search given up before its folder opens selects nothing there" {
         request(mut s, Spot { path: "/demo/Next", query: own.clone() })
         change(mut s, .Slow(s.gen))
         change(mut s, .Query("kind:pdf"))
-        assert s.eager
+        assert best_wanted(s)
         answer_with(mut s, "/demo/Next", sample(5).items.clone(), .None)
         assert s.query == own && s.rows.len() > 0 && s.picks == 0
     }
+}
+
+test "a file chosen by name is never swapped for the best match of an earlier search" {
+    let s = sample(5)
+    reload(mut s)
+    change(mut s, .Query("kind:pdf"))
+    assert best_wanted(s)
+    change(mut s, .Show("file 3.txt"))
+    assert s.picks == 1 && !best_wanted(s)
+    let items = s.items.clone()
+    answer_with(mut s, "/demo/Work", items, .None)
+    change(mut s, .Escape)
+    assert s.picks == 0 || s.items[s.rows[chosen(s)]].name == "file 3.txt"
 }
 
 test "an unfinished filter chooses nothing, before the folder opens or after" {
@@ -495,7 +508,7 @@ test "an unfinished filter chooses nothing, before the folder opens or after" {
             if early { request(mut s, Spot { path: "/demo" }) }
             change(mut s, .Query(q.clone()))
             if early { answer_with(mut s, "/demo", sample(5).items.clone(), .None) }
-            assert s.picks == 0 && !s.eager
+            assert s.picks == 0 && !best_wanted(s)
             change(mut s, .Escape)
             assert s.picks == 0 && s.rows.len() == 6
         }

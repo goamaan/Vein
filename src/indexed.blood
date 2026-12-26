@@ -67,7 +67,13 @@ priv fn index_pick(mut s: State, i: u64) {
     s.refocus = true
     let dir = folder_of(path)
     if s.path == dir && !s.loading { change(mut s, .Show(leaf(path))) }
-    else { go(mut s, dir); s.want = [leaf(path)] }
+    else {
+        go(mut s, dir)
+        s.want = [leaf(path)]
+        // That folder may have been on its way already, with something else typed in its search field.
+        s.query = ""
+        s.going.query = ""
+    }
 }
 
 priv fn allowed_result(path: str, folder: str, hidden: bool) -> bool {

@@ -260,3 +260,24 @@ type p118
 size 1120 360
 key \ c
 expect in-view
+# It goes away again, by its own key or by choosing another view, and the grid gets all its columns back.
+key \ c
+settle
+size 1120 720
+frames 80
+key 2 co
+settle
+key Home
+type p130
+expect in-view
+key \ c
+expect in-view
+key \ c
+expect view Grid
+expect in-view
+settle
+key \ c
+settle
+key 2 co
+expect view Grid
+expect in-view

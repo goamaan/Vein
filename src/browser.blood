@@ -419,10 +419,20 @@ priv fn lines(n: u64, across: u64) -> u64 { (n + across - 1) / across }
 priv fn mapped(view: str) -> bool { view == "Sizes" || view == "Veins" }
 priv fn tall(s: State, wide: f32) -> f32 { if mapped(s.view) { 0.0 } else { lines(s.rows.len(), lanes(s.view, wide)).to_f32() * line_h(s.view) + 8.0 } }
 priv fn limit(s: State) -> f32 { std.num.max(tall(s, s.wide) - s.page, 0.0) }
-priv fn scroll(mut s: State, top: f32) { if top == top { s.top = std.num.clamp(top, 0.0, limit(s)) } }
+priv fn scroll(mut s: State, top: f32) { measure(mut s); if top == top { s.top = std.num.clamp(top, 0.0, limit(s)) } }
+
+/// Works out the size the list has now. Whatever is being done may just have opened or closed a panel, so this is
+/// asked again wherever the list scrolls.
+priv fn measure(mut s: State) {
+    if s.window_w <= 0.0 || s.window_h <= 0.0 { return }
+    let f = frame_of(s, s.window_w, s.window_h)
+    // The pointer reports sizes to a sixteenth of a point.
+    if (f.width - s.wide).abs() > 0.1 || (f.page - s.page).abs() > 0.1 { s.wide = f.width; s.page = f.page }
+}
 
 priv fn show_row(mut s: State, row: u64) {
     if mapped(s.view) { return }
+    measure(mut s)
     let h = line_h(s.view)
     let y = (row / lanes(s.view, s.wide)).to_f32() * h
     if y < s.top { scroll(mut s, y) }

@@ -205,7 +205,7 @@ test "the keys and the previews know the size of the list, wherever the pointer 
 }
 
 @budget(max_heap_allocs: 0)
-priv fn fit_quietly(mut s: State) { fit_list(mut s) }
+priv fn fit_quietly(mut s: State) { keep_fitted(mut s) }
 
 test "keeping up with the window's size costs no memory when it hasn't changed" {
     for view in ["List", "Grid", "Sizes", "Veins"] {
@@ -216,7 +216,7 @@ test "keeping up with the window's size costs no memory when it hasn't changed" 
         s.path = "/Users/somebody-with-a-longer-name/Documents"
         s.window_w = 1300.0
         s.window_h = 800.0
-        fit_list(mut s)
+        keep_fitted(mut s)
         let (w, h) = (s.wide, s.page)
         for _ in 0..3 { fit_quietly(mut s) }
         assert w > 911.0 && s.wide == w && s.page == h

@@ -20,7 +20,7 @@ Package {
             "beginDraggingSessionWithItems:event:source:", "blood_ui_post_event", "changeCount", "class_addMethod",
             "clearContents", "contentView", "convertPoint:fromView:", "count", "currentEvent", "draggingLocation",
             "draggingSource", "draggingSourceOperationMask", "fileURLWithPath:", "iconForFile:", "CGImageForProposedRect:context:hints:",
-            "initWithPasteboardWriter:", "isKindOfClass:", "locationInWindow", "objc_autoreleasePoolPop",
+            "bounds", "initWithPasteboardWriter:", "isKindOfClass:", "locationInWindow", "objc_autoreleasePoolPop",
             "objc_autoreleasePoolPush", "objc_getClass", "objectAtIndex:", "pasteboardWithName:",
             "propertyListForType:", "registerForDraggedTypes:", "sel_registerName", "setDraggingFrame:contents:",
             "setPropertyList:forType:", "sharedApplication", "sharedWorkspace", "accessibilityDisplayShouldReduceMotion", "shellHandle",

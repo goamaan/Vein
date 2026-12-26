@@ -97,6 +97,9 @@ priv struct State {
     /// Where the scroll bar was when it was picked up.
     grab: f32 = 0.0
     wide: f32 = 911.0
+    /// The size of the window, once there is one.
+    window_w: f32 = 0.0
+    window_h: f32 = 0.0
     /// "List", "Grid" or "Sizes".
     view: str = "List"
     details: bool = false
@@ -457,11 +460,23 @@ priv fn lines(n: u64, across: u64) -> u64 { (n + across - 1) / across }
 /// Whether this view is a picture of the folder that doesn’t scroll.
 priv fn mapped(view: str) -> bool { view == "Sizes" || view == "Veins" }
 priv fn tall(s: State, wide: f32) -> f32 { if mapped(s.view) { 0.0 } else { lines(s.rows.len(), lanes(s.view, wide)).to_f32() * line_h(s.view) + 8.0 } }
+/// How far down a list of this size is on screen. It may have grown since it was last scrolled.
+priv fn top_in(s: State, wide: f32, page: f32) -> f32 { std.num.clamp(s.top, 0.0, std.num.max(tall(s, wide) - page, 0.0)) }
 priv fn limit(s: State) -> f32 { std.num.max(tall(s, s.wide) - s.page, 0.0) }
-priv fn scroll(mut s: State, top: f32) { if top == top { s.top = std.num.clamp(top, 0.0, limit(s)) } }
+priv fn scroll(mut s: State, top: f32) { measure(mut s); if top == top { s.top = std.num.clamp(top, 0.0, limit(s)) } }
+
+/// Works out the size the list has now. Whatever is being done may just have opened or closed a panel, so this is
+/// asked again wherever the list scrolls.
+priv fn measure(mut s: State) {
+    if s.window_w <= 0.0 || s.window_h <= 0.0 { return }
+    let f = frame_of(s, s.window_w, s.window_h)
+    // The pointer reports sizes to a sixteenth of a point.
+    if (f.width - s.wide).abs() > 0.1 || (f.page - s.page).abs() > 0.1 { s.wide = f.width; s.page = f.page }
+}
 
 priv fn show_row(mut s: State, row: u64) {
     if mapped(s.view) { return }
+    measure(mut s)
     let h = line_h(s.view)
     let y = (row / lanes(s.view, s.wide)).to_f32() * h
     if y < s.top { scroll(mut s, y) }
@@ -477,12 +492,13 @@ priv fn row_at(s: State, x: f32, y: f32, w: f32, h: f32) -> u64 {
     }
     if s.view == "Veins" { return if node_at(s, x, y, w, h) is .Some(n) { n.row } else { UNKNOWN } }
     let across = lanes(s.view, w)
-    let line = ((s.top + y) / line_h(s.view)).to_u64()
+    let top = top_in(s, w, h)
+    let line = ((top + y) / line_h(s.view)).to_u64()
     let at: u64 = line
     if s.view == "Grid" {
         let lane = (std.num.max(x - EDGE, 0.0) / cell_w(w)).to_u64()
         let in_x = x - EDGE - lane.to_f32() * cell_w(w)
-        let in_y = s.top + y - line.to_f32() * CELL_H
+        let in_y = top + y - line.to_f32() * CELL_H
         if lane >= across || in_x < 4.0 || in_x > cell_w(w) - 4.0 || in_y < 4.0 || in_y > CELL_H - 4.0 { return UNKNOWN }
         at = line * across + lane
     }
@@ -1000,7 +1016,8 @@ priv fn settle(mut s: State, how: str) {
 }
 
 priv fn can_empty(s: State) -> bool { in_trash(s) && !s.locked && !s.items.is_empty() && s.query.is_empty() }
-priv fn in_trash(s: State) -> bool { s.path == trash_dir(s.home) }
+/// Asked before every message, so nothing is allocated for an ordinary folder.
+priv fn in_trash(s: State) -> bool { s.path.ends_with("/.Trash") && s.path == trash_dir(s.home) }
 
 priv fn act(mut s: State, move op: Op) {
     s.act_hands.push(s.hands)
@@ -1248,7 +1265,7 @@ priv fn change(mut s: State, move msg: Msg) {
         .SwitchPane => { let _ = switch_pane(mut s) }
         .OtherSort(key) => { if switch_pane(mut s) { change(mut s, .Sort(move key)) } }
         .Across(copy) => send_across(mut s, copy)
-        .OtherWheel { dy, height } => { s.other.top = std.num.clamp(s.other.top + dy, 0.0, std.num.max(s.other.rows.len().to_f32() * ROW + 8.0 - height, 0.0)) }
+        .OtherWheel { dy, height } => { let most = std.num.max(s.other.rows.len().to_f32() * ROW + 8.0 - height, 0.0); s.other.top = std.num.clamp(std.num.min(s.other.top, most) + dy, 0.0, most) }
         .OtherPress { row, toggle, range, menu, x, y } => {
             // Nothing is left of an earlier press.
             s.held = false

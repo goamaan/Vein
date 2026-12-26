@@ -119,7 +119,7 @@ test "a right-click menu closes once it is about something else, and a click alr
                         let moved = target(s) != before
                         assert moved == !(how == "the same" || (row == UNKNOWN && (how == "nothing" || how.contains("name"))))
                         let picks = s.picks
-                        let acts = for c in menu_items(s) { if row_id(s, c) == title { break aimed(c.msg) } } else { true }
+                        let acts = aimed(item.msg)
                         // The next thing the window hears closes it, before it is drawn again.
                         let _ = run_update(mut s, .Release, on)
                         if s.menu == moved { wrong.push("The menu for $title, $place, $how: ${s.menu}. ") }
@@ -244,7 +244,7 @@ test "a selection by hand ends what a listing on its way was to select" {
     assert wrong == ""
 }
 
-test "a press on one menu item never ends on another that moved under the pointer" {
+test "the right-click menu keeps its rows until it closes" {
     let s = command_scene("a folder")
     reload(mut s)
     change(mut s, .Press { x: 300.0, y: 100.0, wx: 300.0, wy: 100.0, row: 2, clicks: 1, toggle: false, range: false, menu: true })
@@ -254,18 +254,100 @@ test "a press on one menu item never ends on another that moved under the pointe
     let .Some(paste) = scene.rect_of(card.child("Paste 1 item ⌘V")) else { assert false; return }
     let (x, y) = (paste.x + 20.0, paste.y + 14.0)
     pane_input(mut s, mut scene, .Down { x, y })
-    // The refresh lands, and Tags… joins the menu above it.
+    // The refresh lands, and Tags… would now be offered above it.
     s.loading = false
     scene.invalidate()
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
     let .Some(now) = scene.rect_of(card.child("Paste 1 item ⌘V")) else { assert false; return }
-    assert now.y > paste.y
+    assert now.y == paste.y && menu_items(s).len() > s.menu_rows.len()
     s.toast = ""
     scene.input_with(mut s, .Up { x, y }, draw, |mut state, move msg, move cmds| {
         if msg is .MenuPick { name, .. } { state.toast = name.clone() }
         move cmds
     })
-    assert s.toast.is_empty()
+    assert s.toast == "Paste 1 item ⌘V"
+    // One that can't be used by the time it is clicked says so.
+    let s = command_scene("a folder")
+    change(mut s, .Press { x: 300.0, y: 100.0, wx: 300.0, wy: 100.0, row: 2, clicks: 1, toggle: false, range: false, menu: true })
+    reload(mut s)
+    let seen = s.menu_aim
+    assert menu_choice(mut s, "Tags…", seen).is_none() && !s.menu && s.toast.starts_with("That can’t be done right now")
+}
+
+/// What a click on a row of ⌘K sends, as it is drawn now.
+priv fn click_on(s: State, title: str, room: u64) -> Msg {
+    let list = suggestions(s)
+    let i = for i in 0..list.len() { if list[i].title == title { break i } } else { UNKNOWN }
+    let at = ask_row(s, list)
+    let first = (if at == UNKNOWN { 0 } else { at }) / room * room
+    assert i >= first && i < first + room
+    .AskClick { row: row_id(s, list[i]), slot: i - first, room }
+}
+
+/// Another program puts a file in the open folder, and Vein notices.
+priv fn joins(mut s: State, move item: Entry) {
+    s.items.push(move item)
+    s.picked.push(false)
+}
+
+test "a click on a command that has only just come under the pointer highlights it, and the next one does it" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for how in ["nothing", "one joins", "one leaves", "the page changes"] {
+            let on = new_lines()
+            defer release_lines(move on)
+            let s = sample(3)
+            let room: u64 = if how == "the page changes" { 2 } else { 9 }
+            let one = Entry { name: "mo.txt", search: "mo.txt", kind: "Text", identity: "1:70" }
+            pick(mut s, 1, false, false)
+            if how != "one joins" { joins(mut s, one.clone()) }
+            asking(mut s, "mo", on)
+            if how == "the page changes" { let _ = run_update(mut s, .AskMove(1), on) }
+            defer Darwin.give_up(s.meter)
+            let was: u64 = if how == "one joins" { 0 } else { 1 }
+            assert suggestions(s)[was].title == "Move to Trash"
+            match how {
+                "one joins" => { joins(mut s, move one) }
+                "one leaves" => { let _ = (try s.items.pop(), try s.picked.pop()) }
+                // The highlight goes on to the next page by itself as another joins above it.
+                "the page changes" => { joins(mut s, Entry { name: "mo", search: "mo", kind: "Text", identity: "1:80" }) }
+                _ => {}
+            }
+            let _ = run_update(mut s, .Release, on)
+            let click = click_on(s, "Move to Trash", room)
+            let _ = run_update(mut s, click, on)
+            if how != "nothing" {
+                assert s.finder && s.acting == 0 && lit(s).starts_with("Move to Trash")
+                let again = click_on(s, "Move to Trash", room)
+                let _ = run_update(mut s, again, on)
+            }
+            assert !s.finder && s.acting == 1
+        }
+        // So does one that comes up where nothing was listed.
+        {
+            let on = new_lines()
+            defer release_lines(move on)
+            let s = sample(3)
+            asking(mut s, "move to t", on)
+            defer Darwin.give_up(s.meter)
+            assert suggestions(s).is_empty()
+            pick(mut s, 1, false, false)
+            s.ask_aim = target(s)
+            let _ = run_update(mut s, .Release, on)
+            let click = click_on(s, "Move to Trash", 9)
+            let _ = run_update(mut s, click, on)
+            assert s.finder && s.acting == 0
+        }
+        // A file is shown at the first click, wherever it is.
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(3)
+        asking(mut s, "file", on)
+        defer Darwin.give_up(s.meter)
+        let click = click_on(s, "file 2.txt", 9)
+        joins(mut s, Entry { name: "a file.txt", search: "a file.txt", kind: "Text", identity: "1:90", folder: true })
+        let _ = run_update(mut s, click, on)
+        assert !s.finder && selected(s) == ["/demo/Work/file 2.txt"]
+    }
 }
 
 test "several selected files keep their commands through a refresh that changes nothing" {
@@ -419,11 +501,13 @@ test "another command's name never offers Undo or Redo" {
 test "no two items in the right-click menu go by the same name" {
     let s = command_scene("two panes")
     s.other.path = "/demo/Work/Trash"
+    note_across(mut s)
     let names: Set<str> = Set.new()
     let trash: u64 = 0
     for c in menu_items(s) { assert names.insert(row_id(s, c)); if c.title == "Move to Trash" { trash += 1 } }
     assert trash == 2
     let aim = target(s)
+    s.menu_rows = menu_items(s)
     assert menu_choice(mut s, "Move to Trash ⌘⌫", aim) is .Some(m) && m is .Trash
     assert menu_choice(mut s, row_id(s, Choice { title: "Move to Trash", note: "F6", icon: "", msg: .Across(false) }), aim) is .Some(m) && m is .Across(_)
 }
@@ -604,16 +688,115 @@ test "copying or moving to the other pane is refused once that pane shows anothe
                 s.meter = Darwin.blank(8, 8)
                 defer Darwin.give_up(s.meter)
                 let _ = run_update(mut s, if menu { Msg.Press { x: 300.0, y: 100.0, wx: 300.0, wy: 100.0, row: 2, clicks: 1, toggle: false, range: false, menu: true } } else { Msg.Finder }, on)
-                if !menu { let _ = run_update(mut s, .Ask("Move to Archive"), on) }
+                if !menu { let _ = run_update(mut s, .Ask("Move to Archiv"), on) }
+                // Drawn before or after the change, it is refused.
                 let id = for c in if menu { menu_items(s) } else { commands(s) } { if c.msg is .Across(copy) && !copy { break row_id(s, c) } } else { "" }
                 assert !id.is_empty()
                 if how == "another by that name" { s.other.path = "/demo/Elsewhere/Archive" }
                 if how == "replaced at the same path" { s.other.directory = "7:1" }
+                // The last letter is typed after it.
+                if !menu { let _ = run_update(mut s, .Ask("Move to Archive"), on) }
+                else { id = for c in menu_items(s) { if c.msg is .Across(copy) && !copy { break row_id(s, c) } } else { "" } }
                 let _ = run_update(mut s, if menu { Msg.MenuPick { name: move id, aim: s.menu_aim } } else { Msg.AskPick("") }, on)
                 assert s.acting == (if how == "the same" { 1 } else { 0 }) && s.toast.contains("nothing was done") == (how != "the same")
             }
         }
     }
+}
+
+test "the other pane can finish opening while ⌘K is open" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = command_scene("two panes")
+        s.other.directory = ""
+        s.other.loading = true
+        asking(mut s, "Move to Archive", on)
+        defer Darwin.give_up(s.meter)
+        s.other.directory = "1:1"
+        s.other.loading = false
+        let _ = run_update(mut s, .AskPick(""), on)
+        assert s.acting == 1
+    }
+}
+
+test "the name of the other folder never finds another command that changes something" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        // Pieces of the names of the commands themselves: Trash, rash, ash, T, Tr, Path, Name and so on.
+        let seen: Set<str> = Set.new()
+        let names: Vec<str> = []
+        for title in all_titles() {
+            for word in title.split(" ") {
+                let plain = for i in 0..word.len() { if word.byte(i) > 127 { break false } } else { true }
+                if !plain || word.is_empty() || word.contains("/") { continue }
+                for i in 0..std.num.min(word.len(), 4) { if seen.insert(word[i..word.len()].clone()) { names.push(word[i..word.len()].clone()) } }
+                for i in 1..std.num.min(word.len(), 3) { if seen.insert(word[0..i].clone()) { names.push(word[0..i].clone()) } }
+            }
+        }
+        assert seen.contains("Trash") && seen.contains("ash") && seen.contains("T") && names.len() > 100
+        let wrong = ""
+        for name in names {
+            for verb in ["Move", "Copy"] {
+                for state in ["ready", "busy", "closed"] {
+                    let on = new_lines()
+                    defer release_lines(move on)
+                    let s = command_scene("two panes")
+                    s.meter = Darwin.blank(8, 8)
+                    defer Darwin.give_up(s.meter)
+                    s.other.path = "/demo/Work/$name"
+                    s.other.loading = state == "busy"
+                    if state == "closed" { change(mut s, .Split) }
+                    let _ = run_update(mut s, .Finder, on)
+                    let _ = run_update(mut s, .Ask("$verb to $name"), on)
+                    // Without the other pane, "Move to T" is the beginning of Move to Trash.
+                    if state == "closed" && "move to trash".starts_with(std.text.lower("$verb to $name")) { continue }
+                    let _ = run_update(mut s, .AskPick(""), on)
+                    let job = on.work.try_recv()
+                    let sent = job is .Ok(.Act { op }) && op is .Transfer { copy, dir, .. } && copy == (verb == "Copy") && dir == "/demo/Work/$name"
+                    if state == "ready" { if !sent || s.acting != 1 { wrong.push("$verb to $name wasn't done. ") } }
+                    else if !kept(s) { wrong.push("$verb to $name, $state. ") }
+                    if state == "busy" && s.toast != "Wait for both folders to open." { wrong.push("$verb to $name said ${s.toast}. ") }
+                }
+            }
+        }
+        assert wrong == ""
+    }
+}
+
+test "a change that finishes after something else was selected leaves the selection alone" {
+    for kind in ["Duplicate", "Undo", "Redo", "New Folder"] {
+        for then in ["nothing", "a click", "a click and another change"] {
+            let s = sample(4)
+            pick(mut s, 1, false, false)
+            s.undo = "Move to Trash"
+            s.redo = "Move to Trash"
+            match kind { "Duplicate" => change(mut s, .Duplicate), "Undo" => change(mut s, .Undo), "Redo" => change(mut s, .Redo), _ => change(mut s, .NewFolder) }
+            if then != "nothing" { pick(mut s, 3, false, false) }
+            if then == "a click and another change" { change(mut s, .Trash) }
+            let items = made(s)
+            let folder = if kind == "New Folder" { "/demo/Work/New Folder" } else { "" }
+            hear(mut s, .Acted { out: Outcome { did: true, folder, select: ["/demo/Work/New Folder"] } })
+            if then == "a click and another change" {
+                items.retain(|e| e.name != "file 2.txt")
+                hear(mut s, .Acted { out: Outcome { did: true } })
+            }
+            answer_with(mut s, "/demo/Work", items, .None)
+            assert selected(s) == (if then == "nothing" { ["/demo/Work/New Folder"] } else if then == "a click" { ["/demo/Work/file 2.txt"] } else { [] })
+            assert s.renaming == (then == "nothing" && kind == "New Folder") && s.act_hands.is_empty()
+        }
+    }
+}
+
+test "a new folder made after a click during a long copy is still ready to be named" {
+    let s = sample(3)
+    change(mut s, .NewFolder)
+    pick(mut s, 1, false, false)
+    change(mut s, .NewFolder)
+    hear(mut s, .Acted { out: Outcome { did: true } })
+    let items = made(s)
+    hear(mut s, .Acted { out: Outcome { did: true, folder: "/demo/Work/New Folder", select: ["/demo/Work/New Folder"] } })
+    answer_with(mut s, "/demo/Work", items, .None)
+    assert s.renaming && selected(s) == ["/demo/Work/New Folder"]
 }
 
 test "a file selected by hand stays selected when a duplicate was still to be shown" {

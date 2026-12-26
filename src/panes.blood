@@ -192,7 +192,7 @@ priv fn switch_pane(mut s: State) -> bool {
     s.typed = ""
     s.fresh = Set.new()
     s.lit = false
-    s.touched = true
+    s.hands += 1
     s.refocus = true
     s.sizing = false
     s.growing = 0

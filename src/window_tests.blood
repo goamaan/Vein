@@ -342,6 +342,7 @@ test "tabs switched before they load keep their own folders" {
 
 test "a new folder opens for naming only where it was made" {
     let s = sample(1)
+    s.act_hands = [s.hands]
     hear(mut s, .Acted { out: Outcome { did: true, folder: "/demo/Work/New Folder", select: ["/demo/Work/New Folder"] } })
     assert !s.renaming
     let items = made(s)
@@ -505,7 +506,7 @@ test "the scroll bar works when the list only just overflows" {
 test "a change in a neighbouring folder leaves this selection alone" {
     let s = sample(3)
     pick(mut s, 1, false, false)
-    s.touched = false
+    s.act_hands = [s.hands]
     hear(mut s, .Acted { out: Outcome { did: true, select: ["/demo/Work2/other.txt"] } })
     assert s.want == ["file 0.txt"]
 }

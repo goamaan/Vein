@@ -1,0 +1,26 @@
+# The other pane is still being read, so Move to Ash can’t be done yet. Move to Trash, which has the same letters in it, must not be done instead.
+dir Ash
+file alpha.txt a
+settle
+key Home
+key \ c
+settle
+key Down
+stall Ash
+key r c
+frames 32
+key k c
+type Move to Ash
+key Enter
+frames 2
+expect says Wait for both folders to open.
+release Ash
+settle
+expect file alpha.txt a
+# Once it is, the same words do it.
+key k c
+type Move to Ash
+key Enter
+settle
+expect file Ash/alpha.txt a
+expect absent alpha.txt

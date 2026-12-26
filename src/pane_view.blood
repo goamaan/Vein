@@ -70,7 +70,7 @@ priv fn inactive(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
                         v.row("ways", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
                             let private = s.other.unread is .Private
                             button(mut v, "retry", "Try Again", !private, !s.other.loading, .RetryOther)
-                            if private { button(mut v, "allow", if width < 330.0 { "Settings…" } else { "Open Privacy & Security" }, true, true, .OtherPrivacy) }
+                            if private { button(mut v, "allow", if width < 330.0 { "Allow…" } else { "Open Privacy & Security" }, true, true, .OtherPrivacy) }
                         }
                     } else if !opening_other(s) {
                         v.text("title", if !s.other.query.is_empty() { "No matches" } else { "Empty folder" }, ink(mut v, SOFT, BODY, ui.FACE_MEDIUM))
@@ -135,7 +135,7 @@ priv fn split_footer(s: State, mut v: ui.View<Msg>, width: f32) {
     let room = if width >= 640.0 { (width - 470.0) / 2.0 } else { (width - 260.0) / 2.0 }
     let destination = fit(mut v, pane_title(s, s.other.path), std.num.min(room, 200.0), ui.Font.sized(DETAIL, ui.FACE_MEDIUM))
     let count = if s.picks == 0 { count_of(s.rows.len()) } else { "${grouped(s.picks)} selected" }
-    let hint = if s.other.failed { "Other folder unavailable" } else if same { "Open a different folder" } else if s.seeking { "Searching…" } else { count.clone() }
+    let hint = if !(s.unread is .None) { unread_status(s.unread) } else if s.other.failed { "Other folder unavailable" } else if same { "Open a different folder" } else if s.seeking { "Searching…" } else { count.clone() }
     v.row("status", ui.Box { h: .Fixed(FOOT), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
         if width >= 640.0 { v.text("count", hint, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR)) }
         v.space()

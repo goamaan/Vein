@@ -480,7 +480,7 @@ priv fn unreadable(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
         v.spacer("gap-2", .Fixed(1.0), .Fixed(8.0))
         v.row("ways", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
             button(mut v, "again", "Try Again", !private, !s.loading, .Refresh)
-            if private { button(mut v, "allow", if width < 330.0 { "Settings…" } else { "Open Privacy & Security" }, true, true, .Privacy) }
+            if private { button(mut v, "allow", if width < 330.0 { "Allow…" } else { "Open Privacy & Security" }, true, true, .Privacy) }
         }
     }
 }
@@ -507,6 +507,8 @@ priv fn floating(mut v: ui.View<Msg>) -> ui.StyleId {
     })
 }
 
+priv fn unread_status(why: Unread) -> str { if why is .Gone { "Not found" } else { "Can’t be opened" } }
+
 priv fn status(s: State, mut v: ui.View<Msg>) {
     rule(mut v, "above-status")
     v.row("status", ui.Box { h: .Fixed(FOOT), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
@@ -515,7 +517,7 @@ priv fn status(s: State, mut v: ui.View<Msg>) {
         let known = true
         for i in s.rows { if s.picks == 0 || s.picked[i] { if s.items[i].bytes == UNKNOWN { known = false } else { bytes += s.items[i].bytes } } }
         let size = if known || !s.items.is_empty() && bytes > 0 { ", ${size_text(bytes)}${if known { "" } else { " in files" }}" } else { "" }
-        let text = if s.path.is_empty() { "" } else if !(s.unread is .None) { if s.unread is .Gone { "Not found" } else { "Can’t be opened" } }
+        let text = if s.path.is_empty() { "" } else if !(s.unread is .None) { unread_status(s.unread) }
             else if s.picks > 0 { "${grouped(s.picks)} of ${grouped(total)} selected$size" }
             else if !s.query.is_empty() { "${grouped(total)} ${if total == 1 { "match" } else { "matches" }}" }
             else { "${grouped(total)} ${if total == 1 { "item" } else { "items" }}$size" }

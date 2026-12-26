@@ -336,6 +336,7 @@ test "split refused pane has separate open, retry and privacy actions" {
     let empty = browser_id().child("body").child("other").child("contents").child("empty")
     let ways = empty.child("ways")
     let compact = drawn(s, 480.0, 320.0)
+    assert words(compact).contains("Allow…")
     let .Some(button) = compact.rect_of(ways.child("allow")) else { assert false; return }
     assert button.x >= 240.0 && button.x + button.w <= 480.0 && button.y + button.h <= 288.0
     let scene = drawn(s, 1120.0, 720.0)
@@ -355,6 +356,11 @@ test "split refused pane has separate open, retry and privacy actions" {
     pane_input(mut s, mut scene, .Down { x: body.x + 16.0, y: body.y + 14.0 })
     pane_input(mut s, mut scene, .Up { x: body.x + 16.0, y: body.y + 14.0 })
     assert s.right && s.unread is .Private && s.path == target && s.rows.is_empty()
+    let refused = words(drawn(s, 1120.0, 720.0))
+    assert refused.contains("Can’t be opened") && !refused.contains("0 items")
+    s.unread = .Gone
+    assert words(drawn(s, 1120.0, 720.0)).contains("Not found")
+    s.unread = .Private
     change(mut s, .SwitchPane)
     activate(mut s, ways.child("retry"))
     assert !s.right && s.other.loading

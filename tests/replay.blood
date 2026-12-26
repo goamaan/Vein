@@ -32,6 +32,13 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
     }
     blank_thumbs(on.paint, on.replies)
     blank_thumbs(on.enlarge, on.replies)
+    while on.index.len() > 0 {
+        if on.index.try_recv() is .Ok(.Index { serial, folder, query, .. }) && !query.is_empty() {
+            log.push("spotlight $query")
+            let fixture = if folder.is_empty() { "${s.home}/Work/Archive/Invoice.pdf" } else { "$folder/Archive/Invoice.pdf" }
+            assert on.replies.try_send(.Indexed { serial, paths: [fixture], note: "" }).is_ok()
+        }
+    }
     while on.watch.len() > 0 { let _ = on.watch.try_recv() }
     while on.looks.len() > 0 {
         if (on.looks.try_recv()) is .Ok(path) { log.push("qlmanage ${leaf(path)}") }

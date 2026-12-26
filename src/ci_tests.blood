@@ -1,0 +1,110 @@
+namespace vein
+
+// Never inherit credentials or contact a remote. Git resolves the layer refs
+// against the disposable repository, and refuses all non-file transports.
+priv fn ci_command(root: str, program: str, move args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command(program)
+    cmd.cwd = root.clone()
+    cmd.args = move args
+    cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=$root", "GIT_CONFIG_NOSYSTEM=1", "GIT_ALLOW_PROTOCOL=file",
+        "GIT_AUTHOR_DATE=2001-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2001-01-01T00:00:00Z"])
+    move cmd
+}
+
+priv fn ci_git(root: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    std.sys.Process.run(ci_command(root, "/usr/bin/git", move args))?.stdout.trim()
+}
+
+priv fn check_event(root: str, sha: str, event: str, body: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.write_text("$root/event.json", body)?
+    let cmd = ci_command(root, "/usr/bin/python3", ["ci_tree.py"])
+    let .Some(env) = cmd.env else { return false }
+    let vars = env.clone()
+    vars.push("GITHUB_EVENT_NAME=$event")
+    vars.push("GITHUB_EVENT_PATH=$root/event.json")
+    vars.push("GITHUB_SHA=$sha")
+    vars.push("GITHUB_REF=refs/heads/main")
+    cmd.env = .Some(move vars)
+    std.sys.Process.run_status(cmd)?.status is .Code { code: 0 }
+}
+
+test "CI checks the combined tree, current layer tips and every integration commit" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-stack")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        std.sys.write_text("$root/ci_tree.py", std.sys.Fs.read_text("scripts/ci_tree.py")?)?
+        let _ = ci_git(root, ["init", "-q", "-b", "main"])?
+        let _ = ci_git(root, ["config", "user.name", "Fixture"])?
+        let _ = ci_git(root, ["config", "user.email", "test@example.invalid"])?
+        let _ = ci_git(root, ["remote", "add", "origin", "$root/.git"])?
+        let _ = ci_git(root, ["commit", "--allow-empty", "-qm", "base"])?
+        let base = ci_git(root, ["rev-parse", "HEAD"])?
+        let _ = ci_git(root, ["switch", "-qc", "layers"])?
+        let tips: Vec<str> = []
+        for number in ["1", "2"] {
+            std.sys.write_text("$root/file$number", "layer $number")?
+            let _ = ci_git(root, ["add", "file$number"])?
+            let _ = ci_git(root, ["commit", "-qm", "layer $number"])?
+            let tip = ci_git(root, ["rev-parse", "HEAD"])?
+            let _ = ci_git(root, ["update-ref", "refs/pull/$number/head", tip.clone()])?
+            tips.push(tip)
+        }
+        let _ = ci_git(root, ["switch", "-qc", "stack/demo", "main"])?
+        let pins = ""
+        let merges: Vec<str> = []
+        for i in 0..2u64 {
+            let _ = ci_git(root, ["merge", "--no-ff", "-qm", "merge", tips[i].clone()])?
+            let at = ci_git(root, ["rev-parse", "HEAD"])?
+            pins.push("Layer: #${i + 1} ${tips[i]}\nIntegration: $at\n")
+            merges.push(at)
+        }
+        let head = merges[1]
+        let prefix = "{\"pull_request\":{\"base\":{\"ref\":\"main\",\"sha\":\"$base\"},\"head\":{\"ref\":\"stack/demo\",\"sha\":\"$head\"},\"draft\":false,\"body\":"
+        let payload = "$prefix${std.json.encode(pins)}}}"
+        let _ = ci_git(root, ["switch", "-q", "main"])?
+        let _ = ci_git(root, ["merge", "--no-ff", "-qm", "test merge", head.clone()])?
+        let sha = ci_git(root, ["rev-parse", "HEAD"])?
+        assert check_event(root, sha, "pull_request", payload)?
+        assert !check_event(root, sha, "pull_request", payload.replace(merges[0], base))?
+        assert !check_event(root, sha, "pull_request", payload.replace(tips[0], head))?
+        let _ = ci_git(root, ["update-ref", "refs/pull/1/head", tips[1].clone()])?
+        assert !check_event(root, sha, "pull_request", payload)?
+        assert check_event(root, sha, "workflow_dispatch", "{\"inputs\":{\"expected_sha\":\"$sha\"}}")?
+        assert !check_event(root, sha, "workflow_dispatch", "{\"inputs\":{\"expected_sha\":\"$head\"}}")?
+        let other = ci_git(root, ["commit-tree", "main^1^{tree}", "-p", base.clone(), "-p", head.clone(), "-m", "wrong tree"])?
+        let _ = ci_git(root, ["switch", "--detach", other.clone()])?
+        assert !check_event(root, other, "pull_request", payload.replace("stack/demo", "single").replace("Layer:", "Ignored:"))?
+    }
+}
+
+// The production verifier accepts a GitHub API reader. Supply its exact two
+// responses as data so wrong run attempts and unplanned API calls fail offline.
+test "a release needs a successful dispatch and release-check on the exact merge SHA" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-release-ci")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        std.sys.write_text("$root/release_ci.py", std.sys.Fs.read_text("scripts/release_ci.py")?)?
+        let sha = "1111111111111111111111111111111111111111"
+        let other = "2222222222222222222222222222222222222222"
+        let path = "actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&head_sha=$sha&per_page=100"
+        let run = "{\"event\":\"workflow_dispatch\",\"head_branch\":\"main\",\"head_sha\":\"$sha\",\"status\":\"completed\",\"conclusion\":\"success\",\"id\":8,\"run_number\":4,\"run_attempt\":2}"
+        let job = "{\"name\":\"release-check\",\"head_sha\":\"$sha\",\"conclusion\":\"success\"}"
+        let newer = run.replace("number\":4", "number\":5").replace("success", "cancelled")
+        let cases = [
+            (run.clone(), job.clone()), ("", job.clone()), ("$run,$newer", job.clone()),
+            (run.replace(sha, other), job.clone()), (run.replace("main", "topic"), job.clone()),
+            (run.replace("workflow_dispatch", "pull_request"), job.clone()), (run.replace("completed", "queued"), job.clone()),
+            (run.clone(), job.replace("release-check", "check")), (run.clone(), job.replace("success", "skipped")),
+            (run.clone(), job.replace(sha, other)), (run.clone(), ""), (run.clone(), "$job,$job")
+        ]
+        for i in 0..cases.len() {
+            let data = "{\"$path\":{\"workflow_runs\":[${cases[i].0}]},\"actions/runs/8/attempts/2/jobs\":{\"jobs\":[${cases[i].1}]}}"
+            let cmd = ci_command(root, "/usr/bin/python3", ["-c", "import json,sys,release_ci; release_ci.verify(sys.argv[1], json.loads(sys.argv[2]).__getitem__)", sha.clone(), data])
+            let output = std.sys.Process.run_status(cmd)?
+            if i == 0 { assert output.status is .Code { code: 0 } }
+            else { assert !(output.status is .Code { code: 0 }) && output.stderr.contains("ValueError:") }
+        }
+    }
+}

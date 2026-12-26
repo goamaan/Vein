@@ -1,0 +1,145 @@
+namespace vein
+
+test "search filters combine local dates, kind, size, extension and a literal phrase" {
+    let e = Entry { name: "North Coast.PDF", search: "north coast.pdf", kind: "PDF", bytes: 1_000_001, modified: 1_700_000_000_000_000_000 }
+    let day = std.time.days_from_civil(std.time.at_offset(std.time.Timestamp { ns: e.modified }, 0).date)
+    let f = read_filter("north coast KIND:PDF ext:PDF size:>1mb modified:today", day)
+    assert f.text == "north coast" && attributes_match(f, e)
+    assert !attributes_match(read_filter("modified:yesterday", day), e)
+    assert !attributes_match(read_filter("kind:image", day), e)
+    assert attributes_match(read_filter("before:2024-01-01 after:2023-11-13", day), e)
+    assert !attributes_match(read_filter("size:<1mb", day), e)
+    assert read_filter("name:kind:image", day).text == "kind:image"
+    assert read_filter("size:>18446744073709551615tb", day).text.starts_with("size:")
+}
+
+test "search settings load older preferences and recall only a folder and a query" {
+    let previous = r#"{"favorites":["/demo"],"view":"Grid","details":true,"rail":true,"hidden":false,"sort":"Size","down":false}"#
+    let .Ok(old) = try std.json.decode<Settings>(previous) else { assert false; return }
+    assert old.saved.is_empty() && old.view == "Grid"
+    let s = sample(5)
+    change(mut s, .Query("kind:text size:>2"))
+    assert s.rows.len() == 2
+    change(mut s, .RememberSearch)
+    let saved = std.json.decode<Settings>(std.json.encode(settings_of(s))) ?? Settings {}
+    assert saved.saved.len() == 1 && s.save
+    change(mut s, .Query(""))
+    change(mut s, .Recall(saved.saved[0].clone()))
+    assert s.rows.len() == 2
+    change(mut s, .RememberSearch)
+    assert s.saved.is_empty()
+}
+
+test "indexed search runs only on submit, ignores stale replies and reveals without opening" {
+    let s = sample(4)
+    change(mut s, .SearchMac)
+    change(mut s, .Ask("invoice"))
+    assert s.outbox.is_empty() && s.indexed.active
+    index_pick(mut s, 0)
+    assert s.outbox[0] is .Index { folder, query, .. } && folder.is_empty() && query == "invoice"
+    let first = s.indexed.serial
+    change(mut s, .Ask("bill"))
+    hear(mut s, .Indexed { serial: first, paths: ["/demo/late.pdf"], note: "" })
+    assert !s.indexed.waiting && !s.indexed.submitted && s.indexed.paths.is_empty()
+    index_pick(mut s, 0)
+    hear(mut s, .Indexed { serial: s.indexed.serial, paths: ["/demo/Other/bill.pdf"], note: "" })
+    index_pick(mut s, 0)
+    assert s.going.path == "/demo/Other" && s.want == ["bill.pdf"] && !s.finder
+    for j in s.outbox { assert !(j is .Launch { .. }) }
+}
+
+test "indexed search rejects predicate syntax and out of scope results" {
+    for text in ["x", "a\" || true", "a\\b", "*?", "a\nb"] { assert !valid_index_text(text) }
+    assert valid_index_text("May's Notes")
+    assert indexing_disabled("/demo:\n  Indexing disabled.")
+    assert !indexing_disabled("/demo/Indexing disabled.:\n  Indexing enabled.")
+    assert allowed_result("/demo/Archive/a.docx", "/demo", false)
+    assert allowed_result("/.hidden/Work/a.pdf", "/.hidden/Work", false)
+    assert !allowed_result("/.hidden/Work/.nested/a.pdf", "/.hidden/Work", false)
+    assert !allowed_result("/demo/../a.pdf", "/demo", false)
+    assert !allowed_result("/demo2/notes.pdf", "/demo", false)
+    assert !allowed_result("/demo/.hidden/note.pdf", "/demo", false)
+    assert !allowed_result("/demo/note.txt", "/demo", false)
+    assert allowed_result("/demo/note\n2.txt", "", false)
+    let cmd = index_command("/demo", "May's Notes")
+    assert cmd.program == "/usr/bin/mdfind" && cmd.args[2] == "/demo" && cmd.args[4] == "(kMDItemFSName == \"*.pdf\"cd || kMDItemFSName == \"*.doc\"cd || kMDItemFSName == \"*.docx\"cd || kMDItemFSName == \"*.ppt\"cd || kMDItemFSName == \"*.pptx\"cd || kMDItemFSName == \"*.xls\"cd || kMDItemFSName == \"*.xlsx\"cd) && kMDItemTextContent == \"*May's Notes*\"cd"
+}
+
+test "indexed search streams complete paths and stops at its limit or cancellation" {
+    provide { std.sys.SystemProcess } {
+        let cmd = std.sys.command("/usr/bin/printf")
+        cmd.timeout_ns = 5_000_000_000
+        cmd.args = ["%s\\0", "/demo/a\nb.pdf", "/demo/.skip.pdf", "/demo/b.txt", "/else/c.pdf"]
+        let scoped = collect_indexed(cmd, "/demo", false, || true)
+        assert scoped.note.is_empty() && scoped.paths == ["/demo/a\nb.pdf"]
+        for n in 0..200u64 { cmd.args.push("/demo/x$n.pdf") }
+        let many = collect_indexed(cmd, "/demo", false, || true)
+        assert many.paths.len() == INDEX_LIMIT && !many.note.is_empty()
+        let cancelled = collect_indexed(cmd, "/demo", false, || false)
+        assert cancelled.paths.is_empty()
+        let format = ""
+        for _ in 0..530 { format.push("/demo/.%01024d.txt\\0") }
+        format.push("/demo/found.pdf\\0")
+        cmd.args = [move format]
+        let filtered = collect_indexed(cmd, "/demo", false, || true)
+        assert filtered.paths == ["/demo/found.pdf"]
+    }
+}
+
+test "search bounds intersect in either order and typos explain the filter" {
+    for q in ["before:2020-01-01 modified:today", "modified:today before:2020-01-01", "size:>7 size:<4", "kind:pfd", "size:>1mbb", "before:2024-02-31"] {
+        assert !read_filter(q, 20000).problem.is_empty()
+    }
+    let f = read_filter("size:>20 size:>5 size:<99 size:<250", 0)
+    assert f.minimum == 21 && f.maximum == 98
+    assert read_filter("invoice:paid", 0).text == "invoice:paid"
+    let s = sample(1)
+    change(mut s, .Query("kind:pfd"))
+    assert !s.seeking && s.rows.is_empty()
+}
+
+test "search removal does not require opening the old folder and failed writes are reported" {
+    let s = sample(1)
+    let lost = SavedSearch { path: "/missing", query: "kind:pdf" }
+    s.saved.push(lost.clone())
+    change(mut s, .Forget(lost.clone()))
+    assert s.saved.is_empty() && s.save && s.outbox.is_empty()
+    provide { std.sys.MemFs } {
+        assert !write_preferences("", "{}")
+        assert !write_preferences("/missing", "{}")
+    }
+}
+
+test "unfinished search filters preserve matching rows without an error" {
+    let s = sample(3)
+    for value in ["kind:", "kind:p", "kind:pd", "size:>", "size:>5m", "after:2026-01-", "modified:to"] {
+        change(mut s, .Query(value.clone()))
+        assert s.rows.len() == 4 && !s.seeking && !read_filter(value, s.today).hint.is_empty()
+    }
+    change(mut s, .Query("file 1 kind:p"))
+    assert s.rows.len() == 1
+    assert !read_filter("kind:p ", 0).problem.is_empty()
+    assert !read_filter("size:>3zm", 0).problem.is_empty()
+    for term in ["filter", "search"] {
+        s.ask = term.clone()
+        let preset = for c in suggestions(s) { if c.msg is .Query(_) { break true } } else { false }
+        assert preset
+    }
+}
+
+test "a complete filter fits with Clear and, on wide fields, Save Search" {
+    let s = sample(3)
+    s.query = "kind:pdf"
+    for points in 480..1000u64 { for rail in [false, true] {
+        s.rail = rail
+        let scene = drawn(s, points.to_f32(), 420.0)
+        let search = browser_id().child("tools").child("search")
+        let .Some(box) = scene.rect_of(search) else { assert false; return }
+        let .Some(clear) = scene.rect_of(search.child("Clear search")) else { assert false; return }
+        let .Some(field) = scene.rect_of(search.child("filter")) else { assert false; return }
+        assert field.w > 0.0 && field.x + field.w <= clear.x && clear.x + clear.w <= box.x + box.w
+        if scene.rect_of(search.child("Save Search")) is .Some(save) {
+            assert box.w >= 220.0 && save.x >= field.x + field.w && save.x + save.w <= clear.x
+        } else { assert box.w < 220.0 }
+    } }
+}

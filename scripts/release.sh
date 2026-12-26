@@ -7,6 +7,7 @@ cd "$root"
 status=$(git status --porcelain --untracked-files=all)
 [[ -z "$status" ]] || fail "Commit or remove local changes before releasing."
 commit=$(git rev-parse HEAD)
+python3 scripts/release_ci.py "$commit"
 version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Expected a numeric release version."
 grep -Fxq "    version: \"$version\"" package.blood || fail "Package and app versions disagree."

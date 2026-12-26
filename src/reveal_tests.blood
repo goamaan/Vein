@@ -1,0 +1,323 @@
+namespace vein
+
+// Five ways lead to one item: ⌘K, Search This Mac, Show in Its Folder, Find Duplicates and Enclosing Folder. Each goes
+// through everything that can come between the choice and the folder's listing.
+
+/// What a few folders hold, the same whenever they are read.
+priv fn holds(path: str) -> Vec<Entry> {
+    if path == "/demo" { return [Entry { name: "Work", search: "work", kind: "Folder", folder: true, bytes: UNKNOWN, identity: "2:1" }, Entry { name: "Other", search: "other", kind: "Folder", folder: true, bytes: UNKNOWN, identity: "2:2" }] }
+    if path == "/demo/Work" { return sample(5).items.clone() }
+    let items: Vec<Entry> = []
+    for i in 0..4u64 { items.push(Entry { name: "file $i.txt", search: "file $i.txt", kind: "Text", bytes: 9, modified: 10, identity: "3:$path:$i" }) }
+    items
+}
+
+/// Chooses an item one of the five ways. Answers false where that way can't lead there.
+priv fn choose(mut s: State, way: str, path: str) -> bool {
+    let dir = folder_of(path)
+    match way {
+        "commands" => {
+            if dir != s.path { return false }
+            change(mut s, .Finder)
+            change(mut s, .Ask(leaf(path)))
+            let list = suggestions(s)
+            let at = for i in 0..list.len() { if list[i].msg is .Show(_) { break i } } else { UNKNOWN }
+            assert at != UNKNOWN && list[at].title == leaf(path)
+            s.finder = false
+            change(mut s, list[at].msg.clone())
+        }
+        "this Mac" => {
+            s.indexed = Indexed { active: true, submitted: true, paths: [path.clone()] }
+            s.finder = true
+            index_pick(mut s, 0)
+        }
+        "its folder" => {
+            if !path.starts_with("${s.path}/") { return false }
+            // As a search for its name would have found it.
+            let e = found(std.path.relative(s.path, path))
+            change(mut s, .Query(leaf(path)))
+            add_found(mut s, [e.clone()])
+            let row = for r in 0..s.rows.len() { if s.items[s.rows[r]].found { break r } } else { UNKNOWN }
+            pick(mut s, row, false, false)
+            change(mut s, .Enclose)
+        }
+        "duplicate" => {
+            for e in holds(dir) {
+                if e.name == leaf(path) && !e.folder { reveal_duplicate(mut s, Candidate { path: path.clone(), id: e.identity.clone(), length: e.bytes, modified: e.modified }); return true }
+            }
+            return false
+        }
+        _ => {
+            if path != s.path { return false }
+            change(mut s, .Up)
+        }
+    }
+    true
+}
+
+/// Lets every listing asked for arrive, first the ones nobody waits for any more.
+priv fn land(mut s: State, without: str) {
+    let waiting: Vec<(u64, str)> = []
+    for w in s.waiting { waiting.push((w.gen, w.path.clone())) }
+    for (gen, path) in waiting { if gen != s.gen { hear(mut s, .Listed { gen, path: path.clone(), items: holds(path), ok: true, stamp: 2, locked: false, took: 1 }) } }
+    for _ in 0..4 {
+        if !s.loading { break }
+        let path = s.going.path.clone()
+        let items: Vec<Entry> = []
+        for e in holds(path) { if std.path.join(path, e.name) != without { items.push(e.clone()) } }
+        answer_with(mut s, path, items, .None)
+    }
+    assert !s.loading
+}
+
+priv fn ways() -> Vec<str> { ["commands", "this Mac", "its folder", "duplicate", "enclosing"] }
+priv fn targets() -> Vec<str> { ["/demo/Work/file 2.txt", "/demo/Work/Archive/file 1.txt", "/demo/Work"] }
+
+/// Where things stand before the choice.
+priv fn before(state: str) -> State {
+    let s = sample(5)
+    pick(mut s, 1, false, false)
+    if state == "another folder opening" { change(mut s, .Go("/demo/Slow")) }
+    if state == "another folder slow to open" { change(mut s, .Go("/demo/Slow")); let gen = s.gen; change(mut s, .Slow(gen)) }
+    if state == "a refresh" { reload(mut s) }
+    // Its own folder may be on its way back already, with a search that hides everything.
+    if state.ends_with("visit with a filter") { s.forward = [Spot { path: "/demo/Work/Archive", query: "nothing like it", name: "file 0.txt" }]; change(mut s, .Forward) }
+    if state == "a slow visit with a filter" { let gen = s.gen; change(mut s, .Slow(gen)) }
+    if state == "a duplicate being checked" { assert choose(mut s, "duplicate", "/demo/Work/Archive/file 3.txt") }
+    if state == "a duplicate being checked here" { assert choose(mut s, "duplicate", "/demo/Work/file 4.txt") }
+    move s
+}
+
+test "whatever was under way, the item chosen last is the one selected" {
+    let wrong = ""
+    let tried: u64 = 0
+    for state in ["nothing", "another folder opening", "another folder slow to open", "a refresh", "a visit with a filter", "a slow visit with a filter", "a duplicate being checked", "a duplicate being checked here"] {
+        for way in ways() {
+            for path in targets() {
+                let s = before(state)
+                if !choose(mut s, way, path) { continue }
+                tried += 1
+                land(mut s, "")
+                if s.path != folder_of(path) || selected(s) != [path.clone()] || s.toast_bad { wrong.push("$state, $way: $path became ${std.text.join(selected(s), "+")} in ${s.path}. ") }
+            }
+        }
+    }
+    assert wrong == "" && tried == 8 * 9
+}
+
+test "a second choice before the first has finished wins, whichever ways they were made" {
+    let wrong = ""
+    let tried: u64 = 0
+    for first in ways() {
+        for second in ways() {
+            for a in targets() {
+                for b in targets() {
+                    let s = sample(5)
+                    if a == b || !choose(mut s, first, a) || !choose(mut s, second, b) { continue }
+                    tried += 1
+                    land(mut s, "")
+                    if s.path != folder_of(b) || selected(s) != [b.clone()] || s.toast_bad { wrong.push("$first $a, then $second $b: ${std.text.join(selected(s), "+")}. ") }
+                }
+            }
+        }
+    }
+    assert wrong == "" && tried == 9 * 9 - 4 * 4 - 3 * 3 - 2 * 2
+}
+
+test "a chosen item that has gone leaves nothing selected, and nothing else in its place" {
+    let wrong = ""
+    for way in ways() {
+        for path in targets() {
+            let s = before("a refresh")
+            if !choose(mut s, way, path) { continue }
+            reload(mut s)
+            land(mut s, path)
+            if s.path != folder_of(path) || s.picks != 0 { wrong.push("$way: $path became ${std.text.join(selected(s), "+")}. ") }
+        }
+    }
+    assert wrong == ""
+}
+
+test "what is selected by hand while the chosen item is still on its way stays selected, whatever else happens" {
+    let wrong = ""
+    for state in ["a refresh", "another folder slow to open", "a duplicate being checked here"] {
+        for way in ways() {
+            for by in ["a key", "a click", "Escape"] {
+                for then in ["", "item gone", "moved to the Trash", "refreshed"] {
+                    let s = before(state)
+                    if !choose(mut s, way, "/demo/Work/file 2.txt") { continue }
+                    let want: Vec<str> = if by == "Escape" || then == "moved to the Trash" { [] } else { ["/demo/Work/file 4.txt"] }
+                    if by == "Escape" { change(mut s, .Escape) }
+                    else if by == "a key" { pick(mut s, 5, false, false) }
+                    else { change(mut s, .Press { x: 100.0, y: 150.0, wx: 0.0, wy: 0.0, row: 5, clicks: 1, toggle: false, range: false, menu: false }) }
+                    if then == "refreshed" { reload(mut s) }
+                    if then == "moved to the Trash" {
+                        change(mut s, .Trash)
+                        land(mut s, "/demo/Work/file 4.txt")
+                        if s.acting > 0 { hear(mut s, .Acted { out: Outcome { did: true } }) }
+                        land(mut s, "/demo/Work/file 4.txt")
+                    } else { land(mut s, if then == "item gone" { "/demo/Work/file 2.txt" } else { "" }) }
+                    if selected(s) != want || s.toast_bad { wrong.push("$state, $way, $by, $then: ${std.text.join(selected(s), "+")}. ") }
+                }
+            }
+        }
+    }
+    assert wrong == ""
+}
+
+test "nothing can be done to the old selection while another folder opens for a chosen item, and a new selection cancels the choice" {
+    let wrong = ""
+    for state in ["nothing", "a refresh", "another folder slow to open", "a visit with a filter"] {
+        for way in ways() {
+            for path in ["/demo/Work/Archive/file 1.txt", "/demo/Work"] {
+                for by in ["", "a key", "Escape"] {
+                    let s = before(state)
+                    if !choose(mut s, way, path) { continue }
+                    // Going up isn't choosing another file, so there the selection stays while it can still be called off.
+                    if (s.picks != 0) != (way == "enclosing") { wrong.push("$state, $way, $path: ${std.text.join(selected(s), "+")} is selected. ") }
+                    if by == "a key" { change(mut s, .Move { by: 1, extend: false }); if s.picks != 1 { wrong.push("$state, $way: the arrow selected nothing. ") } }
+                    if by == "Escape" { change(mut s, .Escape) }
+                    if !leaving(s) { continue }
+                    land(mut s, "")
+                    let want: Vec<str> = if by == "" { [path.clone()] } else { [] }
+                    if selected(s) != want { wrong.push("$state, $way, $by: $path became ${std.text.join(selected(s), "+")}. ") }
+                }
+            }
+        }
+    }
+    assert wrong == ""
+}
+
+test "a refresh or a look at another tab keeps the item chosen last" {
+    let wrong = ""
+    let tried: u64 = 0
+    for state in ["nothing", "a refresh", "another folder opening", "a duplicate being checked here"] {
+        for way in ways() {
+            for path in targets() {
+                for by in ["a refresh", "another tab"] {
+                    let s = before(state)
+                    if !choose(mut s, way, path) { continue }
+                    tried += 1
+                    if by == "a refresh" { change(mut s, .Refresh) } else { change(mut s, .TabNew); change(mut s, .TabClose(s.tab)) }
+                    land(mut s, "")
+                    // A tab remembers names only, and a duplicate has to be that very file.
+                    let want: Vec<str> = if by == "another tab" && way == "duplicate" { [] } else { [path.clone()] }
+                    if s.path != folder_of(path) || selected(s) != want { wrong.push("$state, $way, $by: $path became ${std.text.join(selected(s), "+")} in ${s.path}. ") }
+                }
+            }
+        }
+    }
+    assert wrong == "" && tried == 4 * 9 * 2
+}
+
+test "a new folder isn't named over a file selected before it was listed" {
+    for by_hand in [false, true] {
+        let s = sample(5)
+        change(mut s, .NewFolder)
+        hear(mut s, .Acted { out: Outcome { did: true, folder: "/demo/Work/New Folder", select: ["/demo/Work/New Folder"] } })
+        if by_hand { pick(mut s, 3, false, false) }
+        answer_with(mut s, "/demo/Work", made(s), .None)
+        assert s.renaming != by_hand
+        assert selected(s) == [if by_hand { "/demo/Work/file 2.txt" } else { "/demo/Work/New Folder" }]
+    }
+}
+
+test "a search still looking never selects a late result over what was chosen since" {
+    let wrong = ""
+    let tried: u64 = 0
+    for slow in [false, true] {
+        for by in ["empty space", "nothing", "commands", "this Mac", "its folder", "duplicate", "enclosing"] {
+            for path in ["/demo/Slow/file 1.txt", "/demo/Work/Archive/file 1.txt", "/demo/Work/file 2.txt", "/demo/Work"] {
+                let s = sample(5)
+                if slow { change(mut s, .Go("/demo/Slow")); let gen = s.gen; change(mut s, .Slow(gen)) }
+                change(mut s, .Query("zebra"))
+                let seek = s.seek
+                if by == "empty space" { change(mut s, .Press { x: 100.0, y: 500.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false }) }
+                else if by != "nothing" && !choose(mut s, by, path) { continue }
+                tried += 1
+                hear(mut s, .Found { gen: seek, items: [found("Deep/zebra.txt")] })
+                // Left alone, the search still selects its best match.
+                let want: Vec<str> = if by == "nothing" { ["/demo/Work/Deep/zebra.txt"] } else { [] }
+                if by == "nothing" || by == "empty space" {
+                    if selected(s) != want { wrong.push("slow $slow, $by: ${std.text.join(selected(s), "+")}. ") }
+                    continue
+                }
+                for p in selected(s) { if p.contains("zebra") { wrong.push("slow $slow, $by $path: selected $p. ") } }
+                land(mut s, "")
+                if s.path != folder_of(path) || selected(s) != [path.clone()] { wrong.push("slow $slow, $by: $path became ${std.text.join(selected(s), "+")}. ") }
+            }
+        }
+    }
+    assert wrong == "" && tried == 2 * (4 + 4 + 1 + 4 + 2 + 3 + 1)
+}
+
+test "results read again after a refresh don't join a selection made since" {
+    let files: Vec<Entry> = [found("Archive/file a"), found("Archive/file b"), found("Archive/file c")]
+    for by in ["nothing", "⌘-click", "a click", "Escape", "a new search", "another folder", "Select All"] {
+        let s = sample(3)
+        change(mut s, .Query("file"))
+        hear(mut s, .Found { gen: s.seek, items: files.clone() })
+        choose_names(mut s, ["Archive/file b", "Archive/file c"])
+        assert s.picks == 2
+        reload(mut s)
+        answer_with(mut s, "/demo/Work", holds("/demo/Work").clone(), .None)
+        hear(mut s, .Found { gen: s.seek, items: [files[0].clone(), files[1].clone()] })
+        assert selected(s) == ["/demo/Work/Archive/file b"] && s.wish.len() == 2
+        match by {
+            "⌘-click" => pick(mut s, 0, true, false)
+            "a click" => pick(mut s, 0, false, false)
+            "Escape" => { clear_picks(mut s); by_hand(mut s) }
+            "a new search" => change(mut s, .Query("file c"))
+            "another folder" => { change(mut s, .Recall(SavedSearch { path: "/demo/Slow", query: "file c" })); land(mut s, "") }
+            "Select All" => change(mut s, .SelectAll)
+            _ => {}
+        }
+        let before = s.picks
+        if by == "a new search" {
+            // It selects its own best match, not what an earlier one had selected.
+            hear(mut s, .Found { gen: s.seek, items: [files[0].clone(), files[2].clone()] })
+            assert selected(s) == ["/demo/Work/Archive/file a"]
+            continue
+        }
+        hear(mut s, .Found { gen: s.seek, items: [files[2].clone()] })
+        let joined = false
+        for p in selected(s) { if p.ends_with("Archive/file c") { joined = true } }
+        assert joined == (by == "nothing") && s.picks == before + if joined { 1 } else { 0 }
+    }
+}
+
+test "a new folder's name box, started behind ⌘K, ends when something else is chosen" {
+    for way in ways() {
+        for path in targets() {
+            let s = sample(5)
+            change(mut s, .NewFolder)
+            hear(mut s, .Acted { out: Outcome { did: true, folder: "/demo/Work/New Folder", select: ["/demo/Work/New Folder"] } })
+            change(mut s, .Finder)
+            let items = made(s)
+            answer_with(mut s, "/demo/Work", items, .None)
+            assert s.renaming && s.finder && selected(s) == ["/demo/Work/New Folder"]
+            s.finder = false
+            // Searching for something ends the name box by itself.
+            if way == "its folder" { continue }
+            if !choose(mut s, way, path) { continue }
+            assert !s.renaming && s.acting == 0
+            land(mut s, "")
+            assert !s.renaming && selected(s) == [path.clone()]
+        }
+    }
+}
+
+test "a search given up for a chosen file doesn't come back with its tab" {
+    let s = sample(3)
+    change(mut s, .Query("file 1"))
+    reload(mut s)
+    // Not listed yet, so it is looked for when the refresh arrives.
+    assert choose(mut s, "this Mac", "/demo/Work/new.txt")
+    assert s.query.is_empty() && s.picks == 0
+    change(mut s, .TabNew)
+    change(mut s, .TabClose(s.tab))
+    let items = made(s)
+    items.push(Entry { name: "new.txt", search: "new.txt", kind: "Text", identity: "6:6" })
+    answer_with(mut s, "/demo/Work", items, .None)
+    assert s.query.is_empty() && selected(s) == ["/demo/Work/new.txt"]
+}

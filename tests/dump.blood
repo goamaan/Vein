@@ -12,6 +12,14 @@ priv fn dump(scene: ui.Scene<Msg>, s: State, path: str) needs { std.sys.Fs } fai
 priv fn check(scene: ui.Scene<Msg>, s: State, name: str) -> Vec<str> {
     if scene.node_count() == 0 { return ["$name drew no controls"] }
     if s.picks > s.rows.len() { return ["$name selected more items than are visible"] }
+    // The menus read these instead of the list, and must have caught up by now.
+    let picks = 0u64
+    let folders = 0u64
+    let sum = 0u64
+    let deep = 0u64
+    for i in 0..s.items.len() { if s.picked[i] { picks += 1; if s.items[i].folder { folders += 1 }; if s.items[i].name.contains("/") { deep += 1 }; sum = sum ^ pick_hash(s.items[i]) } }
+    if picks != s.picks || folders != s.pick_folders || deep != s.pick_deep || sum != s.pick_sum { return ["$name lost count of the selection"] }
+    if s.menus != facts_of(s) || s.aim != target(s) { return ["$name left the menus out of date"] }
     if scene.wants_frame_now() { [] } else { too_faint(scene, name) }
 }
 

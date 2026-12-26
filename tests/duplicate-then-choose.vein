@@ -1,0 +1,19 @@
+# A file chosen in ⌘K stays chosen when a duplicate asked for earlier was still to be shown.
+file alpha.txt same
+file bravo.txt same
+file charlie.txt other
+settle
+key k c
+type Find Duplicates
+key Enter
+settle
+stall .
+key Enter
+frames 10
+key k c
+type charlie.txt
+key Enter
+expect selected charlie.txt
+release .
+settle
+expect selected charlie.txt

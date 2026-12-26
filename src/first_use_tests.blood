@@ -451,6 +451,101 @@ test "nothing can be made or pasted before a folder has opened" {
     assert s.outbox.is_empty() && s.acting == 0
 }
 
+test "a search typed before a folder has opened waits for it" {
+    let s = State { home: "/demo" }
+    request(mut s, Spot { path: "/demo" })
+    s.outbox = []
+    change(mut s, .Query("file"))
+    assert !s.seeking && s.outbox.is_empty()
+    let items = sample(5).items.clone()
+    answer_with(mut s, "/demo", items, .None)
+    assert s.query == "file" && s.seeking && s.rows.len() > 0
+    let asked = for job in s.outbox { if job is .Seek { dir, q, .. } { break dir == "/demo" && q == "file" } } else { false }
+    assert asked
+}
+
+test "a search given up before its folder opens selects nothing there" {
+    // Typed before the first folder arrives, then cleared.
+    for keys in ["", "Esc", "clear"] {
+        let s = State { home: "/demo" }
+        request(mut s, Spot { path: "/demo" })
+        change(mut s, .Query("kind:pdf"))
+        assert best_wanted(s)
+        change(mut s, if keys == "" { .Query("") } else if keys == "Esc" { .Escape } else { .ClearSearch })
+        answer_with(mut s, "/demo", sample(5).items.clone(), .None)
+        assert s.query == "" && s.rows.len() == 6 && s.picks == 0
+    }
+    // Typed over the old folder while the next one is slow. That one keeps its own search, or none.
+    for own in ["", "file"] {
+        let s = sample(5)
+        request(mut s, Spot { path: "/demo/Next", query: own.clone() })
+        change(mut s, .Slow(s.gen))
+        change(mut s, .Query("kind:pdf"))
+        assert best_wanted(s)
+        answer_with(mut s, "/demo/Next", sample(5).items.clone(), .None)
+        assert s.query == own && s.rows.len() > 0 && s.picks == 0
+    }
+}
+
+test "a file chosen by name is never swapped for the best match of an earlier search" {
+    let s = sample(5)
+    reload(mut s)
+    change(mut s, .Query("kind:pdf"))
+    assert best_wanted(s)
+    change(mut s, .Show("file 3.txt"))
+    assert s.picks == 1 && !best_wanted(s)
+    let items = s.items.clone()
+    answer_with(mut s, "/demo/Work", items, .None)
+    change(mut s, .Escape)
+    assert s.picks == 0 || s.items[s.rows[chosen(s)]].name == "file 3.txt"
+}
+
+test "a file chosen while its folder is read again stays chosen, even one that wasn’t listed yet" {
+    for late in [false, true] {
+        for then_clicked in [false, true] {
+            let s = sample(5)
+            pick(mut s, 1, false, false)
+            let items = s.items.clone()
+            if late { items.push(Entry { name: "late.txt", search: "late.txt", kind: "Text", identity: "9:9" }) }
+            reload(mut s)
+            // Something else was clicked first.
+            pick(mut s, 4, false, false)
+            let name = if late { "late.txt" } else { "file 3.txt" }
+            change(mut s, .Show(name.clone()))
+            assert s.picks == (if late { 0 } else { 1 })
+            // A click after that wins in turn.
+            if then_clicked { pick(mut s, 2, false, false); name = "file 1.txt" }
+            answer_with(mut s, "/demo/Work", items, .None)
+            assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == name
+        }
+    }
+}
+
+test "an unfinished filter chooses nothing, before the folder opens or after" {
+    for early in [true, false] {
+        for q in ["kind:", "kind:pd", "kind:pfd", "size:>", "name:", "name:  ", "  ", "file kind:p"] {
+            let s = if early { State { home: "/demo" } } else { sample(5) }
+            if early { request(mut s, Spot { path: "/demo" }) }
+            change(mut s, .Query(q.clone()))
+            if early { answer_with(mut s, "/demo", sample(5).items.clone(), .None) }
+            assert s.picks == 0 && !best_wanted(s)
+            change(mut s, .Escape)
+            assert s.picks == 0 && s.rows.len() == 6
+        }
+        // Finished, it does.
+        let s = if early { State { home: "/demo" } } else { sample(5) }
+        if early { request(mut s, Spot { path: "/demo" }) }
+        for q in ["kind:tex", "kind:text"] { change(mut s, .Query(q.clone())) }
+        if early { answer_with(mut s, "/demo", sample(5).items.clone(), .None) }
+        assert s.picks == 1 && s.rows.len() == 5
+        // Going back over it keeps what was chosen, and only that.
+        change(mut s, .Query("kind:tex"))
+        assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == "file 0.txt"
+        change(mut s, .Escape)
+        assert s.query == "" && s.picks == 1 && s.items[s.rows[chosen(s)]].name == "file 0.txt"
+    }
+}
+
 test "cancelling a slow tab returns to the tab on screen" {
     let s = sample(3)
     s.sort = "Kind"

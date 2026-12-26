@@ -44,7 +44,8 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
         }
         if job is .Index { serial, folder, query, .. } && !query.is_empty() {
             log.push("spotlight $query")
-            let fixture = if folder.is_empty() { "${s.home}/Work/Archive/Invoice.pdf" } else { "$folder/Archive/Invoice.pdf" }
+            // A search for a text file finds it in Work.
+            let fixture = if query.ends_with(".txt") { "${s.home}/Work/$query" } else if folder.is_empty() { "${s.home}/Work/Archive/Invoice.pdf" } else { "$folder/Archive/Invoice.pdf" }
             assert on.replies.try_send(.Indexed { serial, paths: [fixture], note: "" }).is_ok()
         }
     }
@@ -88,8 +89,20 @@ priv fn press(words: Vec<str>) -> ui.Input {
     .Key { key, mods: ui.Mods { cmd: mods.contains("c"), opt: mods.contains("o"), shift: mods.contains("s") } }
 }
 
+/// The code the menu bar sends for an item that can be chosen now.
+priv fn menu_code(s: State, title: str) -> u32 {
+    let f = facts_of(s)
+    let file = file_menu(s, f)
+    for i in 0..file.len() { if file[i].title == title { assert file[i].on && file[i].shown; return KEY_MENU + i.to_u32() } }
+    let go = go_menu(s, f)
+    for i in 0..go.len() { if go[i].title == title { assert go[i].on && go[i].shown; return KEY_MENU + (GO + i).to_u32() } }
+    assert false
+    0
+}
+
 priv fn event(s: State, line: str, p: Vec<str>) -> ui.Input {
     if p[0] == "key" { return press(p) }
+    if p[0] == "choose" { return .Key { key: .Char(menu_code(s, line[7..])), mods: ui.Mods { cmd: true } } }
     if p[0] == "type" { return .Commit { text: line[5..].clone() } }
     if p[0] == "button" { return .Activate { id: ui.key("vein").child("clash").child("frame").child("card").child(foot_key(s.tangles[0])).child(p[1]) } }
     let x = std.num.parse_f32(p[1]) ?? -1.0
@@ -223,7 +236,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "in-view" => assert in_view(scene, s)
                 "previews" => assert previews_missing(scene, s) == 0
                 "loading" => assert s.loading
-                "error" => assert s.toast_bad
+                "error" => assert s.toast_bad && !s.toast.is_empty()
                 "refused" => assert s.unread is .Private && s.rows.is_empty() && s.still == (p.len() > 2)
                 "opening" => assert s.slow
                 "other-opening" => assert split(s) && s.other.slow && s.other.loading
@@ -238,6 +251,13 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "quit" => assert scene.quit
                 "view" => assert s.view == p[2]
                 "hovering" => assert s.hover != UNKNOWN
+                "dimmed" => {
+                    let f = facts_of(s)
+                    let seen = false
+                    for item in file_menu(s, f) { if item.title == line[14..] { assert !item.on; seen = true } }
+                    for item in go_menu(s, f) { if item.title == line[14..] { assert !item.on; seen = true } }
+                    assert seen
+                }
                 "cut" => assert s.cut && s.picks == (std.num.parse_u64(p[2]) ?? UNKNOWN)
                 "shows" => stop_at(shows(scene, line[13..]))
                 "rows" => assert "${s.rows.len()}" == p[2]

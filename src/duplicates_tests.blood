@@ -172,6 +172,18 @@ test "duplicate reveal waits for a post-pick listing and cannot follow a later n
     assert s.loading && s.pending_duplicate.is_some() && s.picks == 0
     answer_with(mut s, dir, [], .None)
     assert !s.loading && s.picks == 0 && s.toast_bad
+    // Its folder was on its way already. What that read says may be older than the choice.
+    s.toast_bad = false
+    go(mut s, dir)
+    go(mut s, "/demo/Work")
+    answer_with(mut s, "/demo/Work", [], .None)
+    go(mut s, dir)
+    let early = s.gen
+    reveal_duplicate(mut s, example_copy("$dir/copy").file.clone())
+    hear(mut s, .Listed { gen: early, path: dir.clone(), items: [item.clone()], ok: true, stamp: 2, locked: false, took: 1 })
+    assert s.loading && s.pending_duplicate.is_some() && s.picks == 0
+    answer_with(mut s, dir, [item.clone()], .None)
+    assert selected(s) == ["$dir/copy"] && !s.toast_bad
     reveal_duplicate(mut s, example_copy("$dir/copy").file.clone())
     go(mut s, "/demo/Work")
     answer_with(mut s, "/demo/Work", [item], .None)

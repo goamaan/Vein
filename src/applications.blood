@@ -32,15 +32,13 @@ priv fn apps_for(paths: Vec<str>) -> Applications needs { Mac } {
 }
 
 priv fn can_choose_app(s: State) -> bool {
-    if s.picks == 0 || s.picks > 20 { return false }
-    if s.picks == 1 { return !s.items[s.rows[chosen(s)]].folder }
-    for i in s.rows { if s.picked[i] && s.items[i].folder { return false } }
-    true
+    s.picks > 0 && s.picks <= 20 && s.pick_folders == 0
 }
 
 priv fn choose_app(mut s: State) {
     if !can_choose_app(s) { return }
     let serial = s.picker.serial + 1
+    s.going_to = false
     s.picker = AppPicker { serial, files: selected(s), ids: selected_ids(s), waiting: true }
     s.outbox.push(.Handlers { serial, paths: s.picker.files.clone() })
     s.peek = false

@@ -212,21 +212,18 @@ priv fn invalidate_duplicates(mut s: State) {
     s.ask_on = ""
 }
 
-/// Even the folder on screen can be stale. Ask the reader for a new
-/// listing and keep the selection empty until that exact read returns.
+/// Keeps the selection empty until a new listing shows the very file that was compared.
 priv fn reveal_duplicate(mut s: State, move file: Candidate) {
     reset_indexed(mut s)
     s.finder = false
     s.refocus = true
     clear_picks(mut s)
-    if s.acting > 0 || (s.loading && !s.again) {
+    if s.acting > 0 {
         say(mut s, "Vein is busy. Try again in a moment.", true, false)
         return
     }
-    let dir = folder_of(file.path)
-    if dir == s.path { request(mut s, Spot { path: dir, top: s.top }) }
-    else { go(mut s, dir) }
-    s.pending_duplicate = .Some(move file)
+    let path = file.path.clone()
+    reveal(mut s, path, .Some(move file))
 }
 
 /// Never pass a bare filename to the selection code until the fresh

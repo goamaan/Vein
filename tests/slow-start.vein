@@ -1,0 +1,22 @@
+# The very first folder is slow. The window can be closed and other places opened, but there is nothing to act on.
+dir Archive
+stall .
+frames 60
+expect dimmed New Folder
+expect dimmed New Tab
+expect dimmed Open
+expect dimmed Enclosing Folder
+# Nowhere to search yet, so nothing from elsewhere may turn up
+choose Find
+type note
+frames 60
+expect rows 0
+choose Go to Folder…
+type trash
+key Enter
+settle
+expect shows The Trash is empty
+release .
+choose Close Window
+frames 2
+expect quit

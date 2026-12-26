@@ -24,7 +24,16 @@ Package {
             "objc_autoreleasePoolPush", "objc_getClass", "objectAtIndex:", "pasteboardWithName:",
             "propertyListForType:", "registerForDraggedTypes:", "sel_registerName", "setDraggingFrame:contents:",
             "setPropertyList:forType:", "sharedApplication", "sharedWorkspace", "accessibilityDisplayShouldReduceMotion", "shellHandle",
-            "stringWithUTF8String:", "subviews", "type", "vein_*", "windows"
+            "stringWithUTF8String:", "subviews", "type", "vein_*", "windows",
+            // The File and Go menus. The last ones only let tests read a menu back.
+            "objc_allocateClassPair", "objc_registerClassPair", "NSMenu", "NSMenuItem", "mainMenu",
+            "initWithTitle:", "initWithTitle:action:keyEquivalent:", "separatorItem", "insertItem:atIndex:",
+            "removeItem:", "numberOfItems", "itemAtIndex:", "submenu", "setSubmenu:", "setAutoenablesItems:",
+            "setTag:", "tag", "action", "setTarget:", "title", "setTitle:", "setEnabled:", "setHidden:",
+            "setKeyEquivalent:", "setKeyEquivalentModifierMask:", "window", "isKeyWindow", "makeKeyAndOrderFront:",
+            "target", "isEnabled", "isHidden", "keyEquivalent", "keyEquivalentModifierMask", "isSeparatorItem",
+            "performKeyEquivalent:", "autoenablesItems",
+            "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"
         ]
         macos: Link { frameworks: ["AppKit", "CoreGraphics", "QuickLook"] }
     } }

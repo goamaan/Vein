@@ -48,6 +48,42 @@ test "indexed search runs only on submit, ignores stale replies and reveals with
     for j in s.outbox { assert !(j is .Launch { .. }) }
 }
 
+test "a file found in a slow folder leaves the filter of the one still on screen" {
+    // Typed for the slow folder, the text goes. Typed since, over the list on screen, it stays until that list does.
+    for (slow, gone) in [(false, false), (true, false), (true, true)] {
+        let s = sample(4)
+        change(mut s, .Go("/demo/Slow"))
+        let gen = s.gen
+        if slow { change(mut s, .Slow(gen)) }
+        change(mut s, .Query("file 2"))
+        s.indexed = Indexed { active: true, submitted: true, paths: ["/demo/Slow/bill.pdf"] }
+        s.finder = true
+        index_pick(mut s, 0)
+        assert s.query == (if slow { "file 2" } else { "" }) && s.want == ["bill.pdf"]
+        if slow { assert s.rows.len() == 1 }
+        let bill = s.items[1].clone()
+        bill.name = "bill.pdf"
+        bill.search = "bill.pdf"
+        if gone {
+            hear(mut s, .Listed { gen: s.gen, path: "/demo/Slow", items: [], ok: false, why: .Gone, stamp: 3, locked: false, took: 1 })
+            assert s.path == "/demo/Work" && s.query == "file 2" && s.rows.len() == 1
+        } else {
+            answer_with(mut s, "/demo/Slow", [bill], .None)
+            assert s.query.is_empty() && selected(s) == ["/demo/Slow/bill.pdf"]
+        }
+    }
+}
+
+test "a file chosen by name stays chosen when a duplicate was being checked" {
+    let s = sample(4)
+    let items = s.items.clone()
+    reveal_duplicate(mut s, Candidate { path: "/demo/Work/file 1.txt", id: "x", length: 1, modified: 1 })
+    assert s.pending_duplicate.is_some() && s.loading
+    change(mut s, .Show("file 2.txt"))
+    answer_with(mut s, "/demo/Work", items, .None)
+    assert selected(s) == ["/demo/Work/file 2.txt"] && !s.toast_bad
+}
+
 test "indexed search rejects predicate syntax and out of scope results" {
     for text in ["x", "a\" || true", "a\\b", "*?", "a\nb"] { assert !valid_index_text(text) }
     assert valid_index_text("May's Notes")

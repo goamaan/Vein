@@ -9,6 +9,9 @@ priv struct Pane {
     rows: Vec<u64> = []
     picked: Vec<bool> = []
     picks: u64 = 0
+    pick_folders: u64 = 0
+    pick_deep: u64 = 0
+    pick_sum: u64 = 0
     cursor: u64 = 0
     anchor: u64 = 0
     top: f32 = 0.0
@@ -39,6 +42,9 @@ priv fn exchange(mut s: State, mut other: Pane) {
     std.mem.swap(mut s.rows, mut other.rows)
     std.mem.swap(mut s.picked, mut other.picked)
     std.mem.swap(mut s.picks, mut other.picks)
+    std.mem.swap(mut s.pick_folders, mut other.pick_folders)
+    std.mem.swap(mut s.pick_deep, mut other.pick_deep)
+    std.mem.swap(mut s.pick_sum, mut other.pick_sum)
     std.mem.swap(mut s.cursor, mut other.cursor)
     std.mem.swap(mut s.anchor, mut other.anchor)
     std.mem.swap(mut s.top, mut other.top)
@@ -123,6 +129,9 @@ priv fn other_arrived(mut s: State, path: str, directory: str, move items: Vec<E
         s.other.cursor = 0
         s.other.anchor = 0
         s.other.picks = 0
+        s.other.pick_folders = 0
+        s.other.pick_deep = 0
+        s.other.pick_sum = 0
         s.other.top = 0.0
         s.other.stamp = stamp
         s.other.locked = false
@@ -184,7 +193,7 @@ priv fn switch_pane(mut s: State) -> bool {
     s.want = []
     s.wish = Set.new()
     s.keep_top = false
-    s.eager = false
+    s.eager = ""
     s.stale = s.unread is .None && std.text.lower(s.query.trim()).len() > 1
     s.hover = UNKNOWN
     s.held = false

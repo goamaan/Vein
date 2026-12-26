@@ -109,6 +109,19 @@ key Esc
 settle
 move 500 100
 expect selected e.txt
+# The Go menu opens the same kind of sheet, and ends the box too.
+down 700 400
+move 500 184
+expect selected e.txt
+choose Go to Folder…
+settle
+expect shows Type a folder’s name, or a path like ~/Downloads
+move 500 100
+up 500 100
+key Esc
+settle
+move 500 100
+expect selected e.txt
 # The conflict question opens from the worker, without a click to end the box.
 down 700 400
 move 500 184

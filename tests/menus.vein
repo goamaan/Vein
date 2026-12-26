@@ -1,0 +1,179 @@
+# The File and Go menus, from choosing an item to what happens on disk.
+dir Archive
+file a.txt one
+file b.txt two
+settle
+expect dimmed Open
+expect dimmed Move to Trash
+expect dimmed Back
+# With the search field focused, ⌘⌫ would delete the search. The menu trashes the file it says it will.
+choose Find
+type b.txt
+settle
+expect rows 1
+choose Move to Trash
+settle
+expect absent b.txt
+expect rows 0
+key Esc
+settle
+expect rows 2
+key Home
+choose Open
+settle
+expect path Archive
+choose Enclosing Folder
+settle
+expect path .
+expect selected Archive
+choose Back
+settle
+expect path Archive
+choose New Folder
+settle
+expect dimmed Open With…
+# A name being typed is finished by the next choice, and its item can't be trashed meanwhile.
+expect dimmed Move to Trash
+key Esc
+settle
+choose Trash
+settle
+expect dimmed New Folder
+choose Empty Trash…
+settle
+expect dimmed Back
+key Esc
+settle
+choose Back
+settle
+key Down
+choose Get Info
+settle
+expect shows POSIX permissions
+choose Hide Details
+settle
+# Peek makes way for the name, which has the keyboard at once
+choose Enclosing Folder
+settle
+key End
+choose Peek
+settle
+expect selected a.txt
+expect peek one
+choose Rename
+type c
+key Enter
+settle
+expect file c.txt one
+expect absent a.txt
+choose Peek
+frames 3
+choose Close Peek
+settle
+# A new folder waits for the name being typed, then has the keyboard itself
+choose Rename
+type d
+choose New Folder
+settle
+type Made
+key Enter
+settle
+expect file d.txt one
+expect rows 3
+expect selected Made
+choose Peek
+choose New Folder
+settle
+expect dimmed Peek
+key Esc
+settle
+# A new folder can't show up in a search, so the search makes way
+choose Find
+type .txt
+settle
+choose New Folder
+settle
+type Found
+key Enter
+settle
+expect selected Found
+expect rows 5
+# Going to the search field finishes a name too, so the menus are ready again
+choose Rename
+type Kept
+choose Find
+settle
+expect selected Kept
+choose Peek
+settle
+choose Close Peek
+settle
+# The maps have no names to type over, so a folder made there is named in the list
+key 3 co
+settle
+expect view Sizes
+key Home
+choose Peek
+settle
+key F2
+settle
+expect peek one
+choose Close Peek
+settle
+choose New Folder
+settle
+expect view List
+type Mapped
+key Enter
+settle
+expect selected Mapped
+expect rows 6
+# Go to Folder… only goes places. The name of a command does nothing to the selected folder.
+choose Go to Folder…
+type move
+key Enter
+settle
+expect shows No folder by that name here, in the sidebar or among recent ones
+key Esc
+settle
+expect rows 6
+key g cs
+type archive
+key Enter
+settle
+expect path Archive
+choose Back
+settle
+# While a slow folder opens, this one is about to go
+stall Archive
+key g cs
+type archive
+key Enter
+frames 60
+expect opening
+expect dimmed New Folder
+key n cs
+frames 2
+expect says Can’t make a folder while “Archive” is opening.
+release Archive
+settle
+expect path Archive
+choose Back
+settle
+# A name that is taken says so, even when a new folder follows straight after
+choose Rename
+type Made
+choose New Folder
+settle
+expect error
+expect rows 7
+expect file d.txt one
+key Esc
+settle
+choose New Tab
+settle
+choose Close Tab
+settle
+choose Close Window
+frames 2
+expect quit

@@ -1,0 +1,28 @@
+# ⌘↑ into a parent folder that takes its time. Until it is here, what is selected stays selected, and Esc keeps it.
+dir Slow
+file Slow/a.txt a
+file Slow/b.txt b
+file Slow/c.txt c
+settle
+key Home
+key Enter
+settle
+expect path Slow
+key a c
+key x c
+expect cut 3
+stall .
+key Up c
+frames 60
+expect cut 3
+key Esc
+settle
+expect path Slow
+expect cut 3
+# When it does come, the folder just left is selected there.
+key Up c
+frames 60
+release .
+settle
+expect path .
+expect selected Slow

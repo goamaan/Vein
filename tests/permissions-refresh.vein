@@ -1,0 +1,48 @@
+# Apply finishes before the user chooses a different name in ⌘K.
+file alpha.txt original
+file beta.txt second
+file gamma.txt third
+mode alpha.txt 644
+mode beta.txt 600
+mode gamma.txt 600
+settle
+key Home
+key k c
+type Edit Permissions
+key Enter
+settle
+key Space
+settle
+expect shows 644 → 444
+stall .
+key Enter
+frames 8
+expect says Changed permissions to 444
+expect mode alpha.txt 444
+expect loading
+# Choose by name while Apply's refresh is pending. An inserted row moves gamma.
+key k c
+type gamma.txt
+frames 4
+key Enter
+frames 4
+expect selected gamma.txt
+appear ahead.txt new
+release .
+settle
+expect rows 4
+expect selected gamma.txt
+# Undo has its own delayed refresh. Change selection while that read is pending.
+stall .
+key z c
+frames 8
+expect mode alpha.txt 644
+expect loading
+key Home
+expect selected ahead.txt
+release .
+settle
+expect selected ahead.txt
+expect mode beta.txt 600
+expect mode gamma.txt 600
+expect file alpha.txt original

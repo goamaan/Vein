@@ -1,0 +1,126 @@
+dir Reports
+file Reports/inside.txt example
+file demo.txt data
+mode demo.txt 644
+mode Reports 755
+mode Reports/inside.txt 600
+settle
+key End
+key i c
+settle
+expect shows POSIX permissions
+expect shows Edit…
+stall demo.txt
+down 1085 445
+up 1085 445
+frames 20
+expect shows Reading permissions…
+expect permission-focus close
+release demo.txt
+settle
+frames 1
+expect shows Permissions for “demo.txt”
+expect shows Execute
+expect permission-focus Owner Write
+key Enter
+settle
+expect shows Apply
+key Space
+settle
+expect shows 644 → 444
+key Esc
+settle
+expect mode demo.txt 644
+# Return on a focused Cancel must not apply the draft.
+key k c
+type Edit Permissions
+key Enter
+settle
+key Space
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Enter
+settle
+expect shows POSIX permissions
+expect mode demo.txt 644
+key i c
+size 480 320
+settle
+key k c
+type Edit Permissions
+settle
+expect shows Edit Permissions…
+key Enter
+settle
+expect permission-focus Owner Write
+key Tab
+expect permission-focus Owner Execute
+key Space
+settle
+expect shows 644 → 744
+key Enter
+settle
+expect mode demo.txt 744
+expect says Changed permissions to 744
+expect file demo.txt data
+key z c
+settle
+expect mode demo.txt 644
+key z cs
+settle
+expect mode demo.txt 744
+# Another app changed access while the sheet was open.
+key k c
+type Edit Permissions
+key Enter
+settle
+key Space
+settle
+mode demo.txt 600
+key Enter
+settle
+expect mode demo.txt 600
+expect says Access changed. Check permissions again.
+key Home
+key k c
+type Edit Permissions
+key Enter
+settle
+expect shows Permissions for “Reports”
+expect shows Search
+expect permission-focus Owner Write
+key Tab
+expect permission-focus Group Read
+key Space
+settle
+expect shows 755 → 715
+key Enter
+settle
+expect mode Reports 715
+expect mode Reports/inside.txt 600
+key z c
+settle
+expect mode Reports 755
+# Folder Search must be present for a reversible edit. Return closes the refusal.
+mode Reports 600
+key k c
+type Edit Permissions
+key Enter
+settle
+expect shows Vein needs owner access to undo a change.
+expect shows Close
+expect permission-focus close
+key Enter
+settle
+expect mode Reports 600
+key k c
+settle
+expect shows Find a command, file, folder or path
+key Esc
+mode Reports 755

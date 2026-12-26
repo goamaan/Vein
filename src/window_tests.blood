@@ -1323,7 +1323,7 @@ test "preferences preserve a newer version and never obscure pending conflicts" 
 
 test "a delayed rename waits for every sheet and the tag picker to close" {
     provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
-        for overlay in ["Tags", "Palette", "Rename", "Settings", "Conflict", "Delete"] {
+        for overlay in ["Tags", "Palette", "Rename", "Settings", "Permissions", "Conflict", "Delete"] {
             let on = new_lines()
             defer release_lines(move on)
             let s = sample(100)
@@ -1335,12 +1335,13 @@ test "a delayed rename waits for every sheet and the tag picker to close" {
             hear(mut s, .Acted { out: Outcome { did: true, folder: "/demo/Work/New Folder", select: ["/demo/Work/New Folder"] } })
             if overlay == "Rename" { s.many = true }
             if overlay == "Settings" { s.preferences = true }
+            if overlay == "Permissions" { s.permissions = PermissionSheet { path: "/demo/Work/file 99.txt", waiting: true } }
             if overlay == "Conflict" { s.tangles = [Tangle { op: .MakeFolder { dir: "/demo/Work" }, list: [one_clash("/demo/Work/x", false)] }] }
             if overlay == "Delete" { s.doomed = ["/demo/Work/x"] }
             let items = made(s)
             answer_with(mut s, "/demo/Work", items, .None)
             let _ = run_update(mut s, .Faded, on)
-            if overlay == "Palette" { for c in commands(s) { assert !(c.msg is .Tags) } }
+            if overlay == "Palette" { for c in commands(s) { assert !(c.msg is .Tags) && !(c.msg is .EditPermissions) } }
             if overlay == "Tags" {
                 assert s.finder && tag_target_selected(s)
                 // Move the virtualized edit row out of view while the picker owns focus.

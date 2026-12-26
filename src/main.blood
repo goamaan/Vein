@@ -376,7 +376,7 @@ priv fn hear(mut s: State, move reply: Reply) {
         }
         .Counted { gen } => { if gen != s.gen { return }; s.sizing = false; if s.sort == "Size" && !s.renaming && s.query.is_empty() { resort(mut s) } }
         .Found { gen, items } => { if gen == s.seek { add_found(mut s, move items) } }
-        .Sought { gen } => { if gen == s.seek { s.seeking = false; if s.stale { drop_stale(mut s) }; keep_editing(mut s); s.wish = Set.new(); s.keep_top = false; s.eager = false } }
+        .Sought { gen } => { if gen == s.seek { s.seeking = false; if s.stale { drop_stale(mut s) }; keep_editing(mut s); s.wish = Set.new(); s.keep_top = false; s.eager = "" } }
         .Drawn { .. } => {}
         .Note { text } => { if !text.is_empty() { say(mut s, text, text.starts_with("Couldn"), false) } }
         .Acted { out } => {
@@ -389,8 +389,8 @@ priv fn hear(mut s: State, move reply: Reply) {
             s.undo = out.undo.clone()
             s.redo = out.redo.clone()
             if !out.notice.is_empty() { say(mut s, out.notice, out.problem, out.did) }
-            // An older message must not offer to undo this newer change.
-            else if out.did { s.toast = ""; s.toast_undo = false }
+            // An older message must not offer to undo this newer change. One about something that failed stays its time.
+            else if out.did { if !s.toast_bad { s.toast = "" }; s.toast_undo = false }
             cut_again(mut s, out.left, out.left_ids)
             // What just arrived glows for a moment.
             s.fresh = Set.new()
@@ -618,6 +618,14 @@ priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
     for e in mut s.items { if e.folder && !e.found { if sizes.lookup(e.name) is .Some(n) { e.bytes = n } } }
 }
 
+/// Gives the list the size it has in the window, and keeps it from ending up past its end.
+priv fn keep_fitted(mut s: State) {
+    if s.window_w <= 0.0 || s.window_h <= 0.0 { return }
+    let f = frame_of(s, s.window_w, s.window_h)
+    let top = top_in(s, f.width, f.page)
+    scroll(mut s, top)
+}
+
 priv fn overlay_open(s: State) -> bool {
     editing_access(s) || s.finder || s.preferences || s.many || !s.tangles.is_empty() || !s.doomed.is_empty()
 }
@@ -627,6 +635,11 @@ priv fn resume_rename(s: State) -> bool {
 }
 
 priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) needs { std.sys.Clock, Mac, Darwin, ui.WindowHost } {
+    let old_toast = s.toast_n
+    let msg = if msg is .Chosen(code) {
+        // Settled here rather than sent on, so nothing can come between the check and the action.
+        if answer_choice(mut s, code, if s.host != 0 { chosen_aim() } else { s.aim }) is .Some(next) { move next } else { Msg.Chosen(code) }
+    } else { move msg }
     // Until the new picture arrives, only allow stepping, closing and housekeeping.
     if s.holding && !during_handoff(msg) { return }
     if editing_access(s) && !permission_message(msg) { return }
@@ -636,7 +649,6 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     }
     // Draw, the progress delay and the rate calculation share one monotonic sample.
     if s.acting > 0 && (msg is .Tick || msg is .Poll) { s.flow_now = std.sys.Clock.now() }
-    let old_toast = s.toast_n
     let old_stir = s.stir
     let old_gen = s.gen
     let old_other = s.other_gen
@@ -650,8 +662,19 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     let joined = s.finder && s.ask_on.is_empty() && !editing
     if !editing || !plain_palette(s) { s.ask_list = .None }
     let click: Option<(u64, u64)> = if msg is .AskClick { slot, room, .. } { .Some((slot, room)) } else { .None }
+    // Whatever is done next in ⌘K answers this.
+    if s.toast == ASK_AGAIN && (msg is .AskPick(_) || msg is .AskClick { .. } || msg is .AskMove(_) || msg is .Ask(_) || msg is .Finder || msg is .Escape) { s.toast = "" }
     let find = msg is .Find
     let number = msg is .ManyNumber(_) || msg is .ManyAdd
+    let quiet = passes_by(msg)
+    // The window can change size without the pointer coming over the list to say so. Asking is quick, so it is done
+    // every time: any message may scroll, focus or count by what fits. No answer leaves the last one standing.
+    if s.host != 0 {
+        let (w, h) = window_size(s.host)
+        if w > 0.0 && h > 0.0 { s.window_w = w; s.window_h = h }
+    }
+    // The list on screen never shows more than its end, so what is done here starts from there too.
+    keep_fitted(mut s)
     match move msg {
         .Start => {
             clock(mut s)
@@ -675,7 +698,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
                 let _ = on.looks.try_send(move path)
             }
         }
-        .Find => {}
+        .Find => { s.peek = false; commit_edit(mut s) }
         .FocusPermission { serial, waiting } => {
             if editing_access(s) && s.permissions.serial == serial && s.permissions.waiting == waiting {
                 let card = ui.key("vein").child("permissions").child("frame").child("card")
@@ -684,6 +707,8 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             }
         }
         .TabClose(i) => if s.tabs.len() > 1 { change(mut s, .TabClose(i)) } else if close_window(mut s) { cmds.quit() }
+        .CloseWindow => if close_window(mut s) { cmds.quit() }
+        .Chosen(_) => {}
         .Stop => gauge_set(s.meter, GAUGE_STOP, 1)
         .Paste(move_here) => { read_clipboard(mut s); change(mut s, .Paste(move_here)) }
         .Drop { copy } => {
@@ -726,7 +751,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
                 s.ask_look = false
                 // The list as it is now has been seen.
                 point_at(mut s, list, i)
-                say(mut s, "The list changed just then. Press Return again to do this.", false, false)
+                say(mut s, ASK_AGAIN, false, false)
             } else if !s.tag_path.is_empty() {
                 if i < list.len() && list[i].msg is .Tag(value) { toggle_tag(mut s, value) }
             } else if i < list.len() && list[i].msg is .Tags {
@@ -745,16 +770,14 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
                 // the browser first would swallow the next filter keystrokes.
                 choose_app(mut s)
                 cmds.focus(ask_id())
-            } else {
+            } else if i < list.len() {
+                // Done here rather than sent on, so nothing can come between the check and the action.
                 s.finder = false
                 s.refocus = true
-                // Done here rather than sent on, so nothing can come between the check and the action.
-                if i < list.len() {
-                    // The list has the keyboard again, unless the command gives it to something else.
-                    cmds.focus(list_id())
-                    update(mut s, list[i].msg.clone(), mut cmds, on)
-                    return
-                }
+                // The list has the keyboard again, unless the command gives it to something else.
+                cmds.focus(list_id())
+                update(mut s, list[i].msg.clone(), mut cmds, on)
+                return
             }
             if plain_palette(s) { s.ask_list = .Some(move list) }
         }
@@ -781,7 +804,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
         if !s.picker.files.is_empty() { s.picker = AppPicker { serial: s.picker.serial } }
     }
     if !s.finder && s.indexed.active { reset_indexed(mut s) }
-    if s.closing && s.acting == 0 && s.tabs.len() < 2 { s.closing = false; cmds.quit() }
+    if s.closing && s.acting == 0 { s.closing = false; cmds.quit() }
     if s.other.loading && s.other_gen != old_other { cmds.after(std.time.millis(SLOW_MS), .OtherLoading(s.other_gen)) }
     if s.loading && s.gen != old_gen { cmds.after(std.time.millis(SLOW_MS), .Slow(s.gen)) }
     if copying && s.host != 0 { s.clip_seen = board_put(CLIPBOARD, s.clip) }
@@ -791,6 +814,14 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     // A menu is never left open over something else.
     if s.menu && s.menu_aim != target(s) { s.menu = false; s.refocus = true }
     inspect(mut s)
+    keep_fitted(mut s)
+    // A click on a button takes the keyboard. What would go back to the list belongs to a name still being typed. Where the
+    // arrows had moved to is lost by then, so nothing is selected, and typing never replaces the name.
+    if s.refocus && s.renaming && !s.edit_focus {
+        let end = s.edit.selection.end()
+        s.edit.select(end, end)
+        s.edit_focus = true
+    }
     // A late folder listing can start a rename under an open sheet.
     // Keep the request pending until the overlay gives the keyboard back.
     if resume_rename(s) {
@@ -799,6 +830,12 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
         s.refocus = false
     }
     want_pictures(mut s)
+    if !quiet {
+        let now = facts_of(s)
+        if now != s.menus { s.menus = now; if s.host != 0 { sync_menus(file_menu(s, now), go_menu(s, now)) } }
+        let aim = target(s)
+        if aim != s.aim { s.aim = aim; if s.host != 0 { sync_aim(aim) } }
+    }
     gauge_set(s.meter, GAUGE_GROW, s.gen)
     if s.blooming { cmds.after(std.time.millis(1), .Bloomed) }
     if s.stir != old_stir && s.view == "Veins" { cmds.after(std.time.millis(5000), .Rested(s.stir)) }

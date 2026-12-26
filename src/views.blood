@@ -40,6 +40,10 @@ priv fn two_lines(mut v: ui.View<Msg>, text: str, room: f32, font: ui.Font) -> (
     (text[0..cut].clone(), fit(mut v, text[cut..text.len()].trim(), room, font))
 }
 
+/// The line a name is being typed in goes by this instead of its number, which changes with the width of the window. The
+/// name box would otherwise become another one and lose the keyboard.
+priv const EDIT_LINE: u64 = 0xffff_ffff
+
 priv fn grid(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32) {
     let across = lanes("Grid", width)
     let n = s.rows.len()
@@ -56,7 +60,8 @@ priv fn grid(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32) {
     let name_font = ui.Font.sized(DETAIL, ui.FACE_REGULAR)
     v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
         for line in first..end {
-            v.row_ix(line, ui.Box { h: .Fixed(CELL_H), pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+            let typing = s.renaming && line == s.edit_row / across && is_edited(s, s.edit_row)
+            v.row_ix(if typing { EDIT_LINE } else { line }, ui.Box { h: .Fixed(CELL_H), pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
                 for lane in 0..across {
                     let r = line * across + lane
                     if r >= n { break }
@@ -94,8 +99,7 @@ priv fn edit_box(mut v: ui.View<Msg>) -> ui.StyleId {
 }
 
 /// Everything in the folder drawn by how much room it takes. The largest is the brightest red.
-priv fn size_map(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
-    let all = tiles(s, width, page)
+priv fn size_map(s: State, mut v: ui.View<Msg>, all: Vec<Tile>, width: f32, page: f32) {
     // Opening a folder zooms into it, and going up zooms back out.
     let grown = if reduced(s) { 1.0 } else { v.spring("zoom-${s.path}", if s.blooming { 0.0 } else { 1.0 }, ui.motion.REFLOW) }
     if all.is_empty() { uncounted(s, mut v); return }
@@ -181,12 +185,18 @@ priv fn details(s: State, mut v: ui.View<Msg>) {
         }
         let total: u64 = 0
         let folders: u64 = 0
-        for i in s.rows {
-            if s.picks > 0 && !s.picked[i] { continue }
+        let n: u64 = 0
+        let known = true
+        let counted = false
+        // With nothing selected this is about the whole folder, also while a search shows part of it, or things below it.
+        let whole = s.picks == 0
+        for k in 0..if whole { s.items.len() } else { s.rows.len() } {
+            let i = if whole { k } else { s.rows[k] }
+            if if whole { s.items[i].found } else { !s.picked[i] } { continue }
+            n += 1
             if s.items[i].folder { folders += 1 }
-            if s.items[i].bytes != UNKNOWN { total += s.items[i].bytes }
+            if s.items[i].bytes == UNKNOWN { known = false } else { total += s.items[i].bytes; if s.items[i].folder { counted = true } }
         }
-        let n = if s.picks > 0 { s.picks } else { s.rows.len() }
         v.col("picture", ui.Box { h: .Fixed(120.0), align: .Center, justify: .Center }) { mut v => v.system_symbol("icon", if s.picks > 0 { "square.on.square" } else { "folder.fill" }, 64.0, 52.0, 1, .Color { color: rgb(if s.picks > 0 { FILE } else { RED }) }) }
         v.text_box("title", if s.picks > 0 { "${grouped(n)} selected" } else { fit(mut v, display_name(title_of(s, s.path)), INFO - 32.0, title) }, .Fill, .Fixed(20.0), ink(mut v, INK, TITLE, ui.FACE_SEMIBOLD))
         v.spacer("gap2", .Fixed(1.0), .Fixed(4.0))
@@ -194,7 +204,7 @@ priv fn details(s: State, mut v: ui.View<Msg>) {
         let unknown = s.picks == 0 && !(s.unread is .None)
         fact(mut v, "Folders", if unknown { "—" } else { grouped(folders) })
         fact(mut v, "Files", if unknown { "—" } else { grouped(n - folders) })
-        fact(mut v, "Size", if unknown { "—" } else { size_text(total) })
+        fact(mut v, "Size", if unknown || (!known && total == 0) { "—" } else { sum_text(total, known, counted) })
         fact(mut v, "Where", short_path(s, if s.picks > 0 { s.path.clone() } else { folder_of(s.path) }))
         if s.picks == 0 { permission_rows(s, mut v) }
     }

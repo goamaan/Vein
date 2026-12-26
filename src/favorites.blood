@@ -27,8 +27,11 @@ priv fn sidebar_places(s: State) -> Vec<Place> {
 }
 
 priv fn favorite_target(s: State) -> str {
-    if s.picks == 1 && s.items[s.rows[chosen(s)]].folder { full(s, s.rows[chosen(s)]) } else { s.path.clone() }
+    if s.picks == 1 && s.pick_folders == 1 { full(s, s.rows[chosen(s)]) } else { s.path.clone() }
 }
+
+/// With a file selected, or nothing, it is the open folder that goes in the sidebar, so say so.
+priv fn pin_title(here: bool) -> str { if here { "Add This Folder to Sidebar" } else { "Add to Sidebar" } }
 
 priv fn reorder(mut s: State, path: str, up: bool) {
     let places = favorite_places(s)
@@ -58,5 +61,5 @@ priv fn favorite_commands(s: State, mut list: Vec<Choice>) {
         return
     }
     for p in s.places { if p.path == path { return } }
-    list.push(Choice { title: "Add to Sidebar", note: "⌃⌘T", icon: "pin", msg: .Pin })
+    if stays(s, path) { list.push(Choice { title: pin_title(path == s.path), note: "⌃⌘T", icon: "pin", msg: .Pin }) }
 }

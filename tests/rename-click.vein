@@ -1,0 +1,75 @@
+# A click on a button takes the keyboard from the name being typed only for a moment, and typing goes on without
+# replacing the name.
+dir Folder
+file before.txt 1
+file other.txt 2
+settle
+key 2 co
+settle
+key End
+key Home
+key Right
+key F2
+settle
+key Right
+item sidebar.right
+settle
+type X
+key Enter
+settle
+expect file beforeX.txt 1
+key 1 co
+settle
+expect selected beforeX.txt
+key F2
+settle
+key Right
+item sidebar.right
+settle
+type Y
+key Enter
+settle
+expect file beforeXY.txt 1
+# ⌘I and ⌘B leave the keyboard where it is, so the name is still selected, or the caret where it was.
+key F2
+settle
+key i c
+settle
+type after
+key Enter
+settle
+expect file after.txt 1
+key F2
+settle
+key Right
+key Left
+key b c
+settle
+type Z
+key Enter
+settle
+expect file afteZr.txt 1
+# F2 and a new folder start with the name selected.
+key F2
+settle
+type plain
+key Enter
+settle
+expect file plain.txt 1
+key n cs
+settle
+type Fresh
+key Enter
+settle
+expect selected Fresh
+# A window that changes size leaves the selection alone too.
+key 2 co
+settle
+key F2
+settle
+size 760 640
+settle
+type Resized
+key Enter
+settle
+expect selected Resized

@@ -1,0 +1,23 @@
+# A click on Search keeps the new name, as ⌘F does.
+file alpha.txt a
+file beta.txt b
+settle
+key Home
+key F2
+settle
+type new
+down 1000 26
+up 1000 26
+settle
+expect file new.txt a
+type beta
+settle
+expect rows 1
+expect selected beta.txt
+down 850 26
+up 850 26
+settle
+type z
+settle
+expect file new.txt a
+expect file beta.txt b

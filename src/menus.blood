@@ -1,0 +1,164 @@
+namespace vein
+
+// The File and Go menus. One table says what each item is called, which keys it shows and whether it can be chosen
+// now. native.blood copies the table into real Mac menus.
+//
+// Choosing an item sends the window a key code no keyboard has. It never repeats the keys shown beside it: those go
+// to whatever has focus, and ⌘⌫ in the search field deletes text instead of a file.
+
+priv const KEY_MENU: u32 = 0xe120
+/// Go starts here, and File fills the codes before it.
+priv const GO: u64 = 32
+
+priv struct Item { title: str = "", key: str = "", mods: u64 = 0, on: bool = false, shown: bool = true, msg: Msg = .CloseMenu }
+
+// Modifier bits as AppKit numbers them.
+priv const SHIFT: u64 = 0x20000
+priv const CONTROL: u64 = 0x40000
+priv const OPTION: u64 = 0x80000
+priv const COMMAND: u64 = 0x100000
+
+/// Everything the menus depend on. Comparing two of these is cheap, so nothing is rebuilt while it stays the same.
+@derive(Copy, Eq)
+priv struct Facts {
+    free: bool = false
+    /// Peek is waiting for a picture. Only closing things makes sense until it comes.
+    holding: bool = false
+    picks: u64 = 0
+    pick: bool = false
+    open: bool = false
+    apps: bool = false
+    rename: bool = false
+    make: bool = false
+    here: bool = false
+    trash: bool = false
+    bin: bool = false
+    alive: bool = false
+    settle: bool = false
+    empty: bool = false
+    peek: bool = false
+    details: bool = false
+    tabs: bool = false
+    pin: bool = false
+    pin_here: bool = false
+    back: bool = false
+    forward: bool = false
+    up: bool = false
+}
+
+/// A new folder would land somewhere useful.
+priv fn can_make_folder(s: State) -> bool { !s.path.is_empty() && !under_trash(s) && s.unread is .None && !(s.slow && leaving(s)) }
+
+/// One item can be renamed in place. The maps have no names to type over, and a list about to go is left alone.
+priv fn can_rename(s: State) -> bool { !leaving(s) && (s.picks > 1 || (s.picks == 1 && !mapped(s.view))) }
+
+/// Opening several items opens the files among them.
+priv fn can_open(s: State) -> bool { s.picks == 1 || s.picks > s.pick_folders }
+
+priv fn facts_of(s: State) -> Facts {
+    // A question or sheet in front, Settings or ⌘K has the keyboard until it is answered.
+    let alone = !overlay_open(s)
+    let free = alone && !s.holding
+    if !free { return Facts { pin_here: favorite_target(s) == s.path, holding: alone, peek: s.peek, tabs: s.tabs.len() > 1, details: s.details, trash: in_trash(s), picks: s.picks } }
+    // While a name is being typed, the item it belongs to is spoken for.
+    let pick = s.picks > 0 && !s.renaming
+    let alive = !under_trash(s)
+    let pin = favorite_target(s)
+    Facts {
+        free, pick, alive, picks: s.picks, open: pick && can_open(s), apps: pick && can_choose_app(s), rename: pick && alive && can_rename(s)
+        make: can_make_folder(s) && !leaving(s), here: !s.path.is_empty(), trash: in_trash(s), bin: alive || can_settle(s), settle: can_settle(s), empty: can_empty(s), peek: s.peek, details: s.details, tabs: s.tabs.len() > 1
+        pin: !s.renaming && can_pin(s, pin), pin_here: pin == s.path, back: !s.back.is_empty(), forward: !s.forward.is_empty(), up: !s.path.is_empty() && s.path != "/"
+    }
+}
+
+/// The folder ⌃⌘T would add isn't in the sidebar yet, and is somewhere it can stay.
+priv fn can_pin(s: State, path: str) -> bool {
+    if path.is_empty() || !stays(s, path) { return false }
+    for p in s.places { if p.path == path { return false } }
+    !s.favorites.contains(path)
+}
+
+priv fn stays(s: State, path: str) -> bool { !under_trash(s) && !(path == s.path && s.unread is .Gone) }
+
+/// An empty title is a line between groups. Positions are the codes sent when an item is chosen.
+priv fn file_menu(s: State, f: Facts) -> Vec<Item> {
+    [
+        Item { title: "New Folder", key: "n", mods: COMMAND | SHIFT, on: f.make, msg: .NewFolder }
+        Item { title: "New Tab", key: "t", mods: COMMAND, on: f.free && f.here, msg: .TabNew }
+        Item {}
+        Item { title: "Open", key: "o", mods: COMMAND, on: f.open, msg: .Open }
+        Item { title: "Open With…", on: f.apps, msg: .OpenWith }
+        Item { title: "Close Tab", key: "w", mods: COMMAND, on: f.free || f.holding, shown: f.tabs, msg: .TabClose(s.tab) }
+        Item { title: "Close Window", key: "w", mods: if f.tabs { COMMAND | SHIFT } else { COMMAND }, on: f.free || f.holding, msg: .CloseWindow }
+        Item {}
+        Item { title: if f.details { "Hide Details" } else { "Get Info" }, key: "i", mods: COMMAND, on: f.free, msg: .Details }
+        Item { title: if f.peek { "Close Peek" } else { "Peek" }, key: " ", on: f.pick || (f.holding && f.peek), msg: .Peek }
+        Item { title: "Quick Look", key: " ", mods: OPTION, on: f.pick, msg: .Preview }
+        Item { title: if f.picks > 1 { "Rename ${grouped(f.picks)} Items…" } else { "Rename" }, key: "\u{F705}", on: f.rename, msg: .Rename }
+        Item { title: "Duplicate", key: "d", mods: COMMAND, on: f.pick && f.alive, msg: .Duplicate }
+        Item { title: "Compress", on: f.pick && f.alive, msg: .Compress }
+        Item { title: pin_title(f.pin_here), key: "t", mods: COMMAND | CONTROL, on: f.pin, msg: .Pin }
+        Item {}
+        Item { title: "Put Back", on: f.pick && f.settle, shown: f.trash, msg: .PutBack }
+        Item { title: if f.trash { "Delete Forever…" } else { "Move to Trash" }, key: "\u{8}", mods: COMMAND, on: f.pick && f.bin, msg: .Trash }
+        Item { title: "Empty Trash…", on: f.empty, shown: f.trash, msg: .EmptyTrash }
+        Item {}
+        Item { title: "Find", key: "f", mods: COMMAND, on: f.free, msg: .Find }
+    ]
+}
+
+priv fn go_menu(s: State, f: Facts) -> Vec<Item> {
+    [
+        Item { title: "Back", key: "[", mods: COMMAND, on: f.back, msg: .Back }
+        Item { title: "Forward", key: "]", mods: COMMAND, on: f.forward, msg: .Forward }
+        Item { title: "Enclosing Folder", key: "\u{F700}", mods: COMMAND, on: f.up, msg: .Up }
+        Item {}
+        Item { title: "Home", key: "h", mods: COMMAND | SHIFT, on: f.free, msg: .Go(s.home.clone()) }
+        Item { title: "Desktop", key: "d", mods: COMMAND | SHIFT, on: f.free, msg: .Go(std.path.join(s.home, "Desktop")) }
+        Item { title: "Documents", key: "o", mods: COMMAND | SHIFT, on: f.free, msg: .Go(std.path.join(s.home, "Documents")) }
+        Item { title: "Downloads", key: "l", mods: COMMAND | OPTION, on: f.free, msg: .Go(std.path.join(s.home, "Downloads")) }
+        Item { title: "Trash", on: f.free, msg: .Go(trash_dir(s.home)) }
+        Item {}
+        Item { title: "Go to Folder…", key: "g", mods: COMMAND | SHIFT, on: f.free, msg: .GoTo }
+    ]
+}
+
+/// What to do about a choice. `seen` is the target the menus showed when it was made. A copy that finishes, or a
+/// folder that opens, at that very moment must not hand the choice to a different file.
+priv fn answer_choice(mut s: State, code: u64, seen: i64) -> Option<Msg> {
+    s.menu = false
+    let .Some(item) = item_of(s, code) else { return .None }
+    // Checked before whether it is still on offer: what was selected may be gone, and that is worth saying.
+    // Closing Peek is the same whatever is in it.
+    if !(item.msg is .Peek && s.peek) && moved_on(mut s, item.msg, seen) { return .None }
+    if !item.on || !item.shown { return .None }
+    // The name being typed keeps the keyboard, as with ⌘I.
+    .Some(if s.renaming && item.msg is .Details { Msg.Beside(false) } else { item.msg.clone() })
+}
+
+priv fn item_of(s: State, code: u64) -> Option<Item> {
+    let f = facts_of(s)
+    let items = if code < GO { file_menu(s, f) } else { go_menu(s, f) }
+    let at = if code < GO { code } else { code - GO }
+    if at < items.len() { .Some(items[at].clone()) } else { .None }
+}
+
+/// What an item does. Asked again when it is chosen, because a menu can stay open while a copy finishes.
+priv fn chosen_item(s: State, code: u64) -> Option<Msg> {
+    if item_of(s, code) is .Some(item) && item.on && item.shown { .Some(item.msg.clone()) } else { .None }
+}
+
+/// Lets the window hear the menus, whatever has focus.
+priv fn menu_keys(mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    for i in 0..FILE_ITEMS { v.key(.Char(KEY_MENU + i.to_u32()), cmd, .Chosen(i)) }
+    for i in GO..GO + GO_ITEMS { v.key(.Char(KEY_MENU + i.to_u32()), cmd, .Chosen(i)) }
+}
+priv const FILE_ITEMS: u64 = 21
+priv const GO_ITEMS: u64 = 11
+
+/// Things that happen many times a second and never change a menu.
+@budget(max_heap_allocs: 0)
+priv fn passes_by(msg: Msg) -> bool {
+    msg is .Wheel(_) || msg is .OtherWheel { .. } || msg is .ScrollTo(_) || msg is .Grab(_) || msg is .Hover(_) || msg is .Twig { .. } || msg is .Over(_) || msg is .Area { .. } || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_)
+}

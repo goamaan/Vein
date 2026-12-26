@@ -1,0 +1,14 @@
+# Get Info chosen from the menu bar leaves the name box as it was, like ⌘I.
+file alpha.txt a
+file beta.txt b
+settle
+key Home
+key F2
+settle
+type X
+choose Get Info
+settle
+type Y
+key Enter
+settle
+expect file XY.txt a

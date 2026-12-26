@@ -1321,6 +1321,18 @@ test "preferences preserve a newer version and never obscure pending conflicts" 
     assert !s.preferences && s.many
 }
 
+test "a size change while the item being named is still to be found again leaves the list where it is" {
+    let s = sample(200)
+    pick(mut s, 60, false, false)
+    change(mut s, .Rename)
+    s.edit_focus = false
+    s.top = 300.0
+    s.edit_row = UNKNOWN
+    assert top_in(s, 640.0, 400.0) == 300.0
+    s.edit_row = 60
+    assert top_in(s, 640.0, 400.0) > 300.0
+}
+
 test "a delayed rename waits for every sheet and the tag picker to close" {
     provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
         for overlay in ["Tags", "Palette", "Rename", "Settings", "Permissions", "Conflict", "Delete"] {
@@ -1442,4 +1454,184 @@ test "the menu over something inside a branch of Veins is only about that" {
         change(mut s, move show)
         assert s.going.path == folder_of(n.path) && s.want == [leaf(n.path)]
     }
+}
+
+test "Sizes and Veins say how much of the folder they draw, and the status bar counts everything selected" {
+    let s = garden()
+    // Five more than Sizes draws, two of them empty.
+    for n in 40..45u64 {
+        s.items.push(Entry { name: "g$n", search: "g$n", identity: "1:$n", kind: "File", bytes: if n < 42 { 0 } else { 900_000 } })
+        s.rows.push(n)
+        s.picked.push(false)
+    }
+    change(mut s, .SelectAll)
+    for view in ["Veins", "Sizes"] {
+        s.view = view.clone()
+        for (w, h) in [(1500.0f32, 900.0f32), (1120.0, 720.0), (480.0, 320.0)] {
+            s.wide = w
+            let text = words(drawn(s, w, h))
+            assert text.contains("45 of 45 selected")
+            assert text.contains(if view == "Veins" { "14 of 45 shown" } else { " of 45 shown" })
+        }
+    }
+    // What it says is what is there, also when the smallest are left out as specks.
+    let f = frame_of(s, 1500.0, 900.0)
+    assert words(drawn(s, 1500.0, 900.0)).contains("${tiles(s, f.width, f.page).len()} of 45 shown, largest first.")
+    // Nothing to add when all of it is in the picture.
+    let few = sample(0)
+    let items: Vec<Entry> = []
+    for n in [600u64, 300, 100] { items.push(Entry { name: "f$n", search: "f$n", bytes: n, identity: "1:$n" }) }
+    arrive(mut few, "/demo/Sizes", move items, 1)
+    few.view = "Sizes"
+    assert words(drawn(few, 1120.0, 720.0)).contains("Largest first. Double-click a folder to look inside.\n")
+}
+
+test "Sizes and Veins never claim more than they draw while a search or the counting goes on" {
+    let s = garden()
+    for view in ["Sizes", "Veins"] {
+        s.view = view.clone()
+        s.sizing = true
+        assert words(drawn(s, 1120.0, 720.0)).contains(" of 40 shown, still counting sizes.")
+        s.sizing = false
+        assert words(drawn(s, 1120.0, 720.0)).contains(if view == "Sizes" { " of 40 shown, largest first." } else { "Largest 14 of 40 shown. The thicker" })
+    }
+    // One folder that couldn't be counted may be the largest.
+    let one = garden()
+    one.items[3].bytes = UNKNOWN
+    for view in ["Sizes", "Veins"] {
+        one.view = view.clone()
+        let text = words(drawn(one, 1120.0, 720.0))
+        assert text.contains(" of 40 shown. Some folders haven’t been counted.") && !text.contains("argest")
+    }
+    // What is found further down can be larger than anything drawn. What is found by its content or a tag can be
+    // right here, so nothing is said about where it is.
+    for name in ["Archive/file 1.txt", "notes.txt"] {
+        let s = sample(3)
+        s.view = "Sizes"
+        change(mut s, .Query("file 1"))
+        let hit = found(name)
+        hit.bytes = 1_000_000
+        hear(mut s, .Found { gen: s.seek, items: [hit] })
+        let text = words(drawn(s, 1120.0, 720.0))
+        assert text.contains("1 of 2 shown. The List view shows the rest.") && !text.contains("argest first")
+        // With nothing else to draw, it doesn't say that the matches take no space.
+        s.sizing = false
+        s.items[s.rows[0]].bytes = 0
+        let text = words(drawn(s, 1120.0, 720.0))
+        assert text.contains("The List view shows these matches.") && !text.contains("takes up space")
+    }
+}
+
+test "the line above Sizes and Veins stays on one line in a narrow window" {
+    let s = garden()
+    let line = ui.key("vein").child("window").child("browser").child("body").child("main").child("headings").child("about")
+    for view in ["Sizes", "Veins"] {
+        s.view = view.clone()
+        for few in [false, true] {
+            // With all of it in the picture there is no number to fall back on.
+            if few { s.rows = [30, 31, 32] }
+            for (rail, side) in [(false, false), (true, false), (true, true)] {
+                s.rail = rail
+                s.details = side
+                for w in [480.0f32, 560.0, 640.0, 800.0, 1120.0] {
+                    let .Some(r) = drawn(s, w, 480.0).rect_of(line) else { assert false; return }
+                    assert r.h < 20.0
+                }
+            }
+        }
+        s = garden()
+    }
+}
+
+test "in Veins a selected name is drawn over the heart, not behind it" {
+    let s = garden()
+    pick(mut s, limbs(s)[0].row, false, false)
+    let text = words(drawn(s, 1120.0, 720.0))
+    let name = "\n${s.items[chosen(s)].name}\n"
+    assert text.find(name)? > text.find(" inside\n")?
+}
+
+test "whatever is selected in Veins has its name in the picture" {
+    let s = garden()
+    let all = limbs(s)
+    for k in 0..all.len() {
+        pick(mut s, all[k].row, false, false)
+        let name = s.items[s.rows[all[k].row]].name.clone()
+        assert words(drawn(s, 640.0, 480.0)).contains("$name\n")
+        // With one on the other side as well, both come before larger ones that aren't selected.
+        let other = all[(k + 7) % all.len()].row
+        pick(mut s, other, true, false)
+        let text = words(drawn(s, 700.0, 520.0))
+        assert text.contains("$name\n") && text.contains("${s.items[s.rows[other]].name}\n")
+    }
+}
+
+test "Details for the open folder describe the folder, also while a search shows something else" {
+    let s = sample(3)
+    s.details = true
+    let facts = "Folders\n1\nFiles\n3\nSize\n3 B in files\n"
+    assert words(drawn(s, 700.0, 520.0)).contains(facts)
+    change(mut s, .Query("rep"))
+    hear(mut s, .Found { gen: s.seek, items: [Entry { name: "Archive/report.txt", search: "report.txt", found: true, bytes: 5_000_000, identity: "1:9" }] })
+    // The best match is selected at once. A click on empty space lets it go.
+    clear_picks(mut s)
+    let text = words(drawn(s, 1120.0, 720.0))
+    assert text.contains("1 match") && text.contains(facts)
+    // A folder that has been counted isn't files, here or in the status bar.
+    let s = sample(3)
+    s.details = true
+    s.items.push(Entry { name: "Big", search: "big", identity: "1:90", folder: true, bytes: 5_000_000_000 })
+    s.rows.push(4)
+    s.picked.push(false)
+    let text = words(drawn(s, 1120.0, 720.0))
+    assert text.contains("Size\n5 GB counted\n") && text.contains("5 items, 5 GB counted") && !text.contains("in files")
+    // A folder that hasn't been measured isn't empty.
+    let s = State { home: "/demo", path: "/demo/Work", details: true }
+    s.items = [Entry { name: "a", search: "a", identity: "1:1", folder: true, bytes: UNKNOWN }]
+    s.rows = [0]
+    s.picked = [false]
+    assert words(drawn(s, 1120.0, 720.0)).contains("Size\n—\n")
+}
+
+test "several cut items are them, and an empty Trash takes no space" {
+    let s = sample(3)
+    pick(mut s, 0, false, false)
+    change(mut s, .Cut)
+    assert s.toast == "Cut 1 item. Paste where you want it."
+    change(mut s, .SelectAll)
+    change(mut s, .Cut)
+    assert s.toast == "Cut 4 items. Paste where you want them."
+    let bin = State { home: "/demo", path: "/demo/.Trash" }
+    assert !words(drawn(bin, 1120.0, 720.0)).contains("take up space")
+    bin.items = [Entry { name: "a", search: "a", identity: "1:1" }]
+    bin.rows = [0]
+    bin.picked = [false]
+    assert words(drawn(bin, 1120.0, 720.0)).contains("take up space")
+}
+
+test "Search This Mac draws no empty results before anything is typed" {
+    let s = sample(3)
+    s.finder = true
+    s.indexed.active = true
+    let results = ui.key("vein").child("finder").child("frame").child("card").child("results")
+    let scene = drawn(s, 1120.0, 720.0)
+    assert scene.rect_of(ask_id()).is_some() && scene.rect_of(results).is_none()
+    s.ask = "a"
+    assert drawn(s, 1120.0, 720.0).rect_of(results).is_some()
+}
+
+test "the right-click menu is as wide as its longest title, and stays in the window" {
+    let s = sample(3)
+    s.menu_rows = menu_items(s)
+    s.menu = true
+    s.menu_x = 5000.0
+    let card = ui.key("vein").child("menu").child("frame").child("card")
+    let scene = drawn(s, 1120.0, 720.0)
+    assert words(scene).contains("Add This Folder to Sidebar\n")
+    let .Some(r) = scene.rect_of(card) else { assert false; return }
+    assert r.x + r.w == 1112.0
+    // A name that could be any length is still cut, rather than filling the window.
+    s.menu_rows[0].title = "Copy to a folder with a very long name that goes on and on and on"
+    let .Some(r) = drawn(s, 1120.0, 720.0).rect_of(card) else { assert false; return }
+    assert r.w == 320.0 && r.x + r.w == 1112.0
 }

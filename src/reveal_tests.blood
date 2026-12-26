@@ -173,7 +173,8 @@ test "nothing can be done to the old selection while another folder opens for a 
                 for by in ["", "a key", "Escape"] {
                     let s = before(state)
                     if !choose(mut s, way, path) { continue }
-                    if s.picks != 0 { wrong.push("$state, $way, $path: ${std.text.join(selected(s), "+")} is still selected. ") }
+                    // Going up isn't choosing another file, so there the selection stays while it can still be called off.
+                    if (s.picks != 0) != (way == "enclosing") { wrong.push("$state, $way, $path: ${std.text.join(selected(s), "+")} is selected. ") }
                     if by == "a key" { change(mut s, .Move { by: 1, extend: false }); if s.picks != 1 { wrong.push("$state, $way: the arrow selected nothing. ") } }
                     if by == "Escape" { change(mut s, .Escape) }
                     if !leaving(s) { continue }

@@ -828,6 +828,20 @@ priv fn step_back(mut s: State) {
 /// Another folder is on its way and this one is still on screen.
 priv fn leaving(s: State) -> bool { s.loading && !s.path.is_empty() && s.going.path != s.path }
 
+/// Opens the folder an item is in, to select the item once it is there.
+priv fn open_around(mut s: State, path: str, afresh: bool) {
+    let gen = s.gen
+    go(mut s, folder_of(path))
+    // Read from now on, not when it was first asked for.
+    if afresh && s.gen == gen { s.gen += 1; s.adopted = 0; read_now(mut s) }
+    // That folder may have been on its way already, with its own search. Once it is slow, the search field belongs
+    // to the list still on screen again.
+    if !(s.slow && leaving(s)) { s.query = "" }
+    s.going.query = ""
+    by_hand(mut s)
+    s.want = [leaf(path)]
+}
+
 /// The one way to find an item by its path and select it, wherever it is. The latest choice wins: over an earlier
 /// one still on its way, over a folder that is opening and over what a refresh would bring back. Anything selected by
 /// hand afterwards wins over this. With `file`, only that very file will do, as it was when it was found.
@@ -837,18 +851,10 @@ priv fn reveal(mut s: State, path: str, move file: Option<Candidate>) {
     let dir = folder_of(path)
     let name = leaf(path)
     if s.path != dir || (leaving(s) && s.shown != s.tab) {
-        let gen = s.gen
-        go(mut s, dir)
-        // Read from now on, not when it was first asked for.
-        if file.is_some() && s.gen == gen { s.gen += 1; s.adopted = 0; read_now(mut s) }
-        // That folder may have been on its way already, with its own search. Once it is slow, the search field belongs
-        // to the list still on screen again.
-        if !(s.slow && leaving(s)) { s.query = "" }
-        s.going.query = ""
+        open_around(mut s, path, file.is_some())
         // What was selected here isn't what was asked for, and must not be acted on while the folder opens.
         clear_picks(mut s)
-        by_hand(mut s)
-        s.want = if file.is_some() { [] } else { [move name] }
+        if file.is_some() { s.want = [] }
     } else if file.is_some() {
         // Even the folder on screen can be out of date. Nothing is selected until it has been read again.
         stop_opening(mut s)
@@ -1345,8 +1351,9 @@ priv fn change(mut s: State, move msg: Msg) {
         .Forward => { commit_edit(mut s); depart(mut s); let now = heading_for(s); if (try s.forward.pop()) is .Ok(at) { s.back.push(move now); request(mut s, at); s.went = true } }
         .Up => {
             if s.path == "/" { return }
+            // This isn't choosing another file, so what is selected stays until the parent is here. Esc can still call it off.
             let folder = s.path.clone()
-            reveal(mut s, folder, .None)
+            open_around(mut s, folder, false)
         }
         .RememberSearch => remember_search(mut s)
         .Forget(saved) => forget_search(mut s, saved)

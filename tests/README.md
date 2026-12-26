@@ -14,6 +14,10 @@ The separate Blood driver replaces the native entry point in a disposable build 
 - Use `stall PATH`, `release PATH`, and `refuse PATH` for slow and inaccessible folders. `expect opening`, `expect refused` (`expect refused again` after a retry), `expect says TEXT` and `expect quit` check what Vein does about them. The examples exercise the assertions. Encode spaces in file assertion paths as %20.
 - In a local replay, `shot NAME` saves a Metal PNG and `dump NAME` saves JSON with node count and row names. The external requests go to helpers.log.
 
+## Parallel CI
+
+CI splits `make check smoke` across two Macs. Run `make -j2 ci-package` for the app, both budget passes and smoke. Run `make -j2 ci-source` for the repository rules, language checks, scripted journeys and native host. Only the app and budget harness builds overlap on the first Mac. Both must finish before measurement begins.
+
 # Budgets
 
 Run `blood pkg fetch` after cloning. `make budgets` builds the release app, then runs the release-mode Blood benchmark twice in separate processes. `make check smoke` runs the complete CI suite. Each process rejects missing or unknown metrics and proves that increasing any one reading to its limit plus one fails the corresponding check. The printed change is the signed difference from the baseline in budgets.conf. A change to a limit needs a measured reason and a council review.

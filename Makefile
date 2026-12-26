@@ -14,17 +14,25 @@ app:
 	codesign --force --sign "$(SIGN)" dist/Vein.app
 	codesign --verify --strict dist/Vein.app
 
-check: rules e2e budgets host-check
-	blood test
-	blood check
+check: ci-language e2e budgets host-check
+
+ci-language: rules
 	blood lint src/*.blood
+	blood check
+	blood test
 
 # Keep the edit and run loop fast. CI, make app and release use full LTO.
 run: RELEASE_FLAGS := --release
 run: app
 	open dist/Vein.app
 
-smoke: app
+.PHONY: ci-language ci-source ci-package budget-driver
+# Language checks use the root store. Each native driver builds in its own tree.
+ci-source: ci-language e2e host-check
+
+# Run smoke only after both budget passes, even with -j2.
+ci-package: budgets
+ci-package smoke: app
 	bash scripts/smoke.sh dist/Vein.app
 
 release:
@@ -44,8 +52,11 @@ replay: driver
 rules:
 	bash scripts/check-tree.sh
 
-budgets: app
+# Only the builds overlap. The harness uses its own store in dist/budgets.
+budget-driver:
 	bash scripts/build-check.sh budgets $(RELEASE_FLAGS)
+
+budgets: app budget-driver
 	dist/budgets/run
 	@echo "Repeat with a fresh process and filesystem fixture"
 	dist/budgets/run

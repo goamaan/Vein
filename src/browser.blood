@@ -59,6 +59,7 @@ priv enum Reply {
     Inspected { serial: u64, mode: u64, tags: Tags = Tags {} }
     Handlers { serial: u64, apps: Applications }
     Note { text: str }
+    ScanProgress { serial: u64, files: u64, bytes: u64 }
     Indexed { serial: u64, paths: Vec<str>, note: str, groups: Vec<str> = [] }
     Found { gen: u64, items: Vec<Entry> }
     Sought { gen: u64 }
@@ -167,6 +168,7 @@ priv struct State {
     touched: bool = false
     cut: bool = false
     indexed: Indexed = Indexed {}
+    previous_scan: Indexed = Indexed {}
     picker: AppPicker = AppPicker {}
     finder: bool = false
     ask: str = ""
@@ -278,7 +280,7 @@ priv struct State {
 
 priv enum Msg {
     Split, CancelOther, RetryOther, OtherPrivacy, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
-    Tags, Tag(str), Duplicates, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
+    Tags, Tag(str), Duplicates, ShowDuplicates, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
     Drag { x: f32, y: f32 }, Release
@@ -1383,6 +1385,7 @@ priv fn change(mut s: State, move msg: Msg) {
         .Tags => show_tags(mut s)
         .Tag(value) => toggle_tag(mut s, value)
         .Duplicates => start_duplicates(mut s)
+        .ShowDuplicates => show_duplicates(mut s)
         .SearchMac => start_indexed(mut s, false)
         .SearchDocs => start_indexed(mut s, true)
         .Finder => { s.tag_path = ""; reset_indexed(mut s); s.picker = AppPicker { serial: s.picker.serial }; commit_edit(mut s); s.finder = !s.finder; s.ask = ""; s.ask_at = 0; if !s.finder { s.refocus = true } }
@@ -1507,7 +1510,11 @@ priv fn commands(s: State) -> Vec<Choice> {
     list.push(Choice { title: "View as Grid", note: "⌥⌘2", icon: "square.grid.2x2", msg: .View("Grid") })
     list.push(Choice { title: "View by Size", note: "⌥⌘3", icon: "square.split.2x2", msg: .View("Sizes") })
     list.push(Choice { title: "View as Veins", note: "⌥⌘4", icon: "point.3.connected.trianglepath.dotted", msg: .View("Veins") })
-    if !s.loading && !s.path.is_empty() && !in_trash(s) { list.push(Choice { title: "Find Duplicates…", note: "", icon: "doc.on.doc", msg: .Duplicates }) }
+    if !s.loading && !s.path.is_empty() && !in_trash(s) { list.push(Choice { title: "Find Duplicates", note: "", icon: "doc.on.doc", msg: .Duplicates }) }
+    if !s.previous_scan.paths.is_empty() {
+        let folder = display_name(title_of(s, s.previous_scan.folder))
+        list.push(Choice { title: "Show Duplicates in “$folder”", note: "Last scan", icon: "doc.on.doc", msg: .ShowDuplicates })
+    }
     search_commands(s, mut list)
     favorite_commands(s, mut list)
     for key in ["Name", "Date Modified", "Size", "Kind"] {

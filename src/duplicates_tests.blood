@@ -12,13 +12,15 @@ test "duplicate finder verifies bytes between matching samples and skips links" 
         bytes[80000] = 0
         std.sys.Fs.write("$dir/three", bytes)?
         std.sys.Fs.symlink("$dir/one", "$dir/link")?
+        let replies = std.sync.Channel.new<Reply>(0)
+        defer std.sync.Channel.release(move replies)
         let jobs = std.sync.Channel.new<Job>(0)
         defer std.sync.Channel.release(move jobs)
-        let matches = duplicate_files(dir, dir, false, jobs)
+        let matches = duplicate_files(dir, dir, false, jobs, replies, 1)
         assert matches.paths.len() == 2 && matches.paths.contains("$dir/one") && matches.paths.contains("$dir/deep/two")
         assert matches.groups[0] == matches.groups[1]
         jobs.close()
-        assert duplicate_files(dir, dir, false, jobs).paths.is_empty()
+        assert duplicate_files(dir, dir, false, jobs, replies, 1).paths.is_empty()
     }
 }
 
@@ -32,11 +34,13 @@ test "duplicate groups skip hard links, hidden files, bundles and empty files" {
         std.sys.write_text("$root/x", "")?
         std.sys.write_text("$root/y", "")?
         std.os.link("$root/a", "$root/alias")?
+        let replies = std.sync.Channel.new<Reply>(0)
+        defer std.sync.Channel.release(move replies)
         let jobs = std.sync.Channel.new<Job>(0)
         defer std.sync.Channel.release(move jobs)
-        let plain = duplicate_files(root, root, false, jobs)
+        let plain = duplicate_files(root, root, false, jobs, replies, 1)
         assert plain.paths.len() == 3 && plain.groups[0] == plain.groups[2]
-        let hidden = duplicate_files(root, root, true, jobs)
+        let hidden = duplicate_files(root, root, true, jobs, replies, 1)
         assert hidden.paths.len() == 4 && hidden.paths.contains("$root/.hidden")
     }
 }
@@ -47,9 +51,11 @@ test "duplicate finder reports partial groups at its cap" {
         defer tmp.close_quiet()
         let root = std.sys.Fs.resolve(tmp.path())?
         for i in 0..(INDEX_LIMIT + 1) { std.sys.write_text("$root/file-$i", "same")? }
+        let replies = std.sync.Channel.new<Reply>(0)
+        defer std.sync.Channel.release(move replies)
         let jobs = std.sync.Channel.new<Job>(0)
         defer std.sync.Channel.release(move jobs)
-        let result = duplicate_files(root, root, false, jobs)
+        let result = duplicate_files(root, root, false, jobs, replies, 1)
         assert result.paths.len() == INDEX_LIMIT && result.note.contains("limit")
     }
 }
@@ -68,4 +74,43 @@ test "duplicate finder stops enumerating inside the first batch on cancellation"
         }
         assert !completed && visits == 3
     }
+}
+
+test "duplicate progress is throttled and only the active scan updates its count" {
+    let meter = ScanMeter { files: 12 }
+    let replies = std.sync.Channel.new<Reply>(0)
+    defer std.sync.Channel.release(move replies)
+    for t in [1u64, 249_999_999, 250_000_000, 250_000_001, 500_000_000] {
+        report_scan(mut meter, t, replies, 7)
+    }
+    assert replies.len() == 2 && replies.try_recv() is .Ok(.ScanProgress { serial: 7, files: 12, bytes: 0 })
+    let s = sample(1)
+    start_duplicates(mut s)
+    let serial = s.indexed.serial
+    hear(mut s, .ScanProgress { serial, files: 12, bytes: 0 })
+    assert index_message(s).contains("12 items")
+    hear(mut s, .ScanProgress { serial, files: 12, bytes: 1024 })
+    assert index_message(s).contains("KB read")
+    change(mut s, .Escape)
+    hear(mut s, .ScanProgress { serial, files: 40, bytes: 2048 })
+    assert s.indexed.note.is_empty() && !s.finder
+}
+
+test "duplicate rows keep both folders at 480 points and reopen until the next operation" {
+    let s = sample(1)
+    start_duplicates(mut s)
+    let folder = "/demo/Work/a very long shared folder name that has to be shortened/exports"
+    let name = "Quarterly-report-draft.txt"
+    hear(mut s, .Indexed { serial: s.indexed.serial, paths: ["$folder/A/$name","$folder/B/$name"], groups: ["Set 1 · 9 B","Set 1 · 9 B"], note: "" })
+    let text = words(drawn(s, 480.0, 320.0))
+    assert text.contains("exports/A") && text.contains("exports/B")
+    assert text.contains("Copy 1 of 2") && text.contains("Copy 2 of 2")
+    change(mut s, .Escape)
+    s.outbox = []
+    change(mut s, .ShowDuplicates)
+    assert s.finder && s.indexed.paths.len() == 2 && !s.indexed.waiting && s.outbox.is_empty()
+    change(mut s, .Escape)
+    s.acting = 1
+    hear(mut s, .Acted { out: Outcome {} })
+    assert s.previous_scan.paths.is_empty()
 }

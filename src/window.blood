@@ -595,13 +595,45 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+/// Preserve the end of the containing folder independently of the filename.
+priv fn folder_tail(mut v: ui.View<Msg>, path: str, room: f32) -> str {
+    let font = ui.Font.sized(DETAIL, ui.FACE_REGULAR)
+    if v.measure_text(path, font) <= room { return path.clone() }
+    let lo: u64 = 0
+    let hi = path.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if v.measure_text("…${path[path.floor_char_boundary(mid)..]}", font) <= room { hi = mid } else { lo = mid }
+    }
+    "…${path[path.floor_char_boundary(hi)..]}"
+}
+
+priv fn duplicate_row(s: State, mut v: ui.View<Msg>, i: u64) {
+    let path = s.indexed.paths[i]
+    let group = s.indexed.groups[i]
+    let first = i
+    let end = i + 1
+    while first > 0 && s.indexed.groups[first - 1] == group { first -= 1 }
+    while end < s.indexed.groups.len() && s.indexed.groups[end] == group { end += 1 }
+    let room = std.num.min(560.0, v.vp().w - 32.0) - 160.0
+    v.col("file", ui.Box { gap: 1.0 }) { mut v =>
+        v.text("name", fit(mut v, display_name(leaf(path)), room, ui.Font.sized(BODY, ui.FACE_REGULAR)), ink(mut v, INK, BODY, ui.FACE_REGULAR))
+        v.text("folder", folder_tail(mut v, display_name(short_path(s, folder_of(path))), room), ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+    }
+    v.col("set", ui.Box { w: .Fixed(116.0), align: .End, gap: 1.0 }) { mut v =>
+        v.text("size", group, ink(mut v, INK, DETAIL, ui.FACE_MEDIUM))
+        v.text("copy", "Copy ${i - first + 1} of ${end - first}", ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+    }
+}
+
 priv fn finder(s: State, mut v: ui.View<Msg>) {
     if !s.finder { return }
     let list = suggestions(s)
     let apps = !s.picker.files.is_empty()
     let indexed = s.indexed.active
     let tagging = !s.tag_path.is_empty()
-    let room = std.num.clamp((v.height() * 0.86 - (if apps || indexed || tagging { 145.0 } else { 82.0 })) / 34.0, 1.0, 9.0).to_u64()
+    let row_h: f32 = if s.indexed.duplicates { 42.0 } else { 34.0 }
+    let room = std.num.clamp((v.height() * 0.86 - (if apps || indexed || tagging { 145.0 } else { 82.0 })) / row_h, 1.0, 9.0).to_u64()
     let first = (s.ask_at / room) * room
     v.stack("finder", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(rgb(0x0a0809).with_alpha(0.45)), fade_enter: true, transition: .Curve(ui.motion.LEAD.enter) }) }) { mut v =>
         v.rect("shade", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
@@ -633,7 +665,10 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                 }
                 v.row("top", ui.Box { h: .Fixed(48.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
                     if s.indexed.duplicates {
-                        v.text("info", "Compares nonempty local files by content. Metadata may differ.", ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+                        v.col("info", ui.Box { h: .Hug, gap: 2.0 }) { mut v =>
+                            v.text("how", "Compares what’s inside files. Names and dates can differ.", ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+                            v.text("skip", "Skips empty files, cloud-only files and app contents.", ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+                        }
                         return
                     }
                     symbol(mut v, "glass", "magnifyingglass", 15.0, FAINT)
@@ -651,8 +686,13 @@ priv fn finder(s: State, mut v: ui.View<Msg>) {
                     for i in first..std.num.min(first + room, list.len()) {
                         let on = i == s.ask_at && (!tagging || s.tag_highlight)
                         let look = v.style(ui.Style { radius: 7.0, bg: if on { .Some(rgb(PICKED)) } else { .None }, hover_bg: .Some(rgb(if on { PICKED } else { RAISED })) })
-                        v.row_ix(i, ui.Box { h: .Fixed(34.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
+                        v.row_ix(i, ui.Box { h: .Fixed(row_h), align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
                             v.on_click(.AskPick(i))
+                            if s.indexed.duplicates && i < s.indexed.groups.len() {
+                                v.describe(0, display_name(s.indexed.paths[i]))
+                                duplicate_row(s, mut v, i)
+                                return
+                            }
                             if list[i].msg is .Tag(value) { tag_dot(mut v, value) } else { symbol(mut v, "icon", list[i].icon, 14.0, if on { RED_TEXT } else { SOFT }) }
                             v.text_box("title", fit(mut v, display_name(list[i].title), 380.0, ui.Font.sized(BODY, ui.FACE_REGULAR)), .Fill, .Fixed(17.0), ink(mut v, INK, BODY, ui.FACE_REGULAR))
                             v.text("note", list[i].note, ink(mut v, if on { 0xdcc6c9 } else { FAINT }, DETAIL, ui.FACE_REGULAR))

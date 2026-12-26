@@ -32,7 +32,17 @@ priv fn sample_file(item: Candidate) -> Option<u64> needs { std.sys.Fs } {
     .Some(hash)
 }
 
-priv fn equal_data(a: Candidate, b: Candidate, mut remaining: u64, jobs: std.sync.Channel<Job>) -> Option<bool> needs { std.sys.Fs } {
+/// Publish at most four updates a second. The worker counts both samples
+/// and comparison reads, so a single pair of large files still makes progress.
+priv struct ScanMeter { files: u64 = 0, bytes: u64 = 0, last: u64 = 0 }
+
+priv fn report_scan(mut meter: ScanMeter, now: u64, replies: std.sync.Channel<Reply>, serial: u64) {
+    if now < meter.last || now - meter.last < 250_000_000 { return }
+    meter.last = now
+    let _ = replies.try_send(.ScanProgress { serial, files: meter.files, bytes: meter.bytes })
+}
+
+priv fn equal_data(a: Candidate, b: Candidate, mut remaining: u64, jobs: std.sync.Channel<Job>, mut meter: ScanMeter, replies: std.sync.Channel<Reply>, serial: u64) -> Option<bool> needs { std.sys.Fs } {
     if a.length != b.length || a.id == b.id { return .Some(false) }
     let .Ok(left) = try std.sys.Fs.open(a.path, .ReadNonBlockNoFollow) else { return .None }
     defer std.sys.Fs.close_quiet(move left)
@@ -47,6 +57,8 @@ priv fn equal_data(a: Candidate, b: Candidate, mut remaining: u64, jobs: std.syn
         remaining -= len * 2
         let .Ok(x) = try std.sys.Fs.read_exact_at(left, at, len) else { return .None }
         let .Ok(y) = try std.sys.Fs.read_exact_at(right, at, len) else { return .None }
+        meter.bytes += len * 2
+        report_scan(mut meter, std.perf.now_ns(), replies, serial)
         if x != y { return .Some(false) }
         at += len
     }
@@ -56,8 +68,9 @@ priv fn equal_data(a: Candidate, b: Candidate, mut remaining: u64, jobs: std.syn
 
 priv fn scanning(jobs: std.sync.Channel<Job>) -> bool { jobs.len() == 0 && !jobs.is_closed() }
 
-priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Channel<Job>) -> Indexed needs { Darwin, std.sys.Fs } {
+priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, serial: u64) -> Indexed needs { Darwin, std.sys.Fs } {
     let result = Indexed {}
+    let meter = ScanMeter { last: std.perf.now_ns() }
     let files: Vec<Candidate> = []
     let seen: Set<str> = Set.new()
     let dirs = Vec.new<str>()
@@ -71,6 +84,8 @@ priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Chann
         if (std.sys.Fs.resolve(dir) ?? "") != dir { skipped += 1; continue }
         let ok = bulk_while(dir) { move raw =>
             if limited || !scanning(jobs) { return false }
+            meter.files += 1
+            report_scan(mut meter, std.perf.now_ns(), replies, serial)
             if (!hidden && (raw.name.starts_with(".") || (raw.flags & 0x8000) != 0)) { return true }
             if (raw.flags & 0x40000000) != 0 { skipped += 1; return true }
             let path = std.path.join(dir, raw.name)
@@ -106,6 +121,8 @@ priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Chann
             if !scanning(jobs) { return Indexed {} }
             let item = files[i].clone()
             let .Some(key) = sample_file(item) else { skipped += 1; continue }
+            meter.bytes += if item.length <= 4096 { item.length } else { 8192 }
+            report_scan(mut meter, std.perf.now_ns(), replies, serial)
             item.sample = key
             bucket.push(move item)
         }
@@ -120,7 +137,7 @@ priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Chann
                 if !scanning(jobs) { return Indexed {} }
                 checks += 1
                 if checks > 50_000 || remaining == 0 || result.paths.len() + (if added { 1 } else { 2 }) > INDEX_LIMIT { break }
-                let .Some(equal) = equal_data(bucket[i], bucket[j], mut remaining, jobs) else { skipped += 1; continue }
+                let .Some(equal) = equal_data(bucket[i], bucket[j], mut remaining, jobs, mut meter, replies, serial) else { skipped += 1; continue }
                 if !equal { continue }
                 if !added {
                     group += 1
@@ -137,10 +154,20 @@ priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Chann
         if checks > 50_000 || remaining == 0 || result.paths.len() + 1 >= INDEX_LIMIT { limited = true; break }
         first = end
     }
-    result.note = if limited { "Scan limit reached · Results may be incomplete" }
-        else if skipped > 0 { "Partial scan · $skipped skipped" }
-        else if group == 0 { "No matching file contents" } else { "Same file contents · Return shows the item" }
+    result.note = if limited { "Stopped at the limit. There may be more." }
+        else if skipped > 0 { "${count_of(skipped)} couldn’t be checked" }
+        else if group == 0 { "No duplicates found" } else { "Same file contents · Return shows the item" }
     move result
+}
+
+/// Reopening a snapshot is navigation only. Keep the current serial so
+/// replies from any intervening search cannot be mistaken for this scan.
+priv fn show_duplicates(mut s: State) {
+    if s.previous_scan.paths.is_empty() { return }
+    start_indexed(mut s, true)
+    let serial = s.indexed.serial
+    s.indexed = s.previous_scan.clone()
+    s.indexed.serial = serial
 }
 
 priv fn start_duplicates(mut s: State) {

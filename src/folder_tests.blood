@@ -1,0 +1,123 @@
+namespace vein
+
+test "sorting only reverses the primary key and keeps natural and literal ties" {
+    let entries = [
+        Entry { name: "file 02", search: "file 02", kind: "Text", bytes: 1, modified: 2 },
+        Entry { name: "File 2", search: "file 2", kind: "Text", bytes: 2, modified: 1 },
+        Entry { name: "file 2", search: "file 2", kind: "Text", bytes: 2, modified: 1 },
+        Entry { name: "file 10", search: "file 10", kind: "Image", bytes: 2, modified: 1 },
+        Entry { name: "folder", search: "folder", kind: "Folder", folder: true, bytes: UNKNOWN },
+        Entry { name: "empty", search: "empty", bytes: 0 }
+    ]
+    for key in ["Name", "Kind", "Size", "Date Modified", "other"] {
+        for down in [false, true] {
+            for a in entries {
+                for b in entries {
+                    let names = natural(a.search, b.search)
+                    let primary = match key {
+                        "Size" => (if a.bytes == UNKNOWN { 0 } else { a.bytes }).cmp(if b.bytes == UNKNOWN { 0 } else { b.bytes })
+                        "Date Modified" => a.modified.cmp(b.modified)
+                        "Kind" => std.text.cmp(a.kind, b.kind)
+                        _ => names
+                    }
+                    let expected = if key != "Size" && a.folder != b.folder {
+                        if a.folder { Ordering.Less } else { Ordering.Greater }
+                    } else {
+                        (if down { primary.reverse() } else { primary }).then(names).then(std.text.cmp(a.name, b.name))
+                    }
+                    assert compare(a, b, key, down) == expected
+                }
+            }
+        }
+    }
+}
+
+test "one bulk buffer covers nested folder sizes, branches and name search" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-buffer")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let name = "a long filename beyond inline storage 旅行.txt"
+        for i in 0..16 {
+            std.sys.Fs.make_dir_all("$root/dir$i/sub")?
+            append_to("$root/dir$i/sub/$name", "abc")?
+        }
+        // A buffer per directory would cost over 8 MiB on this fixture.
+        let start = std.perf.heap_bytes()
+        assert folder_bytes(root, || true) == .Some(48)
+        assert std.perf.heap_bytes() - start < 1_048_576
+        let before = std.perf.heap_bytes()
+        let .Some(tree) = grow_twig(root, "root", 2, 0, 0, 1) else { assert false; return }
+        assert tree.bytes == 48 && tree.count == 48 && tree.kids.len() == 6
+        assert std.perf.heap_bytes() - before < 1_048_576
+        let hits: Set<str> = Set.new()
+        let search = std.perf.heap_bytes()
+        seek(root, "filename", false, root, || true, |move items| {
+            for e in items { let _ = hits.insert(e.name.clone()) }
+            true
+        })
+        assert std.perf.heap_bytes() - search < 1_048_576
+        assert hits.len() == 16
+        for i in 0..16 { assert hits.contains("dir$i/sub/$name") }
+    }
+}
+
+test "bulk names survive later batches, cancellation and an empty listing" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-batches")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        std.sys.Fs.make_dir_all("$root/large")?
+        std.sys.Fs.make_dir_all("$root/empty")?
+        let prefix = ""
+        for _ in 0..10 { prefix.push("long-旅行-name-123456") }
+        // Names alone exceed the kernel buffer, even without metadata.
+        for i in 0..1300 { append_to("$root/large/$prefix-$i", "ok")? }
+        let buffer = DirectoryBuffer {}
+        let items = scan_buffered("$root/large", false, mut buffer)?
+        assert items.len() == 1300
+        assert !bulk_while("$root/large", mut buffer, |move _| false)
+        assert !bulk("$root/missing", mut buffer, |move _| ())
+        assert scan_buffered("$root/empty", false, mut buffer)?.is_empty()
+        let names: Set<str> = Set.new()
+        for e in items { assert e.bytes == 2 && names.insert(e.name.clone()) }
+        for i in 0..1300 { assert names.contains("$prefix-$i") }
+    }
+}
+
+test "interrupted, deleted and incomplete folders leave the next bulk listing intact" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-refresh")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let gone = "$root/gone"
+        let stable = "$root/stable"
+        std.sys.Fs.make_dir_all(gone)?
+        std.sys.Fs.make_dir_all(stable)?
+        for i in 0..12 { append_to("$gone/$i", "data")? }
+        append_to("$stable/keep", "kept")?
+        let buffer = DirectoryBuffer {}
+        let visits: u64 = 0
+        let finished = bulk_while(gone, mut buffer) { move raw =>
+            let _ = raw
+            visits += 1
+            visits < 6
+        }
+        assert !finished && visits == 6
+        let removed = false
+        // The open directory may still deliver entries already read by the kernel.
+        let _ = bulk(gone, mut buffer) { move raw =>
+            let _ = raw
+            if !removed { removed = (try std.sys.Fs.remove_tree(gone)).is_ok() }
+        }
+        assert removed && !std.sys.Fs.exists(gone)?
+        assert !bulk(gone, mut buffer, |move _| ())
+        assert scan_buffered(stable, false, mut buffer)?.len() == 1
+        // Leave the old name and metadata in place, but remove the returned
+        // attribute bits as on a filesystem without complete bulk support.
+        buffer.data[4] = 0
+        assert !bulk_batch(buffer.data.view_of(), 1, |move _| { assert false; true })
+        let fresh = scan_buffered(stable, false, mut buffer)?
+        assert fresh.len() == 1 && fresh[0].name == "keep" && fresh[0].bytes == 4
+    }
+}

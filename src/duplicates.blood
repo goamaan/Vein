@@ -86,12 +86,13 @@ priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Chann
     dirs.push(root.clone())
     let skipped: u64 = 0
     let limited = false
+    let buffer = DirectoryBuffer {}
     let path_bytes: u64 = 0
     loop {
         let .Ok(dir) = try dirs.pop() else { break }
         if limited || !scanning(jobs) { break }
         if (std.sys.Fs.resolve(dir) ?? "") != dir { skipped += 1; continue }
-        let ok = bulk_while(dir) { move raw =>
+        let ok = bulk_while(dir, mut buffer) { move raw =>
             if limited || !scanning(jobs) { return false }
             meter.files += 1
             report_scan(mut meter, std.perf.now_ns(), replies, serial)
@@ -113,6 +114,7 @@ priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Chann
         }
         if !ok { skipped += 1 }
     }
+    buffer.data = []
     if !scanning(jobs) { return Indexed {} }
     files.sort_by(|a, b| b.length.cmp(a.length))
     let remaining: u64 = 8_589_934_592

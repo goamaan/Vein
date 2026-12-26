@@ -1141,3 +1141,26 @@ test "only a change near the highlight in ⌘K, or where it goes next, makes the
         assert shifted(s, list, 0, by) == counts
     }
 }
+
+test "opening a sheet keeps the selection and ends only the pending gesture" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for started in [false, true] {
+            let s = sample(3)
+            let on = new_lines()
+            defer release_lines(move on)
+            pick(mut s, 1, false, false)
+            pick(mut s, 2, true, false)
+            let files = selected(s)
+            let _ = run_update(mut s, pressed(1, false, false, 40.0), on)
+            assert s.held && s.narrow && s.picks == 2
+            if started { let _ = run_update(mut s, .Drag { x: 160.0, y: 40.0 }, on) }
+            let _ = run_update(mut s, .Preferences, on)
+            assert s.preferences && !s.held && !s.narrow && !s.band
+            let _ = run_update(mut s, .Drag { x: 190.0, y: 70.0 }, on)
+            let _ = run_update(mut s, .Release, on)
+            assert selected(s) == files && s.lifting == started
+            if started { assert s.lift == files && s.lift_ids == selected_ids(s) }
+            else { assert s.lift.is_empty() && s.lift_ids.is_empty() }
+        }
+    }
+}

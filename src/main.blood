@@ -640,6 +640,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     let old_gen = s.gen
     let old_other = s.other_gen
     let was_lifting = s.lifting
+    let had_overlay = overlay_open(s)
     let copying = (msg is .Copy || msg is .Cut) && s.picks > 0
     let was_many = s.many
     let old_scope = s.finder
@@ -757,6 +758,14 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             if other is .Finder || other is .Press { menu: true, .. } { read_clipboard(mut s) }
             change(mut s, move other)
         }
+    }
+    // A sheet can take the mouse-up. End the gesture without narrowing the
+    // selection or starting a drag behind it. A native drag owns its own end.
+    if !had_overlay && overlay_open(s) {
+        s.held = false
+        s.band = false
+        s.narrow = false
+        if s.lifting && !was_lifting { s.lifting = false; s.lift = []; s.lift_ids = [] }
     }
     if !s.finder {
         s.tag_path = ""

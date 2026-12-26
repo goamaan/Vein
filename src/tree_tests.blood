@@ -1,0 +1,44 @@
+namespace vein
+
+priv fn tree_rules(root: str, expected: str) needs { std.sys.Process } fails { std.sys.IoError } {
+    // Supply only the version check. Exercise the real grep and manifest tools.
+    let cmd = ci_command(root, "/bin/bash", ["-c", r#"blood() { echo "blood $pin fixture"; }; source check-tree.sh"#])
+    let result = std.sys.Process.run_status(cmd)?
+    if expected.is_empty() { assert result.status is .Code { code: 0 } }
+    else { assert !(result.status is .Code { code: 0 }) && result.stderr.contains(expected) }
+}
+
+test "tree checks cover later batches, unusual names and both kinds of manifest" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-rules")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        std.sys.Fs.make_dir_all("$root/.github/workflows")?
+        std.sys.Fs.make_dir_all("$root/.github/actions/blood")?
+        std.sys.Fs.make_dir_all("$root/src")?
+        std.sys.write_text("$root/check-tree.sh", std.sys.Fs.read_text("scripts/check-tree.sh")?)?
+        std.sys.write_text("$root/package.blood", "    toolchain: \"1.2.3\"")?
+        std.sys.write_text("$root/package.lock", "refs/tags/v1.2.3\"")?
+        let pin = "archive=blood-1.2.3-macos-arm64.tar.gz"
+        std.sys.write_text("$root/.github/workflows/ci.yml", "uses: ./.github/actions/blood\n$pin")?
+        std.sys.write_text("$root/.github/actions/blood/action.yml", pin)?
+        for i in 0..65 { append_to("$root/file $i", "clean")? }
+        let file = "$root/src/late\nname_tests.blood"
+        std.sys.write_text(file, "ok")?
+        tree_rules(root, "")?
+        std.sys.write_text(file, std.text.join(["std", "net"], "."))?
+        tree_rules(root, "Network reference")?
+        std.sys.write_text(file, std.text.join(["a", "sleep()"], "."))?
+        tree_rules(root, "Tests must use manual time")?
+        std.sys.write_text(file, "ok")?
+        let _ = ci_git(root, ["init", "-q"])?
+        let _ = ci_git(root, ["add", "."])?
+        tree_rules(root, "")?
+        let marker = std.bytes.Bytes.new()
+        marker.push_byte(0)
+        marker.push_str(std.text.join(["-----BEGIN", "PRIVATE KEY-----"], " "))
+        std.sys.Fs.write("$root/z last", std.bytes.Bytes.into_vec(move marker))?
+        let _ = ci_git(root, ["add", "z last"])?
+        tree_rules(root, "Possible credential")?
+    }
+}

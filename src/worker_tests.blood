@@ -211,6 +211,8 @@ priv fn gallery(host: u64, w: f32, h: f32) -> State {
     s.view = "Grid"
     s.items = []
     for i in 0..1500u64 { s.items.push(Entry { name: "p$i.png", kind: "Image", identity: "1:$i", bytes: 1, modified: 1 }) }
+    s.picked = Vec.filled(s.items.len(), false)
+    s.picks = 0
     filter(mut s)
     s.wide = w
     s.page = h
@@ -235,8 +237,23 @@ test "Grid shows every picture on screen, in a big window and however far it scr
             s.top = top
             assert draw_pictures(mut s) < 2000
             let (none, all) = missing(s)
-            assert all - none == std.num.min(all, MOST_PICTURES) && (all == 230 || top == 60.0 || top == 640.0)
+            assert all - none >= std.num.min(all, GRID_PICTURES) && (all == 230 || top == 60.0 || top == 640.0)
         }
+        // What comes to the front has places of its own.
+        s.top = 148.0
+        assert draw_pictures(mut s) < 2000 && missing(s) == (0, 230)
+        pick(mut s, 40, false, false)
+        s.details = true
+        choose_app(mut s)
+        s.picker.waiting = false
+        s.picker.apps = Applications { paths: [] }
+        for i in 0..20u64 { s.picker.apps.paths.push("/Applications/App $i.app") }
+        s.ask_at = 9
+        assert draw_pictures(mut s) < 2000 && missing(s) == (0, 230)
+        for i in 1..18u64 { assert s.pics.lookup("A:/Applications/App $i.app") is .Some(p) && p.image != 0 }
+        s.finder = false
+        assert draw_pictures(mut s) == 0
+        s.details = false
         // Back in a small window, it keeps fewer again.
         s.wide = 800.0
         s.page = 560.0
@@ -255,8 +272,8 @@ test "with more pictures on screen than there is room for, the first are shown a
             s.top = top * CELL_H
             assert draw_pictures(mut s) < 2000
             let (none, all) = missing(s)
-            assert all > MOST_PICTURES && all - none == MOST_PICTURES && draw_pictures(mut s) == 0
-            for r in 0..MOST_PICTURES { assert s.pics.lookup(picture_key(s.path, s.items[s.rows[top.to_u64() * lanes(s.view, s.wide) + r]], false)) is .Some(p) && p.image != 0 }
+            assert all > GRID_PICTURES && all - none == GRID_PICTURES && draw_pictures(mut s) == 0
+            for r in 0..GRID_PICTURES { assert s.pics.lookup(picture_key(s.path, s.items[s.rows[top.to_u64() * lanes(s.view, s.wide) + r]], false)) is .Some(p) && p.image != 0 }
         }
     }
 }

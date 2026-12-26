@@ -432,8 +432,10 @@ priv fn read_clipboard(mut s: State) needs { Mac } {
 }
 
 priv const PICTURES: u64 = 160
-/// The window has 256 places for pictures. A few are for Peek's, and for one taking over from another.
-priv const MOST_PICTURES: u64 = 240
+/// The window has 256 places for pictures. Peek has up to five of its own. Of the rest, the Grid never takes the last
+/// few, which are for what is in front of it: up to 17 applications in Open With, and the details.
+priv const MOST_PICTURES: u64 = 250
+priv const GRID_PICTURES: u64 = 232
 
 /// How long a folder may take before Vein says it is still opening. Most need a few milliseconds.
 priv const SLOW_MS: i64 = 250
@@ -496,14 +498,15 @@ priv fn on_screen(s: State) -> Vec<(str, str, u64)> {
         // Those showing, then the line below and the line above, which scroll in next. A picture is from 12 to 84
         // points down its cell, over the name.
         let first = ((s.top + CELL_H - 84.0) / CELL_H).to_u64()
+        let shown = 0u64
         let end = std.num.max((s.top + s.page + CELL_H - 12.0) / CELL_H, 0.0).to_u64()
         for n in 0..end + 2 {
             // The last turn is for the line above.
             let line = if n + first <= end { first + n } else if n + first == end + 1 && first > 0 { first - 1 } else { break }
             for r in line * across..std.num.min((line + 1) * across, s.rows.len()) {
-                if need.len() >= MOST_PICTURES { return move need }
+                if shown >= GRID_PICTURES || need.len() >= MOST_PICTURES { return move need }
                 let e = s.items[s.rows[r]]
-                if pictured(e, false) { need.push((picture_key(s.path, e, false), std.path.join(s.path, e.name), 208)) }
+                if pictured(e, false) { shown += 1; need.push((picture_key(s.path, e, false), std.path.join(s.path, e.name), 208)) }
             }
         }
     }

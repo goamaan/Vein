@@ -5,11 +5,16 @@ namespace vein
 test "release rehearsal refuses changed bytes, wrong refs, skipped checks and missing approvals" {
     provide { std.sys.Host } {
         let cmd = std.sys.command("/usr/bin/python3")
-        cmd.args = ["scripts/ship.py", "dry-run", "normal", "owner", "lost"]
+        cmd.args = ["scripts/ship.py", "dry-run", "normal", "owner", "lost", "waived-lost"]
         let cases = [
             ("draft", "release identity"), ("provenance", "local build provenance"),
             ("untracked-build", "missing local build"), ("unprotected", "main is unprotected"),
             ("approval", "lead approval"), ("no-lead", "lead approval"), ("manual", "complete the council"), ("council", "complete the council"),
+            ("waived-missing-owner", "only the owner"), ("waived-empty-owner", "only the owner"),
+            ("waived-wrong-owner", "only the owner"), ("mixed", "WAIVED_BY requires MANUAL=waived"),
+            ("waived-no-lead", "lead approval"), ("waived-approval", "lead approval"),
+            ("waived-council", "complete the council"), ("waived-skipped", "release-check must succeed"),
+            ("waived-asset", "draft bytes"),
             ("commit", "release metadata"), ("version", "release identity"), ("off-main", "release commit"),
             ("tag", "remote tag"), ("open", "expected merged"), ("dirty", "dirty working tree"),
             ("asset", "draft bytes"), ("checksum", "checksum file"), ("replace", "verified release"),
@@ -22,6 +27,7 @@ test "release rehearsal refuses changed bytes, wrong refs, skipped checks and mi
         assert result.stdout.contains("Resuming interrupted upload")
         assert result.stdout.contains("confirmed normal") && result.stdout.contains("confirmed owner")
         assert result.stdout.contains("Resuming after lost response") && result.stdout.contains("confirmed lost")
+        assert result.stdout.contains("confirmed waived-lost")
         for c in cases { assert result.stdout.contains("refused ${c.0} ${c.1}") }
     }
 }

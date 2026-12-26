@@ -275,7 +275,12 @@ def ship(host, pr, v, action="stage"):
         require(saved["sha256"] == sha, "local build changed")
         require(os.environ.get("LEAD_GO") == f"{tag}@{sha}", "lead approval does not match version and checksum")
         manual = os.getenv("MANUAL")
-        require(os.environ.get("COUNCIL") == "clear" and manual in ("fresh-account", "owner"),
+        waived_by = os.getenv("WAIVED_BY")
+        if manual == "waived":
+            require(waived_by == "owner", "only the owner may waive the hand check")
+        else:
+            require(waived_by is None, "WAIVED_BY requires MANUAL=waived")
+        require(os.environ.get("COUNCIL") == "clear" and manual in ("fresh-account", "owner", "waived"),
                 "complete the council and manual checks")
         require(release and release["id"] == saved["id"], "release identity changed")
         if release["draft"]:
@@ -290,6 +295,8 @@ def ship(host, pr, v, action="stage"):
                 print("Verified prepublication checks. No publication requested.")
                 return
             approval = dict(pr=pr, approved_by="lead", manual=manual, council="clear", **checked)
+            if manual == "waived":
+                approval["waived_by"] = waived_by
             save_record(location / "approval.json", approval)
             host.api(f"releases/{release['id']}", "PATCH", {**spec, "draft": False})
         public = host.api(f"releases/{release['id']}")

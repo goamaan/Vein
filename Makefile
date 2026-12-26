@@ -81,3 +81,9 @@ verify:
 	@echo "Queueing full checks across local Vein worktrees"
 	@common=$$(git rev-parse --git-common-dir) && \
 		exec /usr/bin/lockf -k "$$common/vein-verify.lock" $(MAKE) -j1 check smoke app
+
+# A trusted local action only. Never run this target in GitHub Actions.
+.PHONY: verify-pr
+verify-pr:
+	@common=$$(git rev-parse --git-common-dir) && \
+		exec /usr/bin/lockf -k "$$common/vein-verify.lock" /usr/bin/python3 -I scripts/verify_pr.py "$$PR"

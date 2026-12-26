@@ -20,9 +20,9 @@ concurrency:
 
 jobs:
   suite:
-    name: macOS
+    name: ${{ github.event_name == 'workflow_dispatch' && 'Release macOS' || 'Verify local Mac' }}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: macos-15
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'macos-15' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -30,11 +30,17 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Verify the checked-out commit and tree
+        env:
+          VEIN_MAC_RESULT: ${{ vars[format('VEIN_MAC_PR_{0}', github.event.number)] }}
         run: python3 scripts/ci_tree.py
       - uses: ./.github/actions/blood
-      - run: blood pkg fetch
-      - run: git diff --exit-code -- package.lock
-      - run: make -j2 -f scripts/ci.mk ci-all
+        if: github.event_name == 'workflow_dispatch'
+      - name: Run full release suite on GitHub
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          blood pkg fetch
+          git diff --exit-code -- package.lock
+          make -j2 -f scripts/ci.mk ci-all
       - name: Record the tested tree
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -46,7 +52,7 @@ jobs:
     name: ${{ github.event_name == 'workflow_dispatch' && 'release-check' || github.event.pull_request.draft && 'draft' || 'check' }}
     needs: suite
     # A skipped required job can allow a merge. Run even on failure and
-    # cancellation, and only accept a successful macOS job.
+    # cancellation, and only accept a successful verification job.
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -15,7 +15,7 @@ priv fn ci_git(root: str, move args: Vec<str>) -> str needs { std.sys.Process } 
     std.sys.Process.run(ci_command(root, "/usr/bin/git", move args))?.stdout.trim()
 }
 
-priv fn check_event(root: str, sha: str, event: str, body: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+priv fn check_event(root: str, sha: str, event: str, body: str, record: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     std.sys.write_text("$root/event.json", body)?
     let cmd = ci_command(root, "/usr/bin/python3", ["ci_tree.py"])
     let .Some(env) = cmd.env else { return false }
@@ -23,6 +23,7 @@ priv fn check_event(root: str, sha: str, event: str, body: str) -> bool needs { 
     vars.push("GITHUB_EVENT_NAME=$event")
     vars.push("GITHUB_EVENT_PATH=$root/event.json")
     vars.push("GITHUB_SHA=$sha")
+    if !record.is_empty() { vars.push("VEIN_MAC_RESULT=$record") }
     vars.push("GITHUB_REF=refs/heads/main")
     cmd.env = .Some(move vars)
     std.sys.Process.run_status(cmd)?.status is .Code { code: 0 }
@@ -60,21 +61,31 @@ test "CI checks the combined tree, current layer tips and every integration comm
             merges.push(at)
         }
         let head = merges[1]
-        let prefix = "{\"pull_request\":{\"base\":{\"ref\":\"main\",\"sha\":\"$base\"},\"head\":{\"ref\":\"stack/demo\",\"sha\":\"$head\"},\"draft\":false,\"body\":"
+        let prefix = "{\"number\":4,\"repository\":{\"id\":17},\"pull_request\":{\"base\":{\"ref\":\"main\",\"sha\":\"$base\"},\"head\":{\"repo\":{\"id\":17},\"ref\":\"stack/demo\",\"sha\":\"$head\"},\"draft\":false,\"body\":"
         let payload = "$prefix${std.json.encode(pins)}}}"
         let _ = ci_git(root, ["switch", "-q", "main"])?
         let _ = ci_git(root, ["merge", "--no-ff", "-qm", "test merge", head.clone()])?
         let sha = ci_git(root, ["rev-parse", "HEAD"])?
-        assert check_event(root, sha, "pull_request", payload)?
-        assert !check_event(root, sha, "pull_request", payload.replace(merges[0], base))?
-        assert !check_event(root, sha, "pull_request", payload.replace(tips[0], head))?
+        let tree = ci_git(root, ["rev-parse", "HEAD^{tree}"])?
+        let pass = "v1:pass:17:4:$base:$head:$tree"
+        assert check_event(root, sha, "pull_request", payload, pass)?
+        let simple = payload.replace("stack/demo", "single").replace("Layer:", "Ignored:")
+        assert check_event(root, sha, "pull_request", simple, pass)?
+        for bad in ["", "v1:pending", "pass", pass.replace("pass", "failed"), pass.replace(":17:", ":18:"),
+            pass.replace(":4:", ":5:"), pass.replace(base, head), pass.replace(head, base), pass.replace(tree, head),
+            "$pass$pass", "$pass "] {
+            assert !check_event(root, sha, "pull_request", simple, bad)?
+        }
+        assert !check_event(root, sha, "pull_request", simple.replace(r#""repo":{"id":17"#, r#""repo":{"id":18"#), pass)?
+        assert !check_event(root, sha, "pull_request", payload.replace(merges[0], base), pass)?
+        assert !check_event(root, sha, "pull_request", payload.replace(tips[0], head), pass)?
         let _ = ci_git(root, ["update-ref", "refs/pull/1/head", tips[1].clone()])?
-        assert !check_event(root, sha, "pull_request", payload)?
-        assert check_event(root, sha, "workflow_dispatch", "{\"inputs\":{\"expected_sha\":\"$sha\"}}")?
-        assert !check_event(root, sha, "workflow_dispatch", "{\"inputs\":{\"expected_sha\":\"$head\"}}")?
+        assert !check_event(root, sha, "pull_request", payload, pass)?
+        assert check_event(root, sha, "workflow_dispatch", "{\"inputs\":{\"expected_sha\":\"$sha\"}}", "")?
+        assert !check_event(root, sha, "workflow_dispatch", "{\"inputs\":{\"expected_sha\":\"$head\"}}", "")?
         let other = ci_git(root, ["commit-tree", "main^1^{tree}", "-p", base.clone(), "-p", head.clone(), "-m", "wrong tree"])?
         let _ = ci_git(root, ["switch", "--detach", other.clone()])?
-        assert !check_event(root, other, "pull_request", payload.replace("stack/demo", "single").replace("Layer:", "Ignored:"))?
+        assert !check_event(root, other, "pull_request", simple, pass)?
     }
 }
 
@@ -91,9 +102,12 @@ test "CI runs every local recipe and isolates the store and budget passes" {
     provide { std.sys.Host } {
         let workflow = std.sys.Fs.read_text(".github/workflows/ci.yml")?
         assert !workflow.contains("matrix:") && !workflow.contains("continue-on-error")
-        assert workflow.contains("name: macOS")
+        assert workflow.contains(r"runs-on: ${{ github.event_name == 'workflow_dispatch' && 'macos-15' || 'ubuntu-24.04' }}")
+        assert workflow.contains(r"VEIN_MAC_RESULT: ${{ vars[format('VEIN_MAC_PR_{0}', github.event.number)] }}")
+        assert workflow.contains("if: github.event_name == 'workflow_dispatch'\n        run: |\n          blood pkg fetch")
+        assert workflow.contains(r"github.event_name == 'workflow_dispatch' && 'release-check' || github.event.pull_request.draft && 'draft' || 'check'")
         assert workflow.contains("if: github.event_name != 'pull_request' || github.event.pull_request.draft == false")
-        assert workflow.contains("run: make -j2 -f scripts/ci.mk ci-all\n")
+        assert workflow.contains("          make -j2 -f scripts/ci.mk ci-all\n")
         assert workflow.contains("needs: suite")
         assert workflow.contains("if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)")
         assert workflow.contains(r"RESULT: ${{ needs.suite.result }}")
@@ -189,5 +203,83 @@ test "local verification shares one release build and checks source before linki
         assert plan.find("dist/replay/run tests/")? < plan.find(build)?
         assert plan.split("dist/budgets/run").len() == 3
         assert plan.contains("dist/host/run") && plan.contains("bash scripts/smoke.sh dist/Vein.app")
+    }
+}
+
+test "the owner publishes a pass only after a successful suite on the same revision" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-local-result")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        std.sys.write_text("$root/verify_pr.py", std.sys.Fs.read_text("scripts/verify_pr.py")?)?
+        // No GitHub login, network or real build. Exercise the publisher's failure paths.
+        let probe = r#"import sys, subprocess, verify_pr as v
+from unittest.mock import patch
+sys.argv = ['verify_pr.py', '3']
+before = ('base', 'remote', 'head', 'tree')
+for fault in ('ok', 'build', 'base', 'remote', 'head', 'tree'):
+    after = tuple('changed' if x == fault else x for x in before)
+    with patch.object(v, 'snapshot', side_effect=[before, after]), \
+         patch.object(v, 'run_suite') as suite, \
+         patch.object(subprocess, 'check_output', return_value='55897964'), \
+         patch.object(subprocess, 'run') as publish:
+        if fault == 'build':
+            suite.side_effect = subprocess.CalledProcessError(1, 'make')
+        try:
+            v.main()
+        except (SystemExit, subprocess.CalledProcessError):
+            assert fault != 'ok'
+        else:
+            assert fault == 'ok'
+        suite.assert_called_once_with('head', 'tree')
+        writes = [call.args[0][-1] for call in publish.call_args_list]
+        expected = ['v1:pending']
+        if fault == 'ok':
+            expected.append('v1:pass:1511145278:3:base:head:tree')
+        assert writes == expected, writes"#
+        let _ = std.sys.Process.run(ci_command(root, "/usr/bin/python3", ["-c", probe]))?
+    }
+}
+
+test "local verification uses live main even when the PR reports an old base" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-live-main")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let _ = ci_git(root, ["init", "-q", "-b", "topic"])?
+        let _ = ci_git(root, ["config", "user.name", "Fixture"])?
+        let _ = ci_git(root, ["config", "user.email", "test@example.invalid"])?
+        std.sys.write_text("$root/verify_pr.py", std.sys.Fs.read_text("scripts/verify_pr.py")?)?
+        let _ = ci_git(root, ["add", "verify_pr.py"])?
+        let commits: Vec<str> = []
+        for name in ["stale", "current", "head", "ahead"] {
+            let _ = ci_git(root, ["commit", "--allow-empty", "-qm", name.clone()])?
+            commits.push(ci_git(root, ["rev-parse", "HEAD"])?)
+        }
+        let _ = ci_git(root, ["reset", "--quiet", commits[2].clone()])?
+        let probe = r#"import sys, verify_pr as v
+stale, current, head, ahead = sys.argv[1:]
+repo = dict(id=v.REPO_ID)
+pr = dict(number=3, state='open', base=dict(ref='main', sha=stale, repo=repo),
+          head=dict(ref='topic', sha=stale, repo=repo))
+refs = iter([current, head, ahead])
+def github(path):
+    if path == 'pulls/3':
+        return pr
+    assert path == 'git/ref/heads/main'
+    return dict(object=dict(sha=next(refs)))
+v.github = github
+before = v.snapshot(3)
+assert before[:3] == (current, stale, head)
+assert v.snapshot(3) != before
+try:
+    v.snapshot(3)
+except SystemExit as e:
+    assert 'integrate main' in str(e)
+else:
+    raise AssertionError('accepted a branch behind main')"#
+        let args: Vec<str> = ["-B", "-c", probe]
+        for sha in commits { args.push(sha.clone()) }
+        let _ = std.sys.Process.run(ci_command(root, "/usr/bin/python3", move args))?
     }
 }

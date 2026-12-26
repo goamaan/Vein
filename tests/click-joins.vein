@@ -36,7 +36,13 @@ up 560 241
 settle
 expect file alpha.txt a
 expect shows Move to Trash
-# Clicked again, it is done.
+# The rest of a double-click changes nothing. Clicked again after that, it is done.
+down 560 241
+up 560 241
+settle
+expect file alpha.txt a
+expect shows Move to Trash
+frames 40
 down 560 241
 up 560 241
 settle

@@ -416,7 +416,10 @@ test "finishing a rename by clicking elsewhere keeps the click" {
     s.edit.set("mine.txt")
     change(mut s, .Press { x: 100.0, y: 90.0, wx: 0.0, wy: 0.0, row: 3, clicks: 1, toggle: false, range: false, menu: false })
     hear(mut s, .Acted { out: Outcome { did: true, select: ["/demo/Work/mine.txt"] } })
-    assert s.want == ["file 2.txt"]
+    let items = s.items.clone()
+    items[1].name = "mine.txt"
+    answer_with(mut s, "/demo/Work", items, .None)
+    assert selected(s) == ["/demo/Work/file 2.txt"]
     // With no click, the renamed file stays selected.
     let t = sample(4)
     pick(mut t, 1, false, false)
@@ -508,7 +511,9 @@ test "a change in a neighbouring folder leaves this selection alone" {
     pick(mut s, 1, false, false)
     s.act_hands = [s.hands]
     hear(mut s, .Acted { out: Outcome { did: true, select: ["/demo/Work2/other.txt"] } })
-    assert s.want == ["file 0.txt"]
+    let items = s.items.clone()
+    answer_with(mut s, "/demo/Work", items, .None)
+    assert selected(s) == ["/demo/Work/file 0.txt"]
 }
 
 test "a refresh in the middle of a click never picks another file" {

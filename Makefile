@@ -53,3 +53,7 @@ budgets: app
 host-check:
 	bash scripts/build-check.sh host $(RELEASE_FLAGS)
 	dist/host/run
+
+.PHONY: release-plan release-prepare release-stage release-publish release-dry-run
+release-plan release-prepare release-stage release-publish release-dry-run:
+	python3 scripts/ship.py $(@:release-%=%)

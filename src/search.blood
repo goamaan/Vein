@@ -6,6 +6,7 @@ priv struct Filter {
     problem: str = ""
     hint: str = ""
     kind: str = ""
+    tag: str = ""
     ext: str = ""
     size: bool = false
     minimum: u64 = 0
@@ -36,6 +37,7 @@ priv const SEARCH_KINDS: [str; 17] = ["file","folder","image","photo","pdf","mov
 
 /// Don't flash an error while the last token can still become valid.
 priv fn partial_filter(word: str) -> str {
+    if word == "tag:" || (word.starts_with("tag:\"") && (word.len() == 5 || !word.ends_with("\""))) { return "Try tag:Blue" }
     if word.starts_with("kind:") {
         let prefix = word[5..].clone()
         if !has_ext(SEARCH_KINDS, prefix) {
@@ -72,12 +74,23 @@ priv fn read_filter(query: str, today: i64) -> Filter {
     if !lower.contains(":") { f.text = move lower; return f }
     if lower.starts_with("name:") { f.text = lower[5..].trim(); return f }
     let words: Vec<str> = []
-    let tokens = lower.split(" ")
+    let tokens = filter_words(lower)
     for i in 0..tokens.len() {
         let word = tokens[i]
         if i + 1 == tokens.len() && !query.ends_with(" ") {
             f.hint = partial_filter(word)
             if !f.hint.is_empty() { continue }
+        }
+        if word.starts_with("tag:") {
+            let value = word[4..].clone()
+            if value.starts_with("\"") {
+                if value.len() < 2 || !value.ends_with("\"") { f.problem = "Finish the quoted tag name."; continue }
+                value = value[1..value.len() - 1].clone().replace("\"\"", "\"")
+            }
+            if !valid_tag(value) { f.problem = "Enter a tag like tag:Red." }
+            if !f.tag.is_empty() && f.tag != value { f.problem = "Choose one tag." }
+            f.tag = move value
+            continue
         }
         if word.starts_with("kind:") {
             let kind = word[5..].clone()

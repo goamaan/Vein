@@ -20,11 +20,7 @@ concurrency:
 
 jobs:
   suite:
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [ci-package, ci-source]
-    name: ${{ matrix.target }}
+    name: macOS
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-15
     timeout-minutes: 30
@@ -38,7 +34,7 @@ jobs:
       - uses: ./.github/actions/blood
       - run: blood pkg fetch
       - run: git diff --exit-code -- package.lock
-      - run: make -j2 ${{ matrix.target }}
+      - run: make -j2 -f scripts/ci.mk ci-all
       - name: Record the tested tree
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -50,12 +46,12 @@ jobs:
     name: ${{ github.event_name == 'workflow_dispatch' && 'release-check' || github.event.pull_request.draft && 'draft' || 'check' }}
     needs: suite
     # A skipped required job can allow a merge. Run even on failure and
-    # cancellation, and only accept a successful matrix.
+    # cancellation, and only accept a successful macOS job.
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require every suite to pass
+      - name: Require the complete suite to pass
         env:
           RESULT: ${{ needs.suite.result }}
         run: test "$RESULT" = success

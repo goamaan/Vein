@@ -79,7 +79,7 @@ test "CI checks the combined tree, current layer tips and every integration comm
 }
 
 // Compare actual Make recipes, including duplicates like the second budget
-// pass. The order is allowed to differ across runners.
+// pass. Independent builds can run in either order.
 priv fn ci_recipes(move targets: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let args: Vec<str> = ["-n", "-j2"]
     for target in targets { args.push(target.clone()) }
@@ -87,24 +87,40 @@ priv fn ci_recipes(move targets: Vec<str>) -> Vec<str> needs { std.sys.Process }
     output.stdout.trim().lines()
 }
 
-test "CI requires all suites and runs exactly the local check and smoke recipes" {
+test "CI runs every local recipe and isolates the store and budget passes" {
     provide { std.sys.Host } {
         let workflow = std.sys.Fs.read_text(".github/workflows/ci.yml")?
-        assert workflow.contains("target: [ci-package, ci-source]")
-        assert workflow.contains(r"run: make -j2 ${{ matrix.target }}")
+        assert !workflow.contains("matrix:")
+        assert workflow.contains("name: macOS")
+        assert workflow.contains("if: github.event_name != 'pull_request' || github.event.pull_request.draft == false")
+        assert workflow.contains("run: make -j2 -f scripts/ci.mk ci-all\n")
         assert workflow.contains("needs: suite")
         assert workflow.contains("if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)")
         assert workflow.contains(r"RESULT: ${{ needs.suite.result }}")
         assert workflow.contains("run: test \"$$RESULT\" = success")
         let local = ci_recipes(["check", "smoke"])?
-        let split: Vec<str> = []
-        for suite in ["ci-package", "ci-source"] {
-            let commands = ci_recipes([suite.clone()])?
-            for command in commands { split.push(command.clone()) }
-        }
+        let ci = ci_recipes(["-f", "scripts/ci.mk", "ci-all"])?
+        let plan = std.text.join(ci, "\n")
+        assert plan.find("blood test")? < plan.find("blood build")?
+        assert plan.find("dist/replay/run")? < plan.find("dist/budgets/run")?
+        assert plan.find("dist/host/run")? < plan.find("dist/budgets/run")?
+        assert plan.ends_with("bash scripts/smoke.sh dist/Vein.app")
+
+        // A dry run can list commands in order even if Make could race them.
+        // Ask for each dependent alone to prove that the prerequisite is required.
+        let app = ci_recipes(["-f", "scripts/ci.mk", "app"])?
+        for command in ci_recipes(["ci-language"])? { assert app.contains(command) }
+        let local_app = ci_recipes(["app"])?
+        assert !local_app.contains("blood test")
+        let budgets = ci_recipes(["-f", "scripts/ci.mk", "budgets"])?
+        for command in ci_recipes(["ci-source"])? { assert budgets.contains(command) }
+        let local_budgets = ci_recipes(["budgets"])?
+        assert !local_budgets.contains("dist/host/run")
+        for command in local_budgets { assert budgets.contains(command) }
+
         local.sort()
-        split.sort()
-        assert split == local
+        ci.sort()
+        assert ci == local
     }
 }
 

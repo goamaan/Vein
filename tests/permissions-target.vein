@@ -34,3 +34,24 @@ settle
 expect says The item changed. Select it again.
 expect file note.txt another1
 expect mode note.txt 644
+# Same file this time. A command appearing after typing needs a second Return.
+stall .
+key r c
+key k c
+type Edit Permissions
+frames 8
+release .
+settle
+expect shows Edit Permissions…
+key Enter
+settle
+expect says The list changed just then. Press Return again to do this.
+expect shows Edit Permissions…
+expect mode note.txt 644
+key Enter
+settle
+expect shows Permissions for “note.txt”
+expect permission-focus Owner Write
+key Esc
+settle
+expect mode note.txt 644

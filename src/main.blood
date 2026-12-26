@@ -667,7 +667,12 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
         }
         .AskPick(i) => {
             let list = suggestions(s)
-            if !s.tag_path.is_empty() {
+            let command = s.tag_path.is_empty() && !s.indexed.active && s.picker.files.is_empty() && i < list.len()
+            // A folder can open, or its list change, while the command is being typed.
+            if command && moved_on(mut s, list[i].msg, s.ask_aim) {
+                s.finder = false
+                s.refocus = true
+            } else if !s.tag_path.is_empty() {
                 if i < list.len() && list[i].msg is .Tag(value) { toggle_tag(mut s, value) }
             } else if i < list.len() && list[i].msg is .Tags {
                 show_tags(mut s)
@@ -688,7 +693,8 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             } else {
                 s.finder = false
                 s.refocus = true
-                if i < list.len() { cmds.send(list[i].msg.clone()) }
+                // Done here rather than sent on, so nothing can come between the check and the action.
+                if i < list.len() { update(mut s, list[i].msg.clone(), mut cmds, on); return }
             }
         }
         other => {
@@ -737,7 +743,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             _ => on.help.try_send(job.clone())
         }
     }
-    if s.finder && !old_scope { cmds.focus(ask_id()) }
+    if s.finder && !old_scope { s.ask_aim = target(s); cmds.focus(ask_id()) }
     else if s.many && !was_many || (s.many && number) { cmds.focus(many_id(s)) }
     else if find { cmds.focus(search_id()) }
     else if s.refocus && !overlay_open(s) && !s.renaming { cmds.focus(list_id()) }

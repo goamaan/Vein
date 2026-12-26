@@ -178,6 +178,8 @@ priv struct State {
     finder: bool = false
     ask: str = ""
     ask_at: u64 = 0
+    /// What ⌘K was opened over.
+    ask_aim: u64 = 0
     menu: bool = false
     menu_x: f32 = 0.0
     menu_y: f32 = 0.0
@@ -402,8 +404,19 @@ priv fn pick(mut s: State, row: u64, toggle: bool, range: bool) {
         s.anchor = row
     }
     s.cursor = row
-    s.eager = false
+    by_hand(mut s)
+}
+
+/// Whatever is selected or cleared by hand ends everything still waiting to be selected: the best match of a search,
+/// results a refresh would select again, what a listing was to select, and a new folder's name box.
+priv fn by_hand(mut s: State) {
     s.touched = true
+    s.eager = false
+    if s.wish.len() > 0 { s.wish = Set.new() }
+    s.want = []
+    s.naming = ""
+    // The folder on screen is only being read again, so the selection stays when it arrives.
+    if s.loading && s.going.path == s.path { s.again = true }
 }
 
 priv const CELL_W: f32 = 132.0
@@ -791,13 +804,15 @@ priv fn arrive(mut s: State, path: str, move items: Vec<Entry>, stamp: i64) {
         s.peek = false
         s.lit = false
         s.fresh = Set.new()
+        s.wish = Set.new()
         if s.known.len() > 0 { for e in mut items { if e.folder { if s.known.lookup(e.identity) is .Some(n) { e.bytes = n } } } }
     }
     // Keep Tags on its original file until it closes. The new folder can
     // start an identity-checked rename without taking the selection yet.
     if !s.naming.is_empty() && !s.tag_path.is_empty() { s.want = picked_names(s) }
     // Whatever was clicked while the list was being read wins over what was selected before.
-    if same && s.again && s.touched { s.want = picked_names(s); s.naming = "" }
+    if same && s.again && (s.touched || s.want.is_empty()) { s.want = picked_names(s) }
+    if same && s.again && s.touched { s.naming = "" }
     if split(s) && same && s.again && s.picks > 0 {
         let selected_before: Map<str, str> = Map.new()
         for i in s.rows { if s.picked[i] { selected_before.insert(s.items[i].name.clone(), s.items[i].identity.clone()) } }
@@ -1207,7 +1222,7 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .StopOpening => stop_opening(mut s)
         .ClearSearch => { s.refocus = true; clear_search(mut s) }
-        .Query(q) => { commit_edit(mut s); s.refocus = false; s.query = move q; drop_found(mut s); filter(mut s); look_deeper(mut s); if s.query.is_empty() { s.eager = false } else if !s.rows.is_empty() { pick(mut s, 0, false, false) } else { s.eager = true } }
+        .Query(q) => { commit_edit(mut s); s.refocus = false; s.query = move q; s.wish = Set.new(); drop_found(mut s); filter(mut s); look_deeper(mut s); if s.query.is_empty() { s.eager = false } else if !s.rows.is_empty() { pick(mut s, 0, false, false) } else { s.eager = true } }
         .Sort(key) => {
             s.down = if key == s.sort { !s.down } else { key == "Size" || key == "Date Modified" }
             s.sort = move key
@@ -1250,7 +1265,7 @@ priv fn change(mut s: State, move msg: Msg) {
             if s.menu { s.menu = false; if !menu { return } }
             // Clicking away from a name being edited keeps the new name.
             if s.renaming { commit_edit(mut s) }
-            s.touched = true
+            by_hand(mut s)
             s.held = !menu
             s.held_x = x
             s.held_y = y
@@ -1336,7 +1351,7 @@ priv fn change(mut s: State, move msg: Msg) {
             pick(mut s, to, false, extend)
             show_row(mut s, to)
         }
-        .SelectAll => { s.touched = true; for r in 0..s.rows.len() { set_pick(mut s, r, true) } }
+        .SelectAll => { by_hand(mut s); for r in 0..s.rows.len() { set_pick(mut s, r, true) } }
         .Type { text, at } => {
             if at > s.typed_at + 900_000_000 { s.typed = "" }
             s.typed.push(std.text.lower(text))
@@ -1488,7 +1503,7 @@ priv fn change(mut s: State, move msg: Msg) {
             else if s.arranging { s.arranging = false }
             else if !s.query.is_empty() { clear_search(mut s) }
             else if s.cut { s.cut = false; s.clip = [] }
-            else { clear_picks(mut s) }
+            else { clear_picks(mut s); by_hand(mut s) }
         }
         .CloseMenu => s.refocus = true
         .TabNew => {
@@ -1604,6 +1619,29 @@ priv fn resolve(s: State, text: str) -> str {
     if p == "~" { return s.home.clone() }
     let path = if p.starts_with("~/") { std.path.join(s.home, p[2..p.len()].clone()) } else if p.starts_with("/") { p.clone() } else { return "" }
     std.path.normalize(path)
+}
+
+/// Tells one selection or folder from another, and which of several items Peek and Quick Look would show.
+priv fn target(s: State) -> u64 {
+    let sum = std.hash.mix64(s.path.hash() ^ s.picks)
+    if s.picks == 0 { return sum }
+    // Two names can share one file, so its identity alone isn’t enough.
+    for i in 0..s.items.len() { if s.picked[i] { sum = sum ^ std.hash.mix64(s.items[i].identity.hash() ^ std.hash.mix64(s.items[i].name.hash())) } }
+    if s.picks > 1 { sum = sum ^ std.hash.mix64(s.items[s.rows[chosen(s)]].name.hash()) }
+    sum
+}
+
+/// Whether a command in ⌘K acts on the selection or the open folder, rather than on the window or on a place it names.
+priv fn aimed(msg: Msg) -> bool {
+    msg is .NewFolder || msg is .Open || msg is .OpenWith || msg is .Peek || msg is .Preview || msg is .Rename || msg is .Duplicate || msg is .Compress || msg is .Pin || msg is .PutBack || msg is .Trash || msg is .EmptyTrash
+        || msg is .Copy || msg is .Cut || msg is .Paste(_) || msg is .CopyPath || msg is .CopyAs(_) || msg is .Tags || msg is .Delete || msg is .Enclose || msg is .Terminal || msg is .Reveal || msg is .Across(_)
+}
+
+/// Says so when what was chosen is no longer about what was on screen.
+priv fn moved_on(mut s: State, msg: Msg, seen: u64) -> bool {
+    if !aimed(msg) || seen == target(s) { return false }
+    say(mut s, "The selection changed just then, so nothing was done.", false, false)
+    true
 }
 
 priv fn suggestions(s: State) -> Vec<Choice> {

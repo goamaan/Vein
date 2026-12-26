@@ -1,0 +1,171 @@
+namespace vein
+
+/// Commands in ⌘K that mean the same whatever is selected or open.
+priv fn anywhere(msg: Msg) -> bool {
+    msg is .TabNew || msg is .SearchMac || msg is .SearchDocs || msg is .Split || msg is .SwitchPane || msg is .Undo || msg is .Redo || msg is .Hidden || msg is .Rail || msg is .Details || msg is .View(_) || msg is .Sort(_)
+        || msg is .Duplicates || msg is .ShowDuplicates || msg is .RememberSearch || msg is .Recall(_) || msg is .Forget(_) || msg is .Query(_) || msg is .Preferences || msg is .Unpin(_) || msg is .Reorder { .. }
+}
+
+/// A selected file in a folder, in the Trash, or in one of two panes, with something copied before.
+priv fn command_scene(place: str) -> State {
+    let s = if place == "two panes" { split_sample() } else { sample(5) }
+    if place == "the Trash" { s.path = trash_dir(s.home) }
+    pick(mut s, 2, false, false)
+    s.clip = ["/demo/one.txt"]
+    move s
+}
+
+test "a command typed in ⌘K does nothing once the selection or folder it was typed for has changed" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let wrong = ""
+        let seen: Set<str> = Set.new()
+        for place in ["a folder", "the Trash", "two panes"] {
+            let titles: Vec<str> = []
+            for c in commands(command_scene(place)) {
+                // Every command is one or the other, so a new one has to be thought about.
+                assert aimed(c.msg) != anywhere(c.msg)
+                titles.push(c.title.clone())
+            }
+            for title in titles {
+                for how in ["the same", "another file", "one more file", "nothing", "another folder", "a new file by that name", "another name for that file"] {
+                    let on = new_lines()
+                    defer release_lines(move on)
+                    let s = command_scene(place)
+                    s.meter = Darwin.blank(8, 8)
+                    defer Darwin.give_up(s.meter)
+                    let _ = run_update(mut s, .Finder, on)
+                    let _ = run_update(mut s, .Ask(title.clone()), on)
+                    match how {
+                        "another file" => pick(mut s, 3, false, false)
+                        "one more file" => pick(mut s, 3, true, false)
+                        "nothing" => clear_picks(mut s)
+                        "another folder" => s.path = "/demo/Elsewhere"
+                        "a new file by that name" => s.items[s.rows[2]].identity = "9:9"
+                        "another name for that file" => s.items[s.rows[2]].name = "file 9.txt"
+                        _ => {}
+                    }
+                    let list = suggestions(s)
+                    let at = for i in 0..list.len() { if list[i].title == title { break i } } else { UNKNOWN }
+                    // Not offered any more.
+                    if at == UNKNOWN { assert how != "the same" && how != "another file"; continue }
+                    let acts = aimed(list[at].msg)
+                    if how == "another file" && acts { let _ = seen.insert(title.clone()) }
+                    let picks = s.picks
+                    let _ = run_update(mut s, .AskPick(at), on)
+                    let refused = s.toast == "The selection changed just then, so nothing was done."
+                    if refused != (acts && how != "the same") { wrong.push("$title, $place, $how: ${s.toast}. ") }
+                    if refused && (s.finder || s.acting > 0 || s.renaming || s.many || s.peek || s.picks != picks || s.clip != ["/demo/one.txt"] || !s.doomed.is_empty() || !s.tag_path.is_empty() || !s.picker.files.is_empty()) { wrong.push("$title was done, $place, $how. ") }
+                }
+            }
+        }
+        assert wrong == ""
+        for title in ["Open", "Open With…", "Peek", "Quick Look", "Tags…", "Rename", "Duplicate", "Compress", "Copy", "Cut", "Paste 1 item", "Move to Trash", "Put Back", "Delete Forever…", "Empty Trash…", "New Folder", "Copy to Archive", "Move to Archive", "Copy Path", "Show in Finder", "Open in Terminal"] {
+            if !seen.contains(title) { wrong.push("$title wasn’t tried. ") }
+        }
+        assert wrong == ""
+    }
+}
+
+/// Selects b and c among a search's results and refreshes. Once a and b are found again, does something by hand, then lets
+/// c be found and says what Move to Trash would take.
+priv fn trashed_after_refresh(by: str) -> Vec<str> {
+    let s = sample(3)
+    change(mut s, .Query("file"))
+    hear(mut s, .Found { gen: s.seek, items: [found("Archive/file a"), found("Archive/file b"), found("Archive/file c")] })
+    choose_names(mut s, ["Archive/file b", "Archive/file c"])
+    assert s.picks == 2
+    let items: Vec<Entry> = []
+    for e in s.items { if !e.found { items.push(e.clone()) } }
+    reload(mut s)
+    answer_with(mut s, "/demo/Work", items, .None)
+    hear(mut s, .Found { gen: s.seek, items: [found("Archive/file a"), found("Archive/file b")] })
+    assert selected(s) == ["/demo/Work/Archive/file b"]
+    let (mine, theirs) = (row_named(s, "file 0.txt"), row_named(s, "Archive/file b"))
+    match by {
+        "a click" => pick(mut s, mine, false, false)
+        "a ⌘-click" => pick(mut s, mine, true, false)
+        "⌘-clicks" => { pick(mut s, theirs, true, false); pick(mut s, mine, true, false) }
+        "taking it out" => pick(mut s, theirs, true, false)
+        "empty space" => change(mut s, .Press { x: 100.0, y: 500.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false })
+        "empty space with ⌘" => change(mut s, .Press { x: 100.0, y: 500.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: true, range: false, menu: false })
+        _ => {}
+    }
+    hear(mut s, .Found { gen: s.seek, items: [found("Archive/file c")] })
+    s.outbox = []
+    change(mut s, .Trash)
+    let taken: Vec<str> = []
+    for job in s.outbox { if job is .Act { op, .. } { if op is .Trash { paths, .. } { taken = paths.clone() } } }
+    taken.sort()
+    move taken
+}
+priv fn row_named(s: State, name: str) -> u64 { for r in 0..s.rows.len() { if s.items[s.rows[r]].name == name { break r } } else { UNKNOWN } }
+
+test "a result found again after a refresh never joins what was selected by hand since" {
+    let mine = "/demo/Work/file 0.txt"
+    let theirs = "/demo/Work/Archive/file b"
+    // Left alone, both come back.
+    assert trashed_after_refresh("nothing") == [theirs.clone(), "/demo/Work/Archive/file c"]
+    assert trashed_after_refresh("a click") == [mine.clone()]
+    assert trashed_after_refresh("a ⌘-click") == [theirs.clone(), mine.clone()]
+    assert trashed_after_refresh("⌘-clicks") == [mine]
+    assert trashed_after_refresh("empty space with ⌘") == [theirs]
+    for by in ["taking it out", "empty space"] { assert trashed_after_refresh(by).is_empty() }
+}
+
+test "what an earlier search had selected doesn't come back in a new one" {
+    for by in ["a new search", "another folder"] {
+        let s = sample(3)
+        s.wish = Set.new()
+        let _ = s.wish.insert("1:Archive/zebra/Archive/zebra")
+        if by == "a new search" { change(mut s, .Query("zeb")) }
+        else { change(mut s, .Recall(SavedSearch { path: "/demo/Slow", query: "zeb" })); answer_with(mut s, "/demo/Slow", [], .None); s.eager = false }
+        hear(mut s, .Found { gen: s.seek, items: [found("Archive/zeb"), found("Archive/zebra")] })
+        assert s.items.len() > 1 && s.picks == if by == "a new search" { 1 } else { 0 }
+        assert !selected(s).contains("${s.path}/Archive/zebra")
+    }
+}
+
+test "a late result is never selected after a click on empty space, Escape or a file chosen elsewhere" {
+    for by in ["nothing", "empty space", "Search This Mac"] {
+        let s = sample(3)
+        if by == "Search This Mac" { change(mut s, .Go("/demo/Slow")); let gen = s.gen; change(mut s, .Slow(gen)) }
+        change(mut s, .Query("zebra"))
+        let seek = s.seek
+        if by == "empty space" { change(mut s, .Press { x: 100.0, y: 500.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false }) }
+        if by == "Search This Mac" { s.indexed = Indexed { active: true, submitted: true, paths: ["/demo/Slow/old.txt"] }; index_pick(mut s, 0) }
+        hear(mut s, .Found { gen: seek, items: [found("Archive/zebra.txt")] })
+        // Left alone, the search selects its best match.
+        assert selected(s) == if by == "nothing" { ["/demo/Work/Archive/zebra.txt"] } else { [] }
+    }
+}
+
+test "a selection by hand ends what a listing on its way was to select" {
+    let wrong = ""
+    for state in ["a refresh", "a tab on the same folder", "a new folder"] {
+        for by in ["a click", "Escape", "empty space", "Select All"] {
+            for then in ["", "a move to the Trash"] {
+                let s = sample(5)
+                pick(mut s, 1, false, false)
+                match state {
+                    "a refresh" => reload(mut s)
+                    "a tab on the same folder" => { request(mut s, Spot { path: "/demo/Work", name: "file 0.txt" }) }
+                    _ => { change(mut s, .NewFolder); hear(mut s, .Acted { out: Outcome { did: true, folder: "/demo/Work/New Folder", select: ["/demo/Work/New Folder"] } }) }
+                }
+                assert s.loading && !s.want.is_empty()
+                match by {
+                    "a click" => pick(mut s, 4, false, false)
+                    "Escape" => change(mut s, .Escape)
+                    "empty space" => change(mut s, .Press { x: 100.0, y: 500.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false })
+                    _ => change(mut s, .SelectAll)
+                }
+                let before = selected(s)
+                // A finished file operation may select its results again, and that must not bring back the rest.
+                if !then.is_empty() { change(mut s, .Trash) }
+                let items = if state == "a new folder" { made(s) } else { s.items.clone() }
+                answer_with(mut s, "/demo/Work", items, .None)
+                if s.renaming || selected(s) != before { wrong.push("$state, $by, $then: ${std.text.join(selected(s), "+")}. ") }
+            }
+        }
+    }
+    assert wrong == ""
+}

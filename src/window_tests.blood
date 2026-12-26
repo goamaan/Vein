@@ -1062,5 +1062,15 @@ test "Open With shows each application’s own icon, and a plain one in the same
             assert (scene.rect_of(app.child("image")) is .Some(_)) == (i == 0) && (scene.rect_of(app.child("icon")) is .Some(_)) == (i > 0)
             assert scene.rect_of(app) is .Some(r) && r.w == 24.0 && r.h == 24.0 && scene.rect_of(rows.index(0).child("app")) is .Some(first) && r.x == first.x
         }
+        // The icon belongs to the application, whichever row filtering puts it in.
+        s.pics.insert("A:/demo/Three.app", Pic { image: 9, w: 64.0, h: 64.0 })
+        for (typed, image) in [("", 7u32), ("Three", 9u32), ("One", 7u32)] {
+            change(mut s, .Ask(typed.clone()))
+            scene.invalidate()
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+            let .Some(node) = scene.slab.v.decl.find(rows.index(0).child("app").child("image")) else { assert false; return }
+            let shown = for d in scene.slab.v.decl.images { if d.node == node { break d.image.raw } } else { 0 }
+            assert shown == image
+        }
     }
 }

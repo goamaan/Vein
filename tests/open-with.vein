@@ -6,7 +6,7 @@ type open with
 key Enter
 settle
 # The pointer on one row and the selection on another
-move 500 270
+move 500 238
 settle
 key Down
 settle

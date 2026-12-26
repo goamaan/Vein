@@ -8,12 +8,12 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, mut log: 
         defer std.sync.Channel.release(move queue)
         for _ in 0..on.read.len() {
             let .Ok(job) = on.read.try_recv() else { break }
-            if job is .List { path, gen, .. } {
+            if job is .List { path, gen, other, .. } {
                 let here = std.path.normalize(path)
                 assert here == s.home || here.starts_with("${s.home}/")
                 if here == stall { assert on.read.try_send(job.clone()).is_ok(); continue }
                 if here == refuse {
-                    assert on.replies.try_send(.Listed { gen, path: here.clone(), items: [], ok: false, stamp: 0, locked: false, took: 0, why: .Private }).is_ok()
+                    assert on.replies.try_send(.Listed { gen, other, path: here.clone(), items: [], ok: false, stamp: 0, locked: false, took: 0, why: .Private }).is_ok()
                     continue
                 }
             }
@@ -146,6 +146,14 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "error" => assert s.toast_bad
                 "refused" => assert s.unread is .Private && s.rows.is_empty() && s.still == (p.len() > 2)
                 "opening" => assert s.slow
+                "other-opening" => assert split(s) && s.other.slow && s.other.loading
+                "other-refresh" => {
+                    let contents = browser_id().child("body").child("other").child("contents")
+                    assert s.other.slow && s.other.loading && scene.rect_of(contents.child("rows")).is_some()
+                    assert scene.rect_of(contents.child("waiting")).is_none()
+                }
+                "other-refused" => assert split(s) && s.other.failed && s.other.unread is .Private && !can_send_across(s)
+                "single" => assert !split(s)
                 "says" => assert s.toast == line[12..]
                 "quit" => assert scene.quit
                 "rows" => assert "${s.rows.len()}" == p[2]

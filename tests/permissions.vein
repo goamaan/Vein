@@ -101,3 +101,19 @@ expect mode Reports/inside.txt 600
 key z c
 settle
 expect mode Reports 755
+# Folder Search must be present for a reversible edit. Return closes the refusal.
+mode Reports 600
+key k c
+type Edit Permissions
+key Enter
+settle
+expect shows Vein needs owner access to undo a change.
+expect shows Close
+key Enter
+settle
+expect mode Reports 600
+key k c
+settle
+expect shows Find a command, file, folder or path
+key Esc
+mode Reports 755

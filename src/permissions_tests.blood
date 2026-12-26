@@ -85,6 +85,12 @@ test "permissions fail closed on a stale mode, owner, group, path or unsafe hist
         fixture_mode(path, 0x180)
         assert perform(op.clone(), mut h, b.root, b.store).did
         assert !perform(.Undo, mut h, b.root, b.store).problem
+        fixture_mode(path, 0x1a4)
+        assert perform(.Redo, mut h, b.root, b.store).problem && h.done.is_empty()
+        assert (read_mode(path, id) & 0xfff) == 0x1a4
+        fixture_mode(path, 0x180)
+        assert perform(op.clone(), mut h, b.root, b.store).did
+        assert !perform(.Undo, mut h, b.root, b.store).problem
         std.os.link(path, "${b.root}/hard")?
         assert perform(.Redo, mut h, b.root, b.store).problem && h.done.is_empty()
         assert (read_mode(path, id) & 0xfff) == 0x180

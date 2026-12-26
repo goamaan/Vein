@@ -131,7 +131,9 @@ priv fn answer_choice(mut s: State, code: u64, seen: i64) -> Option<Msg> {
     // Checked before whether it is still on offer: what was selected may be gone, and that is worth saying.
     // Closing Peek is the same whatever is in it.
     if !(item.msg is .Peek && s.peek) && moved_on(mut s, item.msg, seen) { return .None }
-    if item.on && item.shown { .Some(item.msg.clone()) } else { .None }
+    if !item.on || !item.shown { return .None }
+    // The name being typed keeps the keyboard, as with ⌘I.
+    .Some(if s.renaming && item.msg is .Details { Msg.Beside(false) } else { item.msg.clone() })
 }
 
 priv fn item_of(s: State, code: u64) -> Option<Item> {

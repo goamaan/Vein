@@ -618,7 +618,12 @@ priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
 }
 
 /// Gives the list the size it has in the window, and keeps it from ending up past its end.
-priv fn keep_fitted(mut s: State) { if s.window_w > 0.0 && s.window_h > 0.0 { let top = s.top; scroll(mut s, top) } }
+priv fn keep_fitted(mut s: State) {
+    if s.window_w <= 0.0 || s.window_h <= 0.0 { return }
+    let f = frame_of(s, s.window_w, s.window_h)
+    let top = top_in(s, f.width, f.page)
+    scroll(mut s, top)
+}
 
 priv fn overlay_open(s: State) -> bool {
     editing_access(s) || s.finder || s.preferences || s.many || !s.tangles.is_empty() || !s.doomed.is_empty()
@@ -810,6 +815,13 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     if s.menu && s.menu_aim != target(s) { s.menu = false; s.refocus = true }
     inspect(mut s)
     keep_fitted(mut s)
+    // A click on a button takes the keyboard. What would go back to the list belongs to a name still being typed. Where the
+    // arrows had moved to is lost by then, so nothing is selected, and typing never replaces the name.
+    if s.refocus && s.renaming && !s.edit_focus {
+        let end = s.edit.selection.end()
+        s.edit.select(end, end)
+        s.edit_focus = true
+    }
     // A late folder listing can start a rename under an open sheet.
     // Keep the request pending until the overlay gives the keyboard back.
     if resume_rename(s) {

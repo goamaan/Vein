@@ -313,7 +313,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             }
             provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } {
                 let cmds = ui.Cmds.new<Msg>()
-                update(mut s, move msg, mut cmds, on)
+                heard(mut s, move msg, mut cmds, on, (width, height))
             }
             scene.invalidate()
             continue

@@ -8,7 +8,7 @@ priv fn many_id(s: State) -> ui.Id { ui.key("vein").child("many").child("frame")
 priv fn rename_id(s: State) -> ui.Id {
     let row = for r in 0..s.rows.len() { if is_edited(s, r) { break r } } else { s.cursor }
     let rows = list_id().child("rows")
-    if s.view == "Grid" { return rows.index(row / lanes(s.view, s.wide)).index(row).child("cell").child("edit") }
+    if s.view == "Grid" { return rows.index(EDIT_LINE).index(row).child("cell").child("edit") }
     rows.index(row).child("cell").child("edit")
 }
 
@@ -175,7 +175,12 @@ priv fn toolbar(s: State, mut v: ui.View<Msg>, width: f32, rail: bool) {
                 bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), caret_ink: .Some(rgb(RED))
                 font: ui.Font.sized(BODY, ui.FACE_REGULAR), color: .Some(rgb(if empty { FAINT } else { INK }))
             })
-            v.field("filter", "Search", s.query, ui.FieldSpec { h: .Fixed(24.0), style: field }, |move q| .Query(move q))
+            if s.renaming {
+                // The field would take the keyboard without the name being kept. A click here does what ⌘F does.
+                v.row("still", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v => v.text_box("text", if empty { "Search" } else { s.query }, .Fill, .Fixed(16.0), field) }
+                v.on_click(.Find)
+                v.describe(0, "Search")
+            } else { v.field("filter", "Search", s.query, ui.FieldSpec { h: .Fixed(24.0), style: field }, |move q| .Query(move q)) }
             if search >= 220.0 && !empty && !s.loading && !s.query.trim().is_empty() && complete_query(s) {
                 let saved = saved_index(s) != UNKNOWN
                 tool(mut v, if saved { "Remove Saved Search" } else { "Save Search" }, if saved { "bookmark.fill" } else { "bookmark" }, true, .RememberSearch)
@@ -798,7 +803,7 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>, width: f32) {
     v.key(.Char(']'), cmd, .Forward)
     v.key(.Up, cmd, .Up)
     v.key(.Char('r'), cmd, .Refresh)
-    v.key(.Char('b'), cmd, .Rail)
+    v.key(.Char('b'), cmd, if s.renaming { Msg.Beside(true) } else { Msg.Rail })
     v.key(.Char('t'), cmd, .TabNew)
     v.key(.Char('t'), ui.Mods { cmd: true, ctrl: true }, .Pin)
     v.key(.Char('w'), cmd, .TabClose(s.tab))
@@ -808,7 +813,7 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>, width: f32) {
     v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .TabStep(-1))
     for n in 1..10u64 { v.key(.Char((48 + n).to_u32()), cmd, .TabPick(n - 1)) }
     for n in 0..4u64 { v.key(.Char((49 + n).to_u32()), ui.Mods { cmd: true, opt: true }, .View(["List", "Grid", "Sizes", "Veins"][n].clone())) }
-    v.key(.Char('i'), cmd, .Details)
+    v.key(.Char('i'), cmd, if s.renaming { Msg.Beside(false) } else { Msg.Details })
     v.key(.Char('h'), more, .Go(s.home.clone()))
     v.key(.Char('d'), more, .Go(std.path.join(s.home, "Desktop")))
     v.key(.Char('o'), more, .Go(std.path.join(s.home, "Documents")))

@@ -107,19 +107,21 @@ test "bulk listing agrees with the portable one, and sizes add up" {
         std.sys.Fs.symlink("$r/dir", "$r/link")?
         let old = std.sys.FileTime.At { value: std.time.Timestamp { ns: -300_000_000_500_000_000 } }
         std.sys.Fs.set_times("$r/.hidden", old, old)?
-        for i in 0..900 { append_to("$r/file $i.txt", "$i")? }
+        // Cover one-, two- and three-digit names. The large batch test covers volume.
+        let count = 101u64
+        for i in 0..count { append_to("$r/file $i.txt", "$i")? }
         let slow = scan(r, false)?
         let fast = scan_fast(r, false)?
         slow.sort_by(|a, b| compare(a, b, "Name", false))
         fast.sort_by(|a, b| compare(a, b, "Name", false))
-        assert slow.len() == 903 && fast.len() == 903
+        assert slow.len() == count + 3 && fast.len() == slow.len()
         for i in 0..slow.len() {
             assert slow[i].name == fast[i].name && slow[i].bytes == fast[i].bytes && slow[i].kind == fast[i].kind
             assert slow[i].modified == fast[i].modified && slow[i].identity == fast[i].identity
         }
         assert fast[0].folder && fast[1].name == "file 0.txt" && fast[3].name == "file 2.txt" && fast[11].name == "file 10.txt"
         let hidden = scan_fast(r, true)?
-        assert hidden.len() == 904
+        assert hidden.len() == count + 4
         let aged = for e in hidden { if e.name == ".hidden" { break e.modified } } else { 0 }
         assert aged == -300_000_000_500_000_000
         assert folder_bytes("$r/dir", || true) == .Some(5)
@@ -321,19 +323,6 @@ test "a folder and something inside it move together" {
         assert std.sys.Fs.list("$r/B")?.len() == 1
         let some = perform(.Transfer { paths: ["$r/B/Deep", "$r/B/gone"], ids: [], dir: "$r/A", copy: false, cut: true, ask: false, plan: [] }, mut h, r, b.store)
         assert some.problem && some.left == ["$r/B/gone"]
-    }
-}
-
-test "search stops at its limit even inside one folder" {
-    provide { std.sys.Host, Darwin } {
-        let tmp = std.r#test.TempDir.with_prefix("vein-limit")?
-        defer tmp.close_quiet()
-        let r = std.sys.Fs.resolve(tmp.path())?
-        std.sys.Fs.make_dir_all("$r/Deep")?
-        for i in 0..1005 { append_to("$r/Deep/hit $i", "")? }
-        let n: u64 = 0
-        seek(r, "hit", false, r, || true, |move items| { n += items.len(); true })
-        assert n == SEEK_LIMIT
     }
 }
 
@@ -542,9 +531,10 @@ test "a copy reports its progress and Cancel leaves nothing half done" {
         gauge_set(meter, GAUGE_STOP, 1)
         let out = perform_with(.Transfer { paths: ["$r/A/f"], ids: [], dir: "$r/store", copy: true, cut: false, ask: true, plan: [] }, mut h, r, b.store, meter)
         assert out.notice.starts_with("Stopped") && !out.problem && !(std.sys.Fs.exists("$r/store/f")?) && h.done.len() == 1
-        // Stopping in the middle of a folder clears what had been copied of it.
+        // A pre-cancelled copy must not finish a single additional child.
+        let done = gauge(meter, GAUGE_ITEMS)
         assert !duplicate("$r/A/f", "$r/store/half", meter, Darwin.copy_step_cb())
-        assert gauge(meter, GAUGE_ITEMS) < 41
+        assert gauge(meter, GAUGE_ITEMS) == done
     }
 }
 

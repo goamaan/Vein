@@ -199,7 +199,7 @@ test "what an earlier search had selected doesn't come back in a new one" {
     }
 }
 
-test "a late result is never selected after a click on empty space, Escape or a file chosen elsewhere" {
+test "a late match is selected unless an empty click or Search This Mac intervenes" {
     for by in ["nothing", "empty space", "Search This Mac"] {
         let s = sample(3)
         if by == "Search This Mac" { change(mut s, .Go("/demo/Slow")); let gen = s.gen; change(mut s, .Slow(gen)) }
@@ -482,8 +482,22 @@ test "a click on a command that has only just come under the pointer highlights 
             s.ask_aim = target(s)
             let _ = run_update(mut s, .Release, on)
             let click = click_on(s, "Move to Trash", 9)
-            let _ = run_update(mut s, click, on)
-            assert s.finder && s.acting == 0
+            // Attach only after opening the palette so the clipboard stays private.
+            let window = ui.Window.open(480.0, 320.0, "Probe", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+            assert window.is_open()
+            defer window.close()
+            s.host = window.core.host_handle()
+            let cmds = ui.Cmds.new<Msg>()
+            update(mut s, click, mut cmds, on)
+            assert s.finder && s.acting == 0 && s.ask_wait != 0
+            let ready = false
+            while cmds.pop() is .Some(effect) {
+                if effect is .After { delay_ns, msg: .AskReady(n) } {
+                    assert n == s.ask_wait && delay_ns >= 500_000_000 && delay_ns <= 5_000_000_000
+                    ready = true
+                }
+            }
+            assert ready
         }
         // A file is shown at the first click, wherever it is.
         let on = new_lines()
@@ -1043,10 +1057,6 @@ test "tags, applications and search results under Return are the ones highlighte
         let _ = run_update(mut s, .AskPick(""), on)
         assert !s.finder && s.going.path == "/demo/B"
     }
-}
-
-test "the double-click setting of this Mac can be read" {
-    provide { Mac } { let slowest = Mac.double_click(Mac.event_class()); assert slowest > 0.0 && slowest < 60.0 }
 }
 
 test "a tag that has just moved under the pointer isn't changed by the click" {

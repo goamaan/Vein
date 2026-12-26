@@ -676,8 +676,8 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     }
     // The list on screen never shows more than its end, so what is done here starts from there too.
     keep_fitted(mut s)
-    // What waits for a name to be saved ends with whatever is done next. Moving the pointer isn't doing anything.
-    if msg is .Press { .. } || !(quiet || msg is .Outside || keeps_menu(msg)) { s.next = .None }
+    // What waits for a name to be saved ends with whatever is done next. Moving the pointer isn't doing anything, and ⌘K's timer runs on by itself.
+    if msg is .Press { .. } || !(quiet || msg is .Outside || msg is .AskReady(_) || keeps_menu(msg)) { s.next = .None }
     match move msg {
         .Start => {
             clock(mut s)

@@ -1638,7 +1638,7 @@ test "the right-click menu is as wide as its longest title, and stays in the win
 
 test "what was clicked in Details while typing a name opens for the renamed file, or not at all" {
     provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
-        for asked in [Msg.Tags, Msg.EditPermissions] { for then in ["nothing", "the pointer moves", "⌘F", "a drop", "⌘W", "the same name", "another file", "⌘K", "⌘K and Escape", "Peek", "a right-click", "another name", "its other hard link", "a copy under way", "the name is taken"] {
+        for asked in [Msg.Tags, Msg.EditPermissions] { for then in ["nothing", "the pointer moves", "another file takes its place", "⌘F", "a drop", "⌘W", "the same name", "another file", "⌘K", "⌘K and Escape", "Peek", "a right-click", "another name", "its other hard link", "a copy under way", "the name is taken"] {
             let on = new_lines()
             defer release_lines(move on)
             let s = sample(3)
@@ -1665,9 +1665,9 @@ test "what was clicked in Details while typing a name opens for the renamed file
             // Left from an earlier click.
             if taken { s.next_path = "/demo/Work/file 2.txt" }
             let items = s.items.clone()
-            if !taken { for e in mut items { if e.name == old.name { e.name = "new.txt"; e.search = "new.txt" } } }
+            if !taken { for e in mut items { if e.name == old.name { e.name = "new.txt"; e.search = "new.txt"; if then == "another file takes its place" { e.identity = "1:999" } } } }
             hear(mut s, .Acted { out: if taken { failed("“new.txt” already exists here.") } else { Outcome { did: true, select: ["/demo/Work/new.txt"] } } })
-            if then == "the pointer moves" { for m in [Msg.Hover(2), Msg.Over("/demo"), Msg.Outside] { let _ = run_update(mut s, m.clone(), on) } }
+            if then == "the pointer moves" { for m in [Msg.Hover(2), Msg.Over("/demo"), Msg.Outside, Msg.AskReady(1)] { let _ = run_update(mut s, m.clone(), on) } }
             if then == "⌘F" { let _ = run_update(mut s, .Find, on) }
             if then == "a drop" { s.lift = ["/demo/Else/x"]; s.lift_ids = ["1:90"]; let _ = run_update(mut s, .Drop { copy: false }, on); s.acting = 0 }
             if then == "another file" { let _ = run_update(mut s, .Move { by: 1, extend: false }, on) }
@@ -1706,7 +1706,9 @@ test "what was clicked in Details while typing a search result's name opens for 
             hear(mut s, .Found { gen: s.seek, items: [found("Archive/report1.txt")] })
             let _ = run_update(mut s, .Poll, on)
             assert s.next.is_some() && !s.finder && !editing_access(s)
-            hear(mut s, .Found { gen: s.seek, items: [found(again)] })
+            let file = found(again)
+            file.identity = "1:Archive/report.txt"
+            hear(mut s, .Found { gen: s.seek, items: [move file] })
             let _ = run_update(mut s, .Poll, on)
             // Not only when the whole search ends, which can take long.
             assert (s.finder || editing_access(s)) == (again == "Archive/report2.txt")

@@ -1208,7 +1208,7 @@ priv fn after_name(mut s: State, move msg: Msg) {
 priv fn open_next(mut s: State) {
     if s.acting > 0 || s.loading { return }
     let name = std.path.relative(s.path, s.next_path)
-    let row = for r in 0..s.rows.len() { if s.items[s.rows[r]].name == name { break r } } else { UNKNOWN }
+    let row = for r in 0..s.rows.len() { let e = s.items[s.rows[r]]; if e.name == name && e.identity == s.edit_id { break r } } else { UNKNOWN }
     // Search results come back one by one.
     if row == UNKNOWN && s.seeking { return }
     if std.mem.replace(mut s.next, .None) is .Some(msg) && row != UNKNOWN {

@@ -101,7 +101,8 @@ priv fn permission_rows(s: State, mut v: ui.View<Msg>) {
     let mode = info.mode
     v.spacer("before-mode", .Fixed(1.0), .Fixed(6.0))
     rule(mut v, "rule-mode")
-    v.row("mode", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
+    // A mouse press on Edit must not finish on a different inspection.
+    v.row("mode-${info.id}-${info.path}", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
         v.text("title", "POSIX permissions", ink(mut v, INK, BODY, ui.FACE_MEDIUM))
         v.space()
         let value = if info.waiting || info.path.is_empty() { "…" } else if mode == 0 { "Unavailable" } else { mode_number(mode) }
@@ -205,6 +206,7 @@ priv fn read_access(path: str, id: str) -> AccessRead needs { Darwin } {
 }
 
 priv struct PermissionSheet {
+    directory: str = ""
     serial: u64 = 0
     path: str = ""
     id: str = ""
@@ -244,7 +246,7 @@ priv fn edit_permissions(mut s: State) {
     // The sheet has its own inspection. Discard any older Get Info reply.
     s.inspection.waiting = false
     s.peek = false
-    s.permissions = PermissionSheet { path: path.clone(), id: id.clone(), serial, waiting: true }
+    s.permissions = PermissionSheet { path: path.clone(), id: id.clone(), directory: s.directory.clone(), serial, waiting: true }
     s.outbox.push(.ReadAccess { path, id, serial })
 }
 
@@ -255,7 +257,7 @@ priv fn close_permissions(mut s: State) {
 }
 
 priv fn same_target(s: State) -> bool {
-    if !can_edit_access(s) { return false }
+    if !can_edit_access(s) || s.directory != s.permissions.directory { return false }
     let row = s.rows[chosen(s)]
     s.items[row].identity == s.permissions.id && full(s, row) == s.permissions.path
 }

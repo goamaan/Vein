@@ -36,7 +36,7 @@ priv fn swaps() -> Vec<str> { ["the same", "another file", "one more file", "not
 
 /// Nothing was started, opened or asked for.
 priv fn untouched(s: State, picks: u64) -> bool {
-    !s.finder && !s.menu && s.acting == 0 && !s.renaming && !s.many && !s.peek && s.picks == picks && s.clip == ["/demo/one.txt"] && s.doomed.is_empty() && s.saved.is_empty() && !s.indexed.active && s.tag_path.is_empty() && s.picker.files.is_empty()
+    !s.finder && !s.menu && !editing_access(s) && s.acting == 0 && !s.renaming && !s.many && !s.peek && s.picks == picks && s.clip == ["/demo/one.txt"] && s.doomed.is_empty() && s.saved.is_empty() && !s.indexed.active && s.tag_path.is_empty() && s.picker.files.is_empty()
 }
 
 test "a command typed in ⌘K does nothing once the selection or folder it was typed for has changed" {
@@ -82,7 +82,7 @@ test "a command typed in ⌘K does nothing once the selection or folder it was t
             }
         }
         assert wrong == ""
-        for title in ["Open", "Open With…", "Peek", "Quick Look", "Tags…", "Rename", "Duplicate", "Compress", "Copy", "Cut", "Paste 1 item", "Move to Trash", "Put Back", "Delete Forever…", "Empty Trash…", "New Folder", "Copy to Archive", "Move to Archive", "Copy Path", "Show in Finder", "Open in Terminal", "Remove from Sidebar", "Move Favorite Up", "Move Favorite Down", "Find Duplicates", "Search Document Contents…", "Save Search"] {
+        for title in ["Open", "Open With…", "Peek", "Quick Look", "Tags…", "Edit Permissions…", "Rename", "Duplicate", "Compress", "Copy", "Cut", "Paste 1 item", "Move to Trash", "Put Back", "Delete Forever…", "Empty Trash…", "New Folder", "Copy to Archive", "Move to Archive", "Copy Path", "Show in Finder", "Open in Terminal", "Remove from Sidebar", "Move Favorite Up", "Move Favorite Down", "Find Duplicates", "Search Document Contents…", "Save Search"] {
             if !seen.contains(title) { wrong.push("$title wasn’t tried. ") }
         }
         assert wrong == ""

@@ -243,3 +243,51 @@ test "a late permission reply leaves a pending duplicate reveal alone" {
     answer_with(mut s, "/demo/Work/Archive", [Entry { name: "copy", identity: "1:2", bytes: 9, modified: 10 }], .None)
     assert selected(s) == ["/demo/Work/Archive/copy"] && !s.toast_bad
 }
+
+test "an open permission edit cannot follow a new file or a new directory at the same path" {
+    for changed in ["file", "directory", "neither"] {
+        let s = sample(1)
+        s.directory = "1:100"
+        pick(mut s, 1, false, false)
+        change(mut s, .EditPermissions)
+        let serial = s.permissions.serial
+        hear(mut s, .AccessReady { serial, result: AccessRead { access: Access { bits: 0x180 } } })
+        change(mut s, .TogglePermission(6))
+        assert can_apply_access(s)
+        reload(mut s)
+        assert !can_apply_access(s)
+        let items = s.items.clone()
+        if changed == "file" { items[1].identity = "1:99" }
+        let dir = if changed == "directory" { "1:200" } else { "1:100" }
+        hear(mut s, .Listed { gen: s.gen, path: "/demo/Work", directory: dir, items, ok: true, stamp: 2, locked: false, took: 1 })
+        assert selected(s) == ["/demo/Work/file 0.txt"]
+        s.outbox = []
+        change(mut s, .ApplyPermissions)
+        if changed == "neither" {
+            assert s.outbox.len() == 1 && s.outbox[0] is .Act { op: .Permissions { id, .. } } && id == "1:2"
+        } else {
+            assert editing_access(s) && !can_apply_access(s) && s.acting == 0 && s.outbox.is_empty()
+            assert permission_note(s).contains("selection changed")
+        }
+    }
+}
+
+test "a held Get Info click cannot open permissions for the replacement" {
+    let s = sample(1)
+    s.details = true
+    pick(mut s, 1, false, false)
+    inspect(mut s)
+    let scene = drawn(s, 1120.0, 720.0)
+    let shell = ui.FakeShell {}
+    let id = browser_id().child("body").child("info").child("mode-${s.inspection.id}-${s.inspection.path}")
+    let .Some(r) = scene.rect_of(id) else { assert false; return }
+    let x = r.x + r.w - 12.0
+    let y = r.y + r.h / 2.0
+    pane_input(mut s, mut scene, .Down { x, y })
+    s.items[1].identity = "1:99"
+    inspect(mut s)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    pane_input(mut s, mut scene, .Up { x, y })
+    assert !editing_access(s)
+}

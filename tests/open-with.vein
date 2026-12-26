@@ -1,0 +1,13 @@
+file letter.txt sample
+settle
+key Down
+key k c
+type open with
+key Enter
+settle
+type Editor
+settle
+key Enter
+settle
+expect log open /Demo/Editor.app letter.txt
+expect file letter.txt sample

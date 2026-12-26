@@ -240,4 +240,42 @@ frames 4
 expect shows Projects copy 2
 readable
 settle
+# The same for a cut item given a new name, in List and in Grid
+key Home
+key x c
+key F2
+settle
+type Archive
+key Enter
+frames 4
+expect shows Archive
+readable
+settle
+key 2 co
+settle
+key Home
+key x c
+key F2
+settle
+type Attic
+key Enter
+frames 4
+expect shows Attic
+readable
+settle
+# And for something found by what it says
+key 1 co
+settle
+key f c
+type print
+settle
+expect shows print(1)
+key Down
+settle
+key d c
+frames 4
+key a c
+frames 1
+readable
+settle
 motion full

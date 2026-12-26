@@ -21,8 +21,8 @@ priv fn picture(s: State, mut v: ui.View<Msg>, e: Entry, w: f32, h: f32, large: 
     }
 }
 
-priv fn centred(mut v: ui.View<Msg>, color: u32, size: f32) -> ui.StyleId {
-    v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_REGULAR), color: .Some(rgb(color)), text_align: .Some(.Center) })
+priv fn centred(mut v: ui.View<Msg>, color: u32, size: f32, glow: f32) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_REGULAR), color: .Some(on_glow(color, glow)), text_align: .Some(.Center) })
 }
 
 /// Splits a name over two lines, at a space when there is one, and shortens the second.
@@ -72,10 +72,10 @@ priv fn grid(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32) {
                             if s.renaming && is_edited(s, r) { v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c)) }
                             else {
                                 let (one, two) = two_lines(mut v, display_name(leaf(e.name)), cell_w(width) - 26.0, name_font)
-                                let look = centred(mut v, if dim { if on { 0xdcc6c9 } else { FAINT } } else if on { 0xffffff } else { INK }, DETAIL)
+                                let look = centred(mut v, if dim { if on { 0xdcc6c9 } else { FAINT } } else if on { 0xffffff } else { INK }, DETAIL, warm_at)
                                 v.text_box("name", one, .Fill, .Fixed(16.0), look)
                                 if !two.is_empty() { v.text_box("name-2", two, .Fill, .Fixed(16.0), look) }
-                                v.text_box("size", if e.bytes == UNKNOWN { e.kind.clone() } else { size_text(e.bytes) }, .Fill, .Fixed(14.0), v.style(ui.Style { font: ui.Font.sized(CAPTION, ui.FACE_REGULAR), color: .Some(on_glow(if on { 0xdcc6c9 } else { FAINT }, warm_at)), text_align: .Some(.Center) }))
+                                v.text_box("size", if e.bytes == UNKNOWN { e.kind.clone() } else { size_text(e.bytes) }, .Fill, .Fixed(14.0), centred(mut v, if on { 0xdcc6c9 } else { FAINT }, CAPTION, warm_at))
                             }
                         }
                         v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), e.name)

@@ -38,9 +38,6 @@ priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 priv fn ink(mut v: ui.View<Msg>, color: u32, size: f32, face: u8) -> ui.StyleId {
     v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(color)) })
 }
-priv fn ink_right(mut v: ui.View<Msg>, color: u32, size: f32) -> ui.StyleId {
-    v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_REGULAR), color: .Some(rgb(color)), text_align: .Some(.Right) })
-}
 
 priv fn symbol(mut v: ui.View<Msg>, key: str, name: str, size: f32, color: u32) {
     v.system_symbol(key, name, size + 5.0, size, 1, .Color { color: rgb(color) })

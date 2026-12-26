@@ -246,6 +246,7 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
     v.row_ix(r, ui.Box { h: .Fixed(ROW), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
         v.row("cell", ui.Box { h: .Fixed(ROW), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
             v.system_symbol("icon", icon_of(e.kind), 20.0, 14.0, 1, .Color { color: on_glow(if dim { FAINT } else if e.folder { RED } else if on { 0xd9cccd } else { 0x978e8f }, warm) })
+            let second = if warm > 0.0 { v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(on_glow(0xdcc6c9, warm)) }) } else if on { date_on } else { date }
             if s.renaming && is_edited(s, r) {
                 v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c))
             } else {
@@ -254,18 +255,17 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
                 let room = width - used
                 let font = ui.Font.sized(BODY, ui.FACE_REGULAR)
                 // Cut items go quiet, but can still be read.
-                let named_as = if dim { ink(mut v, if on { 0xdcc6c9 } else { FAINT }, BODY, ui.FACE_REGULAR) } else if on { name_on } else { name_st }
+                let named_as = if dim { v.style(ui.Style { font: ui.Font.sized(BODY, ui.FACE_REGULAR), color: .Some(on_glow(if on { 0xdcc6c9 } else { FAINT }, warm)) }) } else if on { name_on } else { name_st }
                 if e.found {
                     // A result says where it is, or shows the words that matched.
                     let name = fit(mut v, display_name(title), room * 0.6, font)
                     let named = v.measure_text(name, font) + 2.0
                     v.row("found", ui.Box { h: .Fixed(18.0), align: .Center, gap: 10.0 }) { mut v =>
                         v.text_box("name", name, .Fixed(named), .Fixed(17.0), named_as)
-                        v.text_box("where", fit(mut v, display_name(if e.note.is_empty() { folder_of(e.name) } else { e.note }), std.num.max(room - named - 12.0, 0.0), ui.Font.sized(DETAIL, ui.FACE_REGULAR)), .Fill, .Fixed(16.0), if on { date_on } else { ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR) })
+                        v.text_box("where", fit(mut v, display_name(if e.note.is_empty() { folder_of(e.name) } else { e.note }), std.num.max(room - named - 12.0, 0.0), ui.Font.sized(DETAIL, ui.FACE_REGULAR)), .Fill, .Fixed(16.0), if on { second } else { ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR) })
                     }
                 } else { v.text_box("name", fit(mut v, display_name(title), room, font), .Fill, .Fixed(17.0), named_as) }
             }
-            let second = if warm > 0.0 { v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(on_glow(0xdcc6c9, warm)) }) } else if on { date_on } else { date }
             if cols.date { v.text_box("date", date_text(e.modified, e.zone, s.today), .Fixed(DATE_W), .Fixed(16.0), second) }
             if cols.size {
                 v.text_box("size", if e.folder && e.bytes == UNKNOWN { if s.sizing { "…" } else { "—" } } else { size_text(e.bytes) }, .Fixed(SIZE_W), .Fixed(16.0), v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(on_glow(if on { 0xdcc6c9 } else { SOFT }, warm)), text_align: .Some(.Right) }))

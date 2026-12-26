@@ -164,6 +164,13 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             assert identity_of(target) != original
             continue
         }
+        if op == "vanish" {
+            // Another program deletes a fixture.
+            let target = "$start/${p[1]}"
+            assert paths.contains(target) && std.sys.Fs.resolve(target)? == target
+            std.sys.Fs.remove(target)?
+            continue
+        }
         if op == "dump" {
             assert !out.is_empty() && !p[1].contains("/")
             dump(scene, s, "$out/${p[1]}.json")?
@@ -175,6 +182,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             match p[1] {
                 "path" => assert s.path == target
                 "unselected" => assert s.picks == 0
+                "no-menu" => assert !s.menu
                 "selected" => assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == p[2]
                 "loading" => assert s.loading
                 "error" => assert s.toast_bad
@@ -232,7 +240,10 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
         if op == "menu" {
             // Input has no right button, so send what the list makes of one.
             let msg: Msg = .Press { x: std.num.parse_f32(p[1]) ?? 0.0, y: std.num.parse_f32(p[2]) ?? 0.0, wx: std.num.parse_f32(p[1]) ?? 0.0, wy: std.num.parse_f32(p[2]) ?? 0.0, row: if p.len() > 3 { std.num.parse_u64(p[3]) ?? UNKNOWN } else { UNKNOWN }, clicks: 1, toggle: false, range: false, menu: true }
-            change(mut s, move msg)
+            provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } {
+                let cmds = ui.Cmds.new<Msg>()
+                update(mut s, move msg, mut cmds, on)
+            }
             scene.invalidate()
             continue
         }
@@ -242,11 +253,26 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             held_x = r.x + r.w / 2.0
             held_y = r.y + r.h / 2.0
         }
+        if op == "item" {
+            // Clicks a row of the right-click menu, by what it says.
+            let title = line[5..]
+            let r = ui.Rect.zero()
+            for i in 0..scene.node_count() { if scene.slab.shown.alpha[i] > 0.5 && !hidden_at(scene, i) && words_at(scene, i) == title { r = scene.slab.shown.presented[i] } }
+            assert r.w > 0.0
+            held_x = r.x + r.w / 2.0
+            held_y = r.y + r.h / 2.0
+        }
         let settle = op == "settle"
         let frames = if settle { 240u64 } else if op == "frames" { std.num.parse_u64(p[1]) ?? 0 } else { 1 }
         assert frames > 0
         if !settle && op != "frames" {
-            scene.input_with(mut s, if op == "hold" { ui.Input.Down { x: held_x, y: held_y } } else if op == "let-go" { ui.Input.Up { x: held_x, y: held_y } } else { event(s, line, p) }, draw, |mut state, move msg, move cmds| {
+            scene.input_with(mut s, if op == "hold" || op == "item" { ui.Input.Down { x: held_x, y: held_y } } else if op == "let-go" { ui.Input.Up { x: held_x, y: held_y } } else { event(s, line, p) }, draw, |mut state, move msg, move cmds| {
+                provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { update(mut state, move msg, mut cmds, on) }
+                move cmds
+            })
+        }
+        if op == "item" {
+            scene.input_with(mut s, ui.Input.Up { x: held_x, y: held_y }, draw, |mut state, move msg, move cmds| {
                 provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } { update(mut state, move msg, mut cmds, on) }
                 move cmds
             })

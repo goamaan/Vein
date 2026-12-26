@@ -697,6 +697,10 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
                 if i < list.len() { update(mut s, list[i].msg.clone(), mut cmds, on); return }
             }
         }
+        .MenuPick { title, aim } => {
+            if menu_choice(mut s, title, aim) is .Some(next) { update(mut s, move next, mut cmds, on); return }
+            s.refocus = true
+        }
         other => {
             if other is .Finder || other is .Press { menu: true, .. } { read_clipboard(mut s) }
             change(mut s, move other)
@@ -715,6 +719,8 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     if s.lifting && !was_lifting && s.host != 0 { if !drag_files(s.host, s.lift) { s.lifting = false; s.lift = []; s.lift_ids = [] } }
     if s.save { s.save = false; s.outbox.push(.Save { text: std.json.encode(settings_of(s)) }) }
     if s.peek && s.picks != 1 { s.peek = false }
+    // A menu is never left open over something else.
+    if s.menu && s.menu_aim != target(s) { s.menu = false; s.refocus = true }
     inspect(mut s)
     // A late folder listing can start a rename under an open sheet.
     // Keep the request pending until the overlay gives the keyboard back.

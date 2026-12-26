@@ -563,8 +563,8 @@ priv fn toast(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn context_menu(s: State, mut v: ui.View<Msg>) {
-    if !s.menu { return }
+/// What the right-click menu offers for the selection, or for the open folder.
+priv fn menu_items(s: State) -> Vec<Choice> {
     let items: Vec<Choice> = []
     let any = s.picks > 0
     for c in commands(s) {
@@ -573,6 +573,12 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
         let folder = s.picks == 0 || (s.picks == 1 && s.items[s.rows[chosen(s)]].folder)
         if wanted || c.msg is .Tags || c.msg is .Details || c.msg is .Across(_) || (folder && (c.msg is .Pin || c.msg is .Unpin(_))) || c.title.starts_with("Paste ") || (any && s.picks > 1 && c.title.starts_with("Rename ")) { items.push(c.clone()) }
     }
+    items
+}
+
+priv fn context_menu(s: State, mut v: ui.View<Msg>) {
+    if !s.menu { return }
+    let items = menu_items(s)
     let vp = v.vp()
     let tall = items.len().to_f32() * 28.0 + 12.0
     let x = std.num.max(std.num.min(s.menu_x, vp.w - 232.0), 8.0)
@@ -590,8 +596,9 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
                 v.key(.Escape, ui.Mods {}, .Escape)
                 let hover = v.style(ui.Style { radius: 5.0, hover_bg: .Some(rgb(PICKED)) })
                 for i in 0..items.len() {
-                    v.row_ix(i, ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: hover }) { mut v =>
-                        v.on_click(items[i].msg.clone())
+                    // Known by name, so a press never ends on another item that has moved under the pointer.
+                    v.row(items[i].title, ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: hover }) { mut v =>
+                        v.on_click(.MenuPick { title: items[i].title.clone(), aim: s.menu_aim })
                         symbol(mut v, "icon", items[i].icon, 12.0, SOFT)
                         v.text_box("title", fit(mut v, items[i].title, 131.0, ui.Font.sized(BODY, ui.FACE_REGULAR)), .Fill, .Fixed(17.0), ink(mut v, INK, BODY, ui.FACE_REGULAR))
                         v.text("key", items[i].note, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))

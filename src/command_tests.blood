@@ -3,7 +3,7 @@ namespace vein
 /// Commands in ⌘K that mean the same whatever is selected or open.
 priv fn anywhere(msg: Msg) -> bool {
     msg is .TabNew || msg is .SearchMac || msg is .SearchDocs || msg is .Split || msg is .SwitchPane || msg is .Undo || msg is .Redo || msg is .Hidden || msg is .Rail || msg is .Details || msg is .View(_) || msg is .Sort(_)
-        || msg is .Duplicates || msg is .ShowDuplicates || msg is .RememberSearch || msg is .Recall(_) || msg is .Forget(_) || msg is .Query(_) || msg is .Preferences || msg is .Unpin(_) || msg is .Reorder { .. }
+        || msg is .Duplicates || msg is .ShowDuplicates || msg is .RememberSearch || msg is .Recall(_) || msg is .Forget(_) || msg is .Query(_) || msg is .Preferences
 }
 
 /// A selected file in a folder, in the Trash, or in one of two panes, with something copied before.
@@ -12,7 +12,28 @@ priv fn command_scene(place: str) -> State {
     if place == "the Trash" { s.path = trash_dir(s.home) }
     pick(mut s, 2, false, false)
     s.clip = ["/demo/one.txt"]
+    // This folder is in the sidebar, between two others.
+    if place == "a folder" { s.favorites = ["/demo/One", "/demo/Work", "/demo/Two"] }
     move s
+}
+
+/// Something else comes to be selected, or not, or another folder opens.
+priv fn swap(mut s: State, how: str) {
+    match how {
+        "another file" => pick(mut s, 3, false, false)
+        "one more file" => pick(mut s, 3, true, false)
+        "nothing" => clear_picks(mut s)
+        "another folder" => s.path = "/demo/Elsewhere"
+        "a new file by that name" => s.items[s.rows[2]].identity = "9:9"
+        "another name for that file" => s.items[s.rows[2]].name = "file 9.txt"
+        _ => {}
+    }
+}
+priv fn swaps() -> Vec<str> { ["the same", "another file", "one more file", "nothing", "another folder", "a new file by that name", "another name for that file"] }
+
+/// Nothing was started, opened or asked for.
+priv fn untouched(s: State, picks: u64) -> bool {
+    !s.finder && !s.menu && s.acting == 0 && !s.renaming && !s.many && !s.peek && s.picks == picks && s.clip == ["/demo/one.txt"] && s.doomed.is_empty() && s.tag_path.is_empty() && s.picker.files.is_empty()
 }
 
 test "a command typed in ⌘K does nothing once the selection or folder it was typed for has changed" {
@@ -27,7 +48,7 @@ test "a command typed in ⌘K does nothing once the selection or folder it was t
                 titles.push(c.title.clone())
             }
             for title in titles {
-                for how in ["the same", "another file", "one more file", "nothing", "another folder", "a new file by that name", "another name for that file"] {
+                for how in swaps() {
                     let on = new_lines()
                     defer release_lines(move on)
                     let s = command_scene(place)
@@ -35,15 +56,7 @@ test "a command typed in ⌘K does nothing once the selection or folder it was t
                     defer Darwin.give_up(s.meter)
                     let _ = run_update(mut s, .Finder, on)
                     let _ = run_update(mut s, .Ask(title.clone()), on)
-                    match how {
-                        "another file" => pick(mut s, 3, false, false)
-                        "one more file" => pick(mut s, 3, true, false)
-                        "nothing" => clear_picks(mut s)
-                        "another folder" => s.path = "/demo/Elsewhere"
-                        "a new file by that name" => s.items[s.rows[2]].identity = "9:9"
-                        "another name for that file" => s.items[s.rows[2]].name = "file 9.txt"
-                        _ => {}
-                    }
+                    swap(mut s, how)
                     let list = suggestions(s)
                     let at = for i in 0..list.len() { if list[i].title == title { break i } } else { UNKNOWN }
                     // Not offered any more.
@@ -54,12 +67,61 @@ test "a command typed in ⌘K does nothing once the selection or folder it was t
                     let _ = run_update(mut s, .AskPick(at), on)
                     let refused = s.toast == "The selection changed just then, so nothing was done."
                     if refused != (acts && how != "the same") { wrong.push("$title, $place, $how: ${s.toast}. ") }
-                    if refused && (s.finder || s.acting > 0 || s.renaming || s.many || s.peek || s.picks != picks || s.clip != ["/demo/one.txt"] || !s.doomed.is_empty() || !s.tag_path.is_empty() || !s.picker.files.is_empty()) { wrong.push("$title was done, $place, $how. ") }
+                    if refused && !untouched(s, picks) { wrong.push("$title was done, $place, $how. ") }
                 }
             }
         }
         assert wrong == ""
-        for title in ["Open", "Open With…", "Peek", "Quick Look", "Tags…", "Rename", "Duplicate", "Compress", "Copy", "Cut", "Paste 1 item", "Move to Trash", "Put Back", "Delete Forever…", "Empty Trash…", "New Folder", "Copy to Archive", "Move to Archive", "Copy Path", "Show in Finder", "Open in Terminal"] {
+        for title in ["Open", "Open With…", "Peek", "Quick Look", "Tags…", "Rename", "Duplicate", "Compress", "Copy", "Cut", "Paste 1 item", "Move to Trash", "Put Back", "Delete Forever…", "Empty Trash…", "New Folder", "Copy to Archive", "Move to Archive", "Copy Path", "Show in Finder", "Open in Terminal", "Remove from Sidebar", "Move Favorite Up", "Move Favorite Down"] {
+            if !seen.contains(title) { wrong.push("$title wasn’t tried. ") }
+        }
+        assert wrong == ""
+    }
+}
+
+test "a right-click menu closes once it is about something else, and a click already on its way does nothing" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let wrong = ""
+        let seen: Set<str> = Set.new()
+        for place in ["a folder", "the Trash", "two panes"] {
+            for row in [2u64, UNKNOWN] {
+                let press: Msg = .Press { x: 300.0, y: 100.0, wx: 300.0, wy: 100.0, row, clicks: 1, toggle: false, range: false, menu: true }
+                let titles: Vec<str> = []
+                let s = command_scene(place)
+                change(mut s, press.clone())
+                for c in menu_items(s) { titles.push(c.title.clone()) }
+                assert titles.len() > if place == "the Trash" { 3 } else { 5 }
+                for title in titles {
+                    for how in swaps() {
+                        let on = new_lines()
+                        defer release_lines(move on)
+                        let s = command_scene(place)
+                        s.meter = Darwin.blank(8, 8)
+                        defer Darwin.give_up(s.meter)
+                        let _ = run_update(mut s, press.clone(), on)
+                        s.toast = ""
+                        assert s.menu
+                        let click = Msg.MenuPick { title: title.clone(), aim: s.menu_aim }
+                        let before = target(s)
+                        swap(mut s, how)
+                        let moved = target(s) != before
+                        assert moved == !(how == "the same" || (row == UNKNOWN && (how == "nothing" || how.contains("name"))))
+                        let picks = s.picks
+                        let acts = for c in menu_items(s) { if c.title == title { break aimed(c.msg) } } else { true }
+                        // The next thing the window hears closes it, before it is drawn again.
+                        let _ = run_update(mut s, .Release, on)
+                        if s.menu == moved { wrong.push("The menu for $title, $place, $how: ${s.menu}. ") }
+                        let _ = run_update(mut s, click.clone(), on)
+                        let refused = s.toast == "The selection changed just then, so nothing was done."
+                        if refused != (acts && moved) { wrong.push("$title, $place, $how: ${s.toast}. ") }
+                        if refused && !untouched(s, picks) { wrong.push("$title was done, $place, $how. ") }
+                        if acts && moved { let _ = seen.insert(title.clone()) }
+                    }
+                }
+            }
+        }
+        assert wrong == ""
+        for title in ["Open", "Open With…", "Peek", "Tags…", "Rename", "Duplicate", "Copy", "Cut", "Paste 1 item", "Move to Trash", "Put Back", "Delete Forever…", "Empty Trash…", "New Folder", "Copy to Archive", "Move to Archive", "Copy Path", "Show in Finder", "Open in Terminal", "Remove from Sidebar"] {
             if !seen.contains(title) { wrong.push("$title wasn’t tried. ") }
         }
         assert wrong == ""
@@ -168,4 +230,28 @@ test "a selection by hand ends what a listing on its way was to select" {
         }
     }
     assert wrong == ""
+}
+
+test "a press on one menu item never ends on another that moved under the pointer" {
+    let s = command_scene("a folder")
+    reload(mut s)
+    change(mut s, .Press { x: 300.0, y: 100.0, wx: 300.0, wy: 100.0, row: 2, clicks: 1, toggle: false, range: false, menu: true })
+    let scene = drawn(s, 1120.0, 720.0)
+    let shell = ui.FakeShell {}
+    let card = ui.key("vein").child("menu").child("frame").child("card")
+    let .Some(paste) = scene.rect_of(card.child("Paste 1 item")) else { assert false; return }
+    let (x, y) = (paste.x + 20.0, paste.y + 14.0)
+    pane_input(mut s, mut scene, .Down { x, y })
+    // The refresh lands, and Tags… joins the menu above it.
+    s.loading = false
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let .Some(now) = scene.rect_of(card.child("Paste 1 item")) else { assert false; return }
+    assert now.y > paste.y
+    s.toast = ""
+    scene.input_with(mut s, .Up { x, y }, draw, |mut state, move msg, move cmds| {
+        if msg is .MenuPick { title, .. } { state.toast = title.clone() }
+        move cmds
+    })
+    assert s.toast.is_empty()
 }

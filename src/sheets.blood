@@ -57,7 +57,8 @@ priv fn clash_body(s: State, mut v: ui.View<Msg>) {
         clash_side(s, mut v, "here", if copy { "Copying in" } else { "Moving in" }, c.path, c.folders, c.bytes, c.modified, c.zone, apart && c.modified > c.there_modified, !c.folders && c.bytes != UNKNOWN && c.bytes > c.there_bytes)
     }
     v.text("note", if c.folders { "Merge combines them and overwrites nothing. If two files differ, both are kept.${if c.far || c.away { " Undo can’t reverse a Replace here." } else { "" }}" } else if c.mixed && !c.far && !c.away { "One is a folder and the other isn’t. Replace moves the old one to the Trash." } else if c.same { "These two files are exactly the same." } else if c.far { "Replace moves the old one to that disk’s Trash. This can’t be undone in Vein." } else if c.away { "Replace moves the old one to the Trash. Between disks only Put Back can return it." } else { "Replace moves the old one to the Trash. Undo brings it back." }, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
-    v.row("foot", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0 }) { mut v =>
+    // Each question has its own buttons. One pressed for this file lets go of nothing if the next is asked meanwhile.
+    v.row(foot_key(t), ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0 }) { mut v =>
         if left > 1 {
             v.row("all", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 7.0 }) { mut v =>
                 let box = v.style(ui.Style { radius: 4.0, bg: .Some(rgb(if s.clash_all { RED_FILL } else { 0x191617 })), border: .Some(rgb(if s.clash_all { RED } else { 0x4d4445 })), border_w: 1.0 })
@@ -76,6 +77,7 @@ priv fn clash_body(s: State, mut v: ui.View<Msg>) {
         button(mut v, "main", settle_label(main), true, true, .Settle(main.clone()))
     }
 }
+priv fn foot_key(t: Tangle) -> str { "foot ${t.number} ${t.plan.len()}" }
 priv fn settle_label(how: str) -> str { match how { "skip" => "Skip", "replace" => "Replace", "merge" => "Merge", _ => "Keep Both" } }
 
 /// The one thing Vein can't undo, so it always asks.

@@ -301,7 +301,8 @@ priv fn hear(mut s: State, move reply: Reply) {
             s.closing = false
             // Answers already given still stand, or two names could be asked about in turn forever.
             let plan: Vec<Ruling> = if op is .Transfer { plan, .. } { plan.clone() } else { [] }
-            s.tangles.push(Tangle { op: move op, list: move list, plan: move plan })
+            s.tangled += 1
+            s.tangles.push(Tangle { op: move op, list: move list, plan: move plan, number: s.tangled })
         }
         .Page { key, lines } => { if key == s.page_key { s.reading = false; s.page_lines = move lines } }
         .Grown { gen, twig } => {

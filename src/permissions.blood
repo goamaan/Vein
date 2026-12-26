@@ -26,6 +26,17 @@ priv fn inspect(mut s: State) {
         s.finder = false
         s.refocus = true
     }
+    // Dismissing Tags above can release a delayed rename. Restore its
+    // selection before Get Info reads it and before update requests focus.
+    if resume_rename(s) {
+        if !s.picked[s.rows[s.edit_row]] {
+            clear_picks(mut s)
+            set_pick(mut s, s.edit_row, true)
+            s.anchor = s.edit_row
+        }
+        s.cursor = s.edit_row
+        show_row(mut s, s.edit_row)
+    }
     if s.loading && s.again && s.details && s.picks == 1 {
         let selected = s.rows[chosen(s)]
         if s.inspection.id == s.items[selected].identity && s.inspection.path == full(s, selected) { return }

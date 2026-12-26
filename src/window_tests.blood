@@ -1250,3 +1250,25 @@ test "a delayed rename waits for every sheet and the tag picker to close" {
         }
     }
 }
+
+test "when refresh dismisses Tags the pending rename takes focus in the same update" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(1)
+        s.details = true
+        pick(mut s, 1, false, false)
+        change(mut s, .NewFolder)
+        show_tags(mut s)
+        hear(mut s, .Acted { out: Outcome { did: true, folder: "/demo/Work/New Folder", select: ["/demo/Work/New Folder"] } })
+        let items = made(s)
+        let _ = try items.pop()
+        answer_with(mut s, "/demo/Work", items, .None)
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut s, .Faded, mut cmds, on)
+        let focused = false
+        while cmds.pop() is .Some(effect) { if effect is .Focus { key } && key == rename_id(s) { focused = true } }
+        assert !s.finder && s.renaming && !s.edit_focus && focused
+        assert selected(s) == [s.edit_path.clone()] && s.inspection.path == s.edit_path
+    }
+}

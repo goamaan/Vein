@@ -567,6 +567,10 @@ priv fn overlay_open(s: State) -> bool {
     s.finder || s.preferences || s.many || !s.tangles.is_empty() || !s.doomed.is_empty()
 }
 
+priv fn resume_rename(s: State) -> bool {
+    s.renaming && s.edit_focus && !overlay_open(s) && is_edited(s, s.edit_row)
+}
+
 priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) needs { std.sys.Clock, Mac, Darwin, ui.WindowHost } {
     // Until the new picture arrives, only allow stepping, closing and housekeeping.
     if s.holding && !during_handoff(msg) { return }
@@ -662,21 +666,14 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     if s.lifting && !was_lifting && s.host != 0 { if !drag_files(s.host, s.lift) { s.lifting = false; s.lift = []; s.lift_ids = [] } }
     if s.save { s.save = false; s.outbox.push(.Save { text: std.json.encode(settings_of(s)) }) }
     if s.peek && s.picks != 1 { s.peek = false }
+    inspect(mut s)
     // A late folder listing can start a rename under an open sheet.
     // Keep the request pending until the overlay gives the keyboard back.
-    if s.renaming && s.edit_focus && !overlay_open(s) && is_edited(s, s.edit_row) {
-        if !s.picked[s.rows[s.edit_row]] {
-            clear_picks(mut s)
-            set_pick(mut s, s.edit_row, true)
-            s.anchor = s.edit_row
-        }
-        s.cursor = s.edit_row
-        show_row(mut s, s.edit_row)
+    if resume_rename(s) {
         cmds.focus(rename_id(s))
         s.edit_focus = false
         s.refocus = false
     }
-    inspect(mut s)
     want_pictures(mut s)
     gauge_set(s.meter, GAUGE_GROW, s.gen)
     if s.blooming { cmds.after(std.time.millis(1), .Bloomed) }

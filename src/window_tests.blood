@@ -1635,3 +1635,90 @@ test "the right-click menu is as wide as its longest title, and stays in the win
     let .Some(r) = drawn(s, 1120.0, 720.0).rect_of(card) else { assert false; return }
     assert r.w == 320.0 && r.x + r.w == 1112.0
 }
+
+test "what was clicked in Details while typing a name opens for the renamed file, or not at all" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for asked in [Msg.Tags, Msg.EditPermissions] { for then in ["nothing", "the pointer moves", "another file takes its place", "⌘F", "a drop", "⌘W", "the same name", "another file", "⌘K", "⌘K and Escape", "Peek", "a right-click", "another name", "its other hard link", "a copy under way", "the name is taken"] {
+            let on = new_lines()
+            defer release_lines(move on)
+            let s = sample(3)
+            s.meter = Darwin.blank(8, 8)
+            defer Darwin.give_up(s.meter)
+            pick(mut s, 1, false, false)
+            // The next row is the same file under another name.
+            if then == "its other hard link" { let same = s.items[s.rows[1]].identity.clone(); s.items[s.rows[2]].identity = move same }
+            let old = s.items[s.rows[1]].clone()
+            if then == "a copy under way" { change(mut s, .Duplicate) }
+            change(mut s, .Rename)
+            assert s.renaming
+            if then != "the same name" { s.edit.set("new.txt") }
+            let _ = run_update(mut s, asked.clone(), on)
+            assert !s.renaming
+            let opened = s.finder || editing_access(s)
+            if then == "the same name" { assert opened && s.acting == 0; continue }
+            assert !opened
+            if then == "a copy under way" { assert s.acting == 2 && s.toast.contains("another change") && s.next.is_none(); continue }
+            assert s.acting == 1
+            // The window closes once the name is saved, and nothing opens first.
+            if then == "⌘W" { let _ = run_update(mut s, .CloseWindow, on); assert s.closing && s.next.is_none(); continue }
+            let taken = then == "the name is taken"
+            // Left from an earlier click.
+            if taken { s.next_path = "/demo/Work/file 2.txt" }
+            let items = s.items.clone()
+            if !taken { for e in mut items { if e.name == old.name { e.name = "new.txt"; e.search = "new.txt"; if then == "another file takes its place" { e.identity = "1:999" } } } }
+            hear(mut s, .Acted { out: if taken { failed("“new.txt” already exists here.") } else { Outcome { did: true, select: ["/demo/Work/new.txt"] } } })
+            if then == "the pointer moves" { for m in [Msg.Hover(2), Msg.Over("/demo"), Msg.Outside, Msg.AskReady(1)] { let _ = run_update(mut s, m.clone(), on) } }
+            if then == "⌘F" { let _ = run_update(mut s, .Find, on) }
+            if then == "a drop" { s.lift = ["/demo/Else/x"]; s.lift_ids = ["1:90"]; let _ = run_update(mut s, .Drop { copy: false }, on); s.acting = 0 }
+            if then == "another file" { let _ = run_update(mut s, .Move { by: 1, extend: false }, on) }
+            if then == "⌘K" { let _ = run_update(mut s, .Finder, on) }
+            if then == "⌘K and Escape" { let _ = run_update(mut s, .Finder, on); let _ = run_update(mut s, .Escape, on); assert !s.finder }
+            if then == "its other hard link" { let _ = run_update(mut s, .Press { x: 10.0, y: 40.0, wx: 300.0, wy: 200.0, row: 2, clicks: 1, toggle: false, range: false, menu: false }, on) }
+            if then == "Peek" { let _ = run_update(mut s, .Peek, on) }
+            if then == "a right-click" { let _ = run_update(mut s, .Press { x: 10.0, y: 40.0, wx: 300.0, wy: 200.0, row: 1, clicks: 1, toggle: false, range: false, menu: true }, on); assert s.menu }
+            if then == "another name" { let _ = run_update(mut s, .Rename, on); assert s.renaming }
+            answer_with(mut s, "/demo/Work", items, .None)
+            let _ = run_update(mut s, .Poll, on)
+            let path = if asked is .Tags { s.tag_path.clone() } else { s.permissions.path.clone() }
+            assert "$then $path" == "$then ${if then == "nothing" || then == "the pointer moves" { "/demo/Work/new.txt" } else { "" }}"
+            assert s.next.is_none()
+        } }
+    }
+}
+
+test "what was clicked in Details while typing a search result's name opens for it once the search finds it again" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        for asked in [Msg.Tags, Msg.EditPermissions] { for again in ["Archive/report2.txt", "Archive/report3.txt"] {
+            let on = new_lines()
+            defer release_lines(move on)
+            let s = sample(1)
+            let items = s.items.clone()
+            change(mut s, .Query("report"))
+            hear(mut s, .Found { gen: s.seek, items: [found("Archive/report.txt")] })
+            hear(mut s, .Sought { gen: s.seek })
+            pick(mut s, 0, false, false)
+            change(mut s, .Rename)
+            s.edit.set("report2.txt")
+            let _ = run_update(mut s, asked.clone(), on)
+            let _ = run_update(mut s, .Poll, on)
+            hear(mut s, .Acted { out: Outcome { did: true, select: ["/demo/Work/Archive/report2.txt"] } })
+            answer_with(mut s, "/demo/Work", items, .None)
+            hear(mut s, .Found { gen: s.seek, items: [found("Archive/report1.txt")] })
+            let _ = run_update(mut s, .Poll, on)
+            assert s.next.is_some() && !s.finder && !editing_access(s)
+            let file = found(again)
+            file.identity = "1:Archive/report.txt"
+            hear(mut s, .Found { gen: s.seek, items: [move file] })
+            let _ = run_update(mut s, .Poll, on)
+            // Not only when the whole search ends, which can take long.
+            assert (s.finder || editing_access(s)) == (again == "Archive/report2.txt")
+            // Never for another file that happens to be selected.
+            if again != "Archive/report2.txt" { pick(mut s, 0, false, false) }
+            hear(mut s, .Sought { gen: s.seek })
+            let _ = run_update(mut s, .Poll, on)
+            let path = if asked is .Tags { s.tag_path.clone() } else { s.permissions.path.clone() }
+            assert path == if again == "Archive/report2.txt" { "/demo/Work/Archive/report2.txt" } else { "" }
+            assert s.next.is_none()
+        } }
+    }
+}

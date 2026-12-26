@@ -116,7 +116,7 @@ priv fn tag_matches(names: [str], lower: str) -> bool {
 }
 
 priv fn can_tag(s: State) -> bool {
-    if s.picks != 1 || s.loading || under_trash(s) { return false }
+    if s.picks != 1 || s.loading || picked_trash(s) { return false }
     let e = s.items[s.rows[chosen(s)]]
     e.kind != "Link" && !e.identity.is_empty() && !e.identity.ends_with(":empty")
 }

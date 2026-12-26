@@ -1,6 +1,8 @@
 # A click on a button takes the keyboard from the name being typed only for a moment, and typing goes on without
 # replacing the name.
 dir Folder
+dir Folder/Deep
+file Folder/Deep/report.txt 3
 file before.txt 1
 file other.txt 2
 settle
@@ -62,6 +64,49 @@ type Fresh
 key Enter
 settle
 expect selected Fresh
+# Edit… and Add Tag… save the name first, and open for the file under its new name.
+key 2 co
+settle
+key Home
+key Right
+key Right
+expect selected other.txt
+key F2
+settle
+type tagged
+item Add Tag…
+settle
+expect shows Tags for tagged.txt
+expect file tagged.txt 2
+key Esc
+settle
+expect selected tagged.txt
+key F2
+settle
+type locked
+item Edit…
+settle
+expect shows Permissions for “locked.txt”
+expect file locked.txt 2
+key Esc
+settle
+expect selected locked.txt
+# With the name as it was, they just open.
+key F2
+settle
+item Edit…
+settle
+expect shows Permissions for “locked.txt”
+key Esc
+settle
+# A name that is taken isn't saved, and nothing opens over the message.
+key F2
+settle
+type plain
+item Edit…
+settle
+expect error
+expect selected locked.txt
 # A window that changes size leaves the selection alone too.
 key 2 co
 settle
@@ -72,4 +117,17 @@ settle
 type Resized
 key Enter
 settle
-expect selected Resized
+expect selected Resized.txt
+# A search result opens under its new name too, once it is found again.
+key f c
+settle
+type report
+settle
+expect rows 1
+key F2
+settle
+type report2
+item Edit…
+settle
+expect file Folder/Deep/report2.txt 3
+expect shows Permissions for “report2.txt”

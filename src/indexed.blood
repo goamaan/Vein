@@ -11,6 +11,7 @@ priv struct Indexed {
     note: str = ""
     paths: Vec<str> = []
     duplicates: bool = false
+    invalidated: bool = false
     groups: Vec<str> = []
 }
 

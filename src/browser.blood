@@ -1543,7 +1543,7 @@ priv fn commands(s: State) -> Vec<Choice> {
     list.push(Choice { title: "View as Grid", note: "⌥⌘2", icon: "square.grid.2x2", msg: .View("Grid") })
     list.push(Choice { title: "View by Size", note: "⌥⌘3", icon: "square.split.2x2", msg: .View("Sizes") })
     list.push(Choice { title: "View as Veins", note: "⌥⌘4", icon: "point.3.connected.trianglepath.dotted", msg: .View("Veins") })
-    if !s.loading && !s.path.is_empty() && !in_trash(s) { list.push(Choice { title: "Find Duplicates", note: "", icon: "doc.on.doc", msg: .Duplicates }) }
+    if can_scan(s) { list.push(Choice { title: "Find Duplicates", note: "", icon: "doc.on.doc", msg: .Duplicates }) }
     if !s.previous_scan.paths.is_empty() {
         let folder = display_name(title_of(s, s.previous_scan.folder))
         list.push(Choice { title: "Show Duplicates in “$folder”", note: "Last scan", icon: "doc.on.doc", msg: .ShowDuplicates })

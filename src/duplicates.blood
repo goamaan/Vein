@@ -107,6 +107,9 @@ priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Chann
     if !scanning(jobs) { return Indexed {} }
     files.sort_by(|a, b| b.length.cmp(a.length))
     let remaining: u64 = 8_589_934_592
+    // A complete set can fill the last slot. Only report a result limit
+    // when it actually prevents another comparison or a complete pair.
+    let full = false
     let checks: u64 = 0
     let group: u64 = 0
     let first: u64 = 0
@@ -116,6 +119,9 @@ priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Chann
         let end = first + 1
         while end < files.len() && files[end].length == files[first].length { end += 1 }
         if end == first + 1 { first = end; continue }
+        // Every new size needs room for a pair. Avoid sampling files
+        // when even the first match would not fit.
+        if result.paths.len() + 2 > INDEX_LIMIT { limited = true; break }
         let bucket: Vec<Candidate> = []
         for i in first..end {
             if !scanning(jobs) { return Indexed {} }
@@ -136,7 +142,8 @@ priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Chann
                 if bucket[j].skip { continue }
                 if !scanning(jobs) { return Indexed {} }
                 checks += 1
-                if checks > 50_000 || remaining == 0 || result.paths.len() + (if added { 1 } else { 2 }) > INDEX_LIMIT { break }
+                if checks > 50_000 || remaining == 0 { break }
+                if result.paths.len() + (if added { 1 } else { 2 }) > INDEX_LIMIT { full = true; break }
                 let .Some(equal) = equal_data(bucket[i], bucket[j], mut remaining, jobs, mut meter, replies, serial) else { skipped += 1; continue }
                 if !equal { continue }
                 if !added {
@@ -149,9 +156,9 @@ priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Chann
                 result.groups.push("Set $group · ${size_text(bucket[j].length)}")
                 bucket[j].skip = true
             }
-            if checks > 50_000 || remaining == 0 || result.paths.len() + 1 >= INDEX_LIMIT { break }
+            if checks > 50_000 || remaining == 0 || full { break }
         }
-        if checks > 50_000 || remaining == 0 || result.paths.len() + 1 >= INDEX_LIMIT { limited = true; break }
+        if checks > 50_000 || remaining == 0 || full { limited = true; break }
         first = end
     }
     result.note = if limited { "Stopped at the limit. There may be more." }
@@ -170,8 +177,12 @@ priv fn show_duplicates(mut s: State) {
     s.indexed.serial = serial
 }
 
+priv fn can_scan(s: State) -> bool {
+    !s.loading && s.unread is .None && !s.path.is_empty() && !in_trash(s)
+}
+
 priv fn start_duplicates(mut s: State) {
-    if s.loading || s.path.is_empty() || in_trash(s) { return }
+    if !can_scan(s) { return }
     start_indexed(mut s, true)
     s.indexed.duplicates = true
     s.indexed.waiting = true

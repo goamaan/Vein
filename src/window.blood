@@ -143,14 +143,15 @@ priv fn toolbar(s: State, mut v: ui.View<Msg>, width: f32, rail: bool) {
     // The window buttons sit over this row when the sidebar is hidden.
     let inset: f32 = if rail { 12.0 } else { 84.0 }
     // They take room from everything else, and so does the button that brings the sidebar back.
-    let free = if rail { width } else { width - 102.0 }
+    let show_rail = !rail && v.vp().w >= (if split(s) { 700.0 } else { 640.0 })
+    let free = width - (if rail { 0.0 } else if show_rail { 102.0 } else { 72.0 }) - 30.0
     let search: f32 = if free > 620.0 { 220.0 } else if free >= 560.0 { 150.0 } else { 120.0 }
     v.row("tools", ui.Box { h: .Fixed(TOP), align: .Center, gap: 2.0, pad: ui.Insets { left: inset, right: 12.0 } }) { mut v =>
-        if !rail { tool(mut v, "Show Sidebar", "sidebar.left", v.vp().w >= 640.0, .Rail) }
+        if show_rail { tool(mut v, "Show Sidebar", "sidebar.left", true, .Rail) }
         tool(mut v, "Back", "chevron.left", !s.back.is_empty(), .Back)
         tool(mut v, "Forward", "chevron.right", !s.forward.is_empty(), .Forward)
         v.spacer("a", .Fixed(6.0), .Fixed(1.0))
-        let roomy = free > 600.0
+        let roomy = free > 600.0 && !split(s)
         crumbs(s, mut v, free - 12.0 - search - 12.0 - 28.0 * 4.0 - 40.0 - (if roomy { 134.0 } else { 0.0 }))
         v.space()
         if roomy {
@@ -162,8 +163,9 @@ priv fn toolbar(s: State, mut v: ui.View<Msg>, width: f32, rail: bool) {
             }
             v.spacer("c", .Fixed(6.0), .Fixed(1.0))
         }
+        split_button(s, mut v)
         tool(mut v, "New Folder", "folder.badge.plus", true, .NewFolder)
-        tool(mut v, if s.details { "Hide Details" } else { "Show Details" }, "sidebar.right", true, .Details)
+        if !split(s) || width >= 745.0 { tool(mut v, if s.details { "Hide Details" } else { "Show Details" }, "sidebar.right", true, .Details) }
         v.spacer("b", .Fixed(6.0), .Fixed(1.0))
         let empty = s.query.is_empty()
         let box = v.style(ui.Style { bg: .Some(rgb(0x201c1d)), border: .Some(rgb(if empty { LINE } else { 0x6d2632 })), border_w: 1.0, radius: 7.0 })
@@ -316,6 +318,10 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
         .Text { text } => if s.renaming { .Pass } else { .Send(.Type { text: text.clone(), at: e.time_ns }) }
         .Key { key, repeat } => {
             if s.renaming { return .Pass }
+            if split(s) && !m.cmd && !m.ctrl && !m.opt && !m.shift && !s.peek {
+                if key is .Tab { return if repeat { .Take } else { .Send(.SwitchPane) } }
+                if key is .F { n } && (n == 5 || n == 6) { return if repeat { .Take } else { .Send(.Across(n == 5)) } }
+            }
             let step = std.num.max((h / line_h(s.view)).to_i64() - 1, 1) * across
             let plain = !m.cmd && !m.ctrl && !m.opt
             if m.opt && !m.cmd && !m.ctrl && key is .Space { return .Send(.Preview) }
@@ -360,6 +366,7 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
 
 priv fn table(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
     let cols = columns(width)
+    if split(s) { pane_header(s, mut v, width, true) }
     if s.view != "List" {
         v.row("headings", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 16.0, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
             if s.view == "Sizes" { v.text("about", "Largest first. Double-click a folder to look inside.", ink(mut v, FAINT, CAPTION, ui.FACE_MEDIUM)) }
@@ -458,12 +465,12 @@ priv fn unreadable(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
     let name = display_name(title_of(s, s.path))
     let private = s.unread is .Private
     let gone = s.unread is .Gone
-    let why = match s.unread {
+    let why = if private && width < 330.0 { "Allow Vein in Privacy & Security, then try again." } else { match s.unread {
         .Private => if asked_for(s) { "macOS hasn’t given Vein access. Allow it under Files & Folders in Privacy & Security, then try again. macOS may ask you to reopen Vein." } else { "macOS protects this folder. Give Vein Full Disk Access in Privacy & Security, then try again. macOS may ask you to reopen Vein." }
         .Denied => "Your account doesn’t have permission to see what’s inside."
         .Gone => "It may have been moved, renamed or deleted, or its disk disconnected."
         _ => "The disk or server didn’t respond properly. Check that it’s connected, then try again."
-    }
+    } }
     v.col("unread", ui.Box { h: .Fill, gap: 6.0, align: .Center, justify: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
         // In a short window the words and buttons matter more.
         if page > 240.0 {
@@ -480,7 +487,7 @@ priv fn unreadable(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
         v.spacer("gap-2", .Fixed(1.0), .Fixed(8.0))
         v.row("ways", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
             button(mut v, "again", "Try Again", !private, !s.loading, .Refresh)
-            if private { button(mut v, "allow", "Open Privacy & Security", true, true, .Privacy) }
+            if private { button(mut v, "allow", if width < 330.0 { "Allow…" } else { "Open Privacy & Security" }, true, true, .Privacy) }
         }
     }
 }
@@ -507,6 +514,8 @@ priv fn floating(mut v: ui.View<Msg>) -> ui.StyleId {
     })
 }
 
+priv fn unread_status(why: Unread) -> str { if why is .Gone { "Not found" } else { "Can’t be opened" } }
+
 priv fn status(s: State, mut v: ui.View<Msg>) {
     rule(mut v, "above-status")
     v.row("status", ui.Box { h: .Fixed(FOOT), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
@@ -515,7 +524,7 @@ priv fn status(s: State, mut v: ui.View<Msg>) {
         let known = true
         for i in s.rows { if s.picks == 0 || s.picked[i] { if s.items[i].bytes == UNKNOWN { known = false } else { bytes += s.items[i].bytes } } }
         let size = if known || !s.items.is_empty() && bytes > 0 { ", ${size_text(bytes)}${if known { "" } else { " in files" }}" } else { "" }
-        let text = if s.path.is_empty() { "" } else if !(s.unread is .None) { if s.unread is .Gone { "Not found" } else { "Can’t be opened" } }
+        let text = if s.path.is_empty() { "" } else if !(s.unread is .None) { unread_status(s.unread) }
             else if s.picks > 0 { "${grouped(s.picks)} of ${grouped(total)} selected$size" }
             else if !s.query.is_empty() { "${grouped(total)} ${if total == 1 { "match" } else { "matches" }}" }
             else { "${grouped(total)} ${if total == 1 { "item" } else { "items" }}$size" }
@@ -550,7 +559,7 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
         let wanted = if any { has_ext(["Open", "Open With…", "Peek", "Put Back", "Delete Forever…", "Rename", "Duplicate", "Copy", "Cut", "Copy Path", "Show in Finder", "Open in Terminal", "Move to Trash"], c.title) }
             else { has_ext(["New Folder", "Empty Trash…", "Copy Path", "Show in Finder", "Open in Terminal", "Show Hidden Files", "Hide Hidden Files"], c.title) }
         let folder = s.picks == 0 || (s.picks == 1 && s.items[s.rows[chosen(s)]].folder)
-        if wanted || c.msg is .Details || (folder && (c.msg is .Pin || c.msg is .Unpin(_))) || c.title.starts_with("Paste ") || (any && s.picks > 1 && c.title.starts_with("Rename ")) { items.push(c.clone()) }
+        if wanted || c.msg is .Details || c.msg is .Across(_) || (folder && (c.msg is .Pin || c.msg is .Unpin(_))) || c.title.starts_with("Paste ") || (any && s.picks > 1 && c.title.starts_with("Rename ")) { items.push(c.clone()) }
     }
     let vp = v.vp()
     let tall = items.len().to_f32() * 28.0 + 12.0
@@ -572,7 +581,7 @@ priv fn context_menu(s: State, mut v: ui.View<Msg>) {
                     v.row_ix(i, ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: hover }) { mut v =>
                         v.on_click(items[i].msg.clone())
                         symbol(mut v, "icon", items[i].icon, 12.0, SOFT)
-                        v.text_box("title", items[i].title, .Fill, .Fixed(17.0), ink(mut v, INK, BODY, ui.FACE_REGULAR))
+                        v.text_box("title", fit(mut v, items[i].title, 131.0, ui.Font.sized(BODY, ui.FACE_REGULAR)), .Fill, .Fixed(17.0), ink(mut v, INK, BODY, ui.FACE_REGULAR))
                         v.text("key", items[i].note, ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
                     }
                 }
@@ -672,7 +681,8 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
         v.key(.Enter, none, .Open)
     }
     v.key(.F { n: 2 }, none, .Rename)
-    v.key(.F { n: 5 }, none, .Refresh)
+    if !split(s) { v.key(.F { n: 5 }, none, .Refresh) }
+    v.key(.Char('\\'), cmd, .Split)
     v.key(.Char('f'), cmd, .Find)
     v.key(.Char('l'), cmd, .Finder)
     v.key(.Char('g'), more, .Finder)
@@ -701,12 +711,13 @@ priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
 
 priv fn draw(s: State, mut v: ui.View<Msg>) {
     let wide = v.width()
-    let rail = s.rail && wide >= 640.0
+    let dual = split(s)
+    let rail = s.rail && wide >= (if dual { 700.0 } else { 640.0 })
     let whole = if rail { wide - RAIL - 1.0 } else { wide }
-    // Details has nothing to say about a folder that can't be shown, so the way to fix it gets the room.
-    let side = s.details && (s.unread is .None || whole - INFO - 1.0 >= 320.0)
-    let width = if side { whole - INFO - 1.0 } else { whole }
-    let page = std.num.max(v.height() - TOP - 2.0 - HEAD - FOOT - 1.0 - (if s.tabs.len() > 1 { STRIP } else { 0.0 }) - (if in_trash(s) { TRASH_H } else { 0.0 }), 0.0)
+    let side = s.details && (if dual { whole >= 745.0 && s.unread is .None } else { s.unread is .None || whole - INFO - 1.0 >= 320.0 })
+    let available = if side { whole - INFO - 1.0 } else { whole }
+    let width = if dual { (available - 1.0) / 2.0 } else { available }
+    let page = std.num.max(v.height() - TOP - 2.0 - HEAD - FOOT - 1.0 - (if dual { HEAD } else { 0.0 }) - (if s.tabs.len() > 1 { STRIP } else { 0.0 }) - (if in_trash(s) { TRASH_H } else { 0.0 }), 0.0)
     let foot = v.height() - FOOT - 1.0 - page
     v.stack("vein", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(CANVAS)) }) }) { mut v =>
         shortcuts(s, mut v)
@@ -718,13 +729,15 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 vein_line(s, mut v, whole)
                 trash_strip(s, mut v, whole)
                 v.row("body", ui.Box { h: .Fill }) { mut v =>
+                    if dual && s.right { inactive(s, mut v, width, page); divider(mut v) }
                     v.col("main", ui.Box { w: .Fixed(width), h: .Fill }) { mut v => table(s, mut v, width, page) }
+                    if dual && !s.right { divider(mut v); inactive(s, mut v, width, page) }
                     if side { details(s, mut v) }
                 }
-                status(s, mut v)
+                if dual { split_footer(s, mut v, whole) } else { status(s, mut v) }
             }
         }
-        peek(s, mut v, if rail { RAIL + 1.0 } else { 0.0 }, foot)
+        peek(s, mut v, (if rail { RAIL + 1.0 } else { 0.0 }) + (if dual && s.right { width + 1.0 } else { 0.0 }), foot)
         toast(s, mut v)
         progress(s, mut v)
         opening(s, mut v)

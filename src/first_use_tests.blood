@@ -514,7 +514,7 @@ test "every toolbar control stays inside the window" {
         let tools = browser_id().child("tools")
         let seen: u64 = 0
         let last: f32 = 0.0
-        for key in ["Show Sidebar", "Back", "Forward", "crumbs", "views", "New Folder", "Show Details", "search"] {
+        for key in ["Show Sidebar", "Back", "Forward", "crumbs", "views", "Split View", "New Folder", "Show Details", "search"] {
             if scene.rect_of(tools.child(key)) is .Some(r) {
                 assert r.x >= last && r.x + r.w <= w - 11.0 && r.w > 0.0
                 last = r.x + r.w

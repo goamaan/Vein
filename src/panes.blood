@@ -1,0 +1,240 @@
+namespace vein
+
+/// The inactive folder. Switching exchanges owned buffers, even for a huge
+/// selection. The clipboard, image cache, operation queue and undo stay put.
+priv struct Pane {
+    path: str = ""
+    directory: str = ""
+    items: Vec<Entry> = []
+    rows: Vec<u64> = []
+    picked: Vec<bool> = []
+    picks: u64 = 0
+    cursor: u64 = 0
+    anchor: u64 = 0
+    top: f32 = 0.0
+    query: str = ""
+    sort: str = "Name"
+    down: bool = false
+    stamp: i64 = 0
+    back: Vec<Spot> = []
+    forward: Vec<Spot> = []
+    tabs: Vec<Tab> = []
+    tab: u64 = 0
+    shown: u64 = 0
+    unread: Unread = .None
+    still: bool = false
+    adopted: u64 = 0
+    locked: bool = false
+    loading: bool = false
+    failed: bool = false
+    slow: bool = false
+}
+
+priv fn split(s: State) -> bool { !s.other.path.is_empty() }
+
+priv fn exchange(mut s: State, mut other: Pane) {
+    std.mem.swap(mut s.path, mut other.path)
+    std.mem.swap(mut s.directory, mut other.directory)
+    std.mem.swap(mut s.items, mut other.items)
+    std.mem.swap(mut s.rows, mut other.rows)
+    std.mem.swap(mut s.picked, mut other.picked)
+    std.mem.swap(mut s.picks, mut other.picks)
+    std.mem.swap(mut s.cursor, mut other.cursor)
+    std.mem.swap(mut s.anchor, mut other.anchor)
+    std.mem.swap(mut s.top, mut other.top)
+    std.mem.swap(mut s.query, mut other.query)
+    std.mem.swap(mut s.sort, mut other.sort)
+    std.mem.swap(mut s.down, mut other.down)
+    std.mem.swap(mut s.stamp, mut other.stamp)
+    std.mem.swap(mut s.back, mut other.back)
+    std.mem.swap(mut s.forward, mut other.forward)
+    std.mem.swap(mut s.tabs, mut other.tabs)
+    std.mem.swap(mut s.tab, mut other.tab)
+    std.mem.swap(mut s.shown, mut other.shown)
+    std.mem.swap(mut s.unread, mut other.unread)
+    std.mem.swap(mut s.still, mut other.still)
+    std.mem.swap(mut s.locked, mut other.locked)
+}
+
+priv fn refresh_other(mut s: State) {
+    if !split(s) { return }
+    s.other_gen += 1
+    s.other.loading = true
+    s.other.slow = false
+    s.other.adopted = for w in s.waiting { if w.path == s.other.path { break w.gen } } else { 0 }
+    if s.other.adopted != 0 { return }
+    s.waiting.push(Waiting { gen: s.other_gen, path: s.other.path.clone(), hidden: s.hidden, sort: s.other.sort.clone(), down: s.other.down })
+    s.outbox.push(.List { path: s.other.path.clone(), gen: s.other_gen, hidden: s.hidden, sort: s.other.sort.clone(), down: s.other.down, other: true })
+}
+
+priv fn resume_other(mut s: State, gen: u64) {
+    if s.other.loading && s.other.adopted != 0 && s.other.adopted == gen { refresh_other(mut s) }
+}
+
+/// A first visit or retry has no usable listing. A background refresh does.
+priv fn opening_other(s: State) -> bool { s.other.loading && s.other.directory.is_empty() }
+
+priv fn cancel_other(mut s: State) {
+    if !opening_other(s) { return }
+    if s.other.tabs.is_empty() && !s.other.failed { toggle_split(mut s); return }
+    s.other_gen += 1
+    s.other.loading = false
+    s.other.slow = false
+    s.other.adopted = 0
+    s.refocus = true
+}
+
+priv fn toggle_split(mut s: State) {
+    if s.peek || s.lifting || s.dropping { return }
+    commit_edit(mut s)
+    s.refocus = true
+    if split(s) {
+        s.other = Pane {}
+        s.other_gen += 1
+        s.right = false
+        s.page += HEAD
+        s.view = s.previous_view.clone()
+        if s.view == "Veins" && !s.loading && s.growing == 0 { count_folders(mut s) }
+        if s.picks > 0 { show_row(mut s, s.cursor) }
+        return
+    }
+    if s.path.is_empty() || s.loading { say(mut s, "Wait for this folder to open.", false, false); return }
+    s.page = std.num.max(s.page - HEAD, 0.0)
+    s.previous_view = s.view.clone()
+    s.view = "List"
+    if s.picks > 0 { show_row(mut s, s.cursor) }
+    let path = favorite_target(s)
+    s.other = Pane { path, sort: s.sort.clone(), down: s.down }
+    refresh_other(mut s)
+}
+
+priv fn other_arrived(mut s: State, path: str, directory: str, move items: Vec<Entry>, stamp: i64, locked: bool, ok: bool) {
+    s.other.loading = false
+    s.other.slow = false
+    let retrying = s.other.failed
+    s.other.failed = !ok || directory.is_empty() || path != s.other.path
+    if s.other.failed {
+        // Failure invalidates the rows but keeps the location, tabs and
+        // history available for Tab, Back and another navigation.
+        s.other.directory = ""
+        s.other.items = []
+        s.other.rows = []
+        s.other.picked = []
+        s.other.cursor = 0
+        s.other.anchor = 0
+        s.other.picks = 0
+        s.other.top = 0.0
+        s.other.stamp = stamp
+        s.other.locked = false
+        s.other.still = retrying
+        if s.other.tabs.is_empty() { s.other.tabs.push(Tab { here: Spot { path: s.other.path.clone() } }) }
+        return
+    }
+    s.other.still = false
+    let temp = State { home: s.home.clone(), page: s.page }
+    exchange(mut temp, mut s.other)
+    // Never implicitly select a replacement that took a parked file’s name.
+    let previous: Map<str, str> = Map.new()
+    for i in temp.rows { if temp.picked[i] { previous.insert(temp.items[i].name.clone(), temp.items[i].identity.clone()) } }
+    let names: Vec<str> = []
+    if previous.len() > 0 {
+        for e in items { if previous.lookup(e.name) is .Some(id) && !id.is_empty() && id == e.identity { names.push(e.name.clone()) } }
+    }
+    let top = temp.top
+    if temp.tabs.is_empty() { temp.tabs.push(Tab { here: Spot { path: path.clone() } }) }
+    temp.path = path.clone()
+    temp.directory = directory.clone()
+    temp.stamp = stamp
+    temp.locked = locked
+    temp.items = move items
+    choose_names(mut temp, names)
+    scroll(mut temp, top)
+    exchange(mut temp, mut s.other)
+}
+
+priv fn switch_pane(mut s: State) -> bool {
+    if !split(s) || s.peek || s.lifting || s.dropping || s.band { return false }
+    commit_edit(mut s)
+    // Tab must take effect immediately during background refresh. Otherwise
+    // the following keystroke could act on the side the user just left.
+    if (s.loading && !s.again) || opening_other(s) {
+        let cancellable = opening_other(s) || (s.slow && leaving(s))
+        say(mut s, if cancellable { "Waiting for the folder to open. Press Esc to cancel." } else { "Waiting for the folder to open…" }, false, false)
+        return false
+    }
+    let refresh_left = s.loading
+    let refresh_right = s.other.loading
+    s.loading = false
+    s.adopted = 0
+    s.slow = false
+    s.retry = false
+    s.again = false
+    s.other.loading = false
+    s.other.slow = false
+    let other = std.mem.replace(mut s.other, Pane {})
+    exchange(mut s, mut other)
+    s.other = move other
+    s.other.failed = s.other.directory.is_empty()
+    s.right = !s.right
+    s.gen += 1
+    s.other_gen += 1
+    s.seek += 1
+    s.going = spot(s)
+    s.want = []
+    s.wish = Set.new()
+    s.keep_top = false
+    s.eager = false
+    s.stale = s.unread is .None && std.text.lower(s.query.trim()).len() > 1
+    s.hover = UNKNOWN
+    s.held = false
+    s.narrow = false
+    s.typed = ""
+    s.fresh = Set.new()
+    s.lit = false
+    s.touched = true
+    s.refocus = true
+    s.sizing = false
+    s.growing = 0
+    s.twigs = Map.new()
+    s.twig = ""
+    s.took = 0
+    s.naming = ""
+    s.dive = Spotlight {}
+    s.blooming = false
+    if refresh_left { refresh_other(mut s) }
+    if refresh_right { reload(mut s); s.refocus = true }
+    else {
+        s.outbox.push(.Size { gen: s.gen, dir: "", names: [] })
+        look_deeper(mut s)
+        count_folders(mut s)
+    }
+    true
+}
+
+priv fn can_send_across(s: State) -> bool {
+    split(s) && s.picks > 0 && !s.loading && !s.other.loading && !s.other.failed &&
+        !s.directory.is_empty() && !s.other.directory.is_empty() && s.path != s.other.path && s.directory != s.other.directory &&
+        !in_trash(s) && s.other.path != trash_dir(s.home) && !s.peek && !s.renaming &&
+        !s.lifting && !s.dropping && !s.stale && s.acting == 0
+}
+
+priv fn send_across(mut s: State, copy: bool) {
+    if !split(s) || s.finder || s.many || s.menu || !s.doomed.is_empty() || !s.tangles.is_empty() { return }
+    if !can_send_across(s) {
+        let help = if s.other.failed || s.other.loading || s.loading { "Wait for both folders to open." }
+            else if in_trash(s) || s.other.path == trash_dir(s.home) { "Use Move to Trash or Put Back." }
+            else if s.path == s.other.path || s.directory == s.other.directory { "Open a different folder in the other pane." }
+            else if s.picks == 0 { "Select files to transfer." } else { "Finish the current action first." }
+        say(mut s, help, false, false)
+        return
+    }
+    let paths = selected(s)
+    for path in paths {
+        if path == s.other.path || s.other.path.starts_with("$path/") || folder_of(path) == s.other.path {
+            say(mut s, "Choose a different destination folder.", true, false)
+            return
+        }
+    }
+    let op = Op.Transfer { paths, ids: selected_ids(s), dir: s.other.path.clone(), destination: s.other.directory.clone(), copy, cut: false, ask: true, plan: [] }
+    act(mut s, move op)
+}

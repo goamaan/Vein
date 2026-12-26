@@ -1,0 +1,45 @@
+dir Archive
+file alpha.txt hello
+settle
+key Down
+expect selected Archive
+key \ c
+settle
+key Down
+expect selected alpha.txt
+key F5
+settle
+expect file Archive/alpha.txt hello
+expect file alpha.txt hello
+expect selected alpha.txt
+key F5
+settle
+expect clash
+button both
+settle
+expect file Archive/alpha%202.txt hello
+key z c
+settle
+expect absent Archive/alpha%202.txt
+expect file Archive/alpha.txt hello
+key Tab
+expect path Archive
+expect rows 1
+key z c
+settle
+expect absent Archive/alpha.txt
+expect rows 0
+key Tab
+expect path .
+expect selected alpha.txt
+key F6
+settle
+expect file Archive/alpha.txt hello
+expect absent alpha.txt
+key z c
+settle
+expect absent Archive/alpha.txt
+expect file alpha.txt hello
+key \ c
+settle
+expect rows 2

@@ -1,0 +1,25 @@
+# A refused active folder remains navigable after a round trip via Tab.
+dir Shut
+dir Workbench
+file Workbench/original.txt data
+settle
+key End
+key \ c
+settle
+key Home
+refuse Shut
+key Enter
+settle
+expect refused
+key Tab
+settle
+expect path Workbench
+expect other-refused
+key Tab
+settle
+expect path Shut
+expect refused
+key [ c
+settle
+expect path .
+expect rows 2

@@ -17,7 +17,7 @@ priv struct Pic { image: u32, w: f32, h: f32 }
 priv struct Tile { row: u64, x: f32, y: f32, w: f32, h: f32 }
 
 priv enum Job {
-    List { path: str, gen: u64, hidden: bool, sort: str, down: bool }
+    List { path: str, gen: u64, hidden: bool, sort: str, down: bool, other: bool = false }
     Size { gen: u64, dir: str, names: Vec<str> }
     Act { op: Op }
     Inspect { serial: u64, path: str, id: str }
@@ -26,7 +26,7 @@ priv enum Job {
     Eject { path: str }
     CopyText { text: str }
     Seek { gen: u64, dir: str, q: str, hidden: bool }
-    Check { path: str }
+    Check { path: str, other: str = "" }
     Thumb { key: str, path: str, side: u64 }
     Save { text: str }
     /// Follows one folder down for the Veins view.
@@ -49,8 +49,8 @@ priv enum Reply {
     Tangled { op: Op, list: Vec<Clash> }
     Grown { gen: u64, twig: Twig }
     Page { key: str, lines: Vec<str> }
-    Listed { gen: u64, path: str, items: Vec<Entry>, ok: bool, stamp: i64, locked: bool, took: u64, why: Unread = .None }
-    Checked { path: str, stamp: i64, places: Vec<Place> }
+    Listed { gen: u64, path: str, items: Vec<Entry>, ok: bool, stamp: i64, locked: bool, took: u64, directory: str = "", other: bool = false, why: Unread = .None }
+    Checked { path: str, stamp: i64, places: Vec<Place>, other: str = "", other_stamp: i64 = 0 }
     Sized { gen: u64, name: str, bytes: u64 }
     Counted { gen: u64 }
     Acted { out: Outcome }
@@ -64,6 +64,12 @@ priv enum Reply {
 
 priv struct State {
     home: str
+    directory: str = ""
+    other: Pane = Pane {}
+    // Disjoint generations let either side adopt a read from the other.
+    other_gen: u64 = 0x4000_0000_0000_0000
+    right: bool = false
+    previous_view: str = "List"
     places: Vec<Place> = []
     tabs: Vec<Tab> = []
     tab: u64 = 0
@@ -215,6 +221,7 @@ priv struct State {
     meter: u64 = 0
     doing: str = ""
     began: u64 = 0
+    flow_now: u64 = 0
     flow: Flow = Flow {}
     tangles: Vec<Tangle> = []
     clash_all: bool = false
@@ -262,6 +269,7 @@ priv struct State {
 }
 
 priv enum Msg {
+    Split, CancelOther, RetryOther, OtherPrivacy, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
     Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
@@ -555,7 +563,7 @@ priv fn look_deeper(mut s: State) {
 priv fn add_found(mut s: State, move items: Vec<Entry>) {
     if s.stale { drop_stale(mut s) }
     for e in items {
-        let again = s.wish.contains(e.name)
+        let again = s.wish.len() > 0 && !e.identity.is_empty() && s.wish.contains("${e.identity}/${e.name}")
         s.rows.push(s.items.len())
         s.picked.push(again)
         if again { s.picks += 1; if s.picks == 1 { s.cursor = s.rows.len() - 1; s.anchor = s.cursor } }
@@ -570,7 +578,7 @@ priv fn add_found(mut s: State, move items: Vec<Entry>) {
 priv fn drop_stale(mut s: State) {
     let top = s.top
     let kept: Set<str> = Set.new()
-    for i in 0..s.items.len() { if s.picked[i] && s.items[i].found { let _ = kept.insert(s.items[i].name.clone()) } }
+    for i in 0..s.items.len() { if s.picked[i] && s.items[i].found { let _ = kept.insert("${s.items[i].identity}/${s.items[i].name}") } }
     drop_found(mut s)
     s.wish = move kept
     s.want_top = top
@@ -753,8 +761,17 @@ priv fn arrive(mut s: State, path: str, move items: Vec<Entry>, stamp: i64) {
     }
     // Whatever was clicked while the list was being read wins over what was selected before.
     if same && s.again && s.touched { s.want = picked_names(s); s.naming = "" }
+    if split(s) && same && s.again && s.picks > 0 {
+        let selected_before: Map<str, str> = Map.new()
+        for i in s.rows { if s.picked[i] { selected_before.insert(s.items[i].name.clone(), s.items[i].identity.clone()) } }
+        let replaced: Set<str> = Set.new()
+        for e in items {
+            if selected_before.lookup(e.name) is .Some(id) && (id.is_empty() || e.identity != id) { let _ = replaced.insert(e.name.clone()) }
+        }
+        if replaced.len() > 0 { s.want.retain(|name| !replaced.contains(name)) }
+    }
     s.again = false
-    let searching = same && !s.query.is_empty()
+    let searching = same && std.text.lower(s.query.trim()).len() > 1
     if searching { for e in s.items { if e.found { items.push(e.clone()) } } }
     s.path = path.clone()
     s.going.path = path.clone()
@@ -884,7 +901,7 @@ priv fn settle(mut s: State, how: str) {
     }
     if !rest.is_empty() { t.list = move rest; s.tangles[0] = move t; return }
     let _ = try s.tangles.remove(0)
-    if t.op is .Transfer { paths, ids, dir, copy, cut, .. } { act(mut s, .Transfer { paths: paths.clone(), ids: ids.clone(), dir: dir.clone(), copy, cut, ask: true, plan: t.plan.clone() }) }
+    if t.op is .Transfer { paths, ids, dir, copy, cut, destination, .. } { act(mut s, .Transfer { destination: destination.clone(), paths: paths.clone(), ids: ids.clone(), dir: dir.clone(), copy, cut, ask: true, plan: t.plan.clone() }) }
 }
 
 priv fn can_empty(s: State) -> bool { in_trash(s) && !s.locked && !s.items.is_empty() && s.query.is_empty() }
@@ -935,6 +952,7 @@ priv fn commit_edit(mut s: State) {
 priv fn drop_target(s: State) -> str {
     if s.outside { return "" }
     if !s.over.is_empty() {
+        if split(s) && s.over == s.other.path { return if s.other.loading || s.other.failed { "" } else { s.other.path.clone() } }
         for p in sidebar_places(s) { if p.path == s.over { return s.over.clone() } }
         return ""
     }
@@ -947,6 +965,7 @@ priv fn drop_target(s: State) -> str {
 
 priv fn drop_files(mut s: State, files: Vec<str>, copy: bool) {
     let dir = drop_target(s)
+    let destination = if split(s) && s.over == s.other.path { s.other.directory.clone() } else { "" }
     s.dropping = false
     s.over = ""
     if dir.is_empty() { return }
@@ -964,7 +983,7 @@ priv fn drop_files(mut s: State, files: Vec<str>, copy: bool) {
     if dir == trash_dir(s.home) {
         if copy { say(mut s, "Files can only be moved to the Trash, not copied there.", true, false) }
         else { act(mut s, .Trash { paths: move paths, ids: move ids }) }
-    } else { act(mut s, .Transfer { paths: move paths, ids: move ids, dir: move dir, copy, cut: false, ask: true, plan: [] }) }
+    } else { act(mut s, .Transfer { paths: move paths, ids: move ids, dir: move dir, destination, copy, cut: false, ask: true, plan: [] }) }
 }
 
 /// Selects everything the drawn rectangle touches.
@@ -1027,7 +1046,7 @@ priv fn many_problem(s: State, names: Vec<str>) -> str {
 }
 
 priv fn settings_of(s: State) -> Settings {
-    Settings { favorites: s.favorites.clone(), view: s.view.clone(), details: s.details, rail: s.rail, hidden: s.hidden, sort: s.sort.clone(), down: s.down }
+    Settings { favorites: s.favorites.clone(), view: if split(s) { s.previous_view.clone() } else { s.view.clone() }, details: s.details, rail: s.rail, hidden: s.hidden, sort: s.sort.clone(), down: s.down }
 }
 
 priv fn open_picked(mut s: State) {
@@ -1062,13 +1081,23 @@ priv fn clear_search(mut s: State) {
 }
 
 /// Places macOS asks about one at a time, under Files & Folders. Everything else needs Full Disk Access.
-priv fn asked_for(s: State) -> bool {
-    for name in ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"] { let at = std.path.join(s.home, name); if s.path == at || s.path.starts_with("$at/") { return true } }
-    s.path.starts_with("/Volumes/")
+priv fn asked_for(s: State) -> bool { asks_for_access(s.home, s.path) }
+
+priv fn asks_for_access(home: str, path: str) -> bool {
+    for name in ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"] {
+        let at = std.path.join(home, name)
+        if path == at || path.starts_with("$at/") { return true }
+    }
+    path.starts_with("/Volumes/")
+}
+
+priv fn privacy_job(home: str, path: str, why: Unread) -> Job {
+    let page = if why is .Private && asks_for_access(home, path) { "Privacy_FilesAndFolders" } else { "Privacy_AllFiles" }
+    Job.Launch { paths: ["x-apple.systempreferences:com.apple.preference.security?$page"], app: "" }
 }
 
 priv fn change(mut s: State, move msg: Msg) {
-    let keep_menu = msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_)
+    let keep_menu = msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_)
     let menu = s.menu
     if !keep_menu { s.menu = false }
     // Carrying on in the window means it shouldn't close by itself later.
@@ -1093,7 +1122,21 @@ priv fn change(mut s: State, move msg: Msg) {
             go(mut s, parent)
             s.want = [move child]
         }
-        .Refresh => { reload(mut s); s.retry = s.again && !(s.unread is .None) }
+        .Split => toggle_split(mut s)
+        .CancelOther => cancel_other(mut s)
+        .RetryOther => { if s.other.failed && !s.other.loading { refresh_other(mut s) } }
+        .OtherLoading(gen) => { if s.other_gen == gen && s.other.loading { s.other.slow = true } }
+        .SwitchPane => { let _ = switch_pane(mut s) }
+        .OtherSort(key) => { if switch_pane(mut s) { change(mut s, .Sort(move key)) } }
+        .Across(copy) => send_across(mut s, copy)
+        .OtherWheel { dy, height } => { s.other.top = std.num.clamp(s.other.top + dy, 0.0, std.num.max(s.other.rows.len().to_f32() * ROW + 8.0 - height, 0.0)) }
+        .OtherPress { row, toggle, range, menu, x, y } => {
+            if switch_pane(mut s) && row < s.rows.len() {
+                if !menu || !s.picked[s.rows[row]] { pick(mut s, row, toggle, range) }
+                if menu { s.menu = true; s.menu_x = x; s.menu_y = y }
+            }
+        }
+        .Refresh => { reload(mut s); refresh_other(mut s); s.retry = s.again && !(s.unread is .None) }
         .Slow(gen) => {
             if gen != s.gen || !s.loading { return }
             s.slow = true
@@ -1111,8 +1154,8 @@ priv fn change(mut s: State, move msg: Msg) {
             resort(mut s)
         }
         .Rail => { s.arranging = false; s.rail = !s.rail; s.refocus = true; s.save = true }
-        .Hidden => { s.hidden = !s.hidden; s.save = true; reload(mut s) }
-        .View(v) => { commit_edit(mut s); s.view = move v; s.save = true; s.refocus = true; let top = s.top; scroll(mut s, top); if !s.rows.is_empty() { show_row(mut s, s.cursor) }
+        .Hidden => { s.hidden = !s.hidden; s.save = true; reload(mut s); refresh_other(mut s) }
+        .View(v) => { commit_edit(mut s); if split(s) && v != "List" { toggle_split(mut s); if split(s) { return } }; s.view = move v; s.save = true; s.refocus = true; let top = s.top; scroll(mut s, top); if !s.rows.is_empty() { show_row(mut s, s.cursor) }
             s.twig = ""
             s.dive = Spotlight { x: 0.42, y: 0.42, w: 0.16, h: 0.16 }
             s.blooming = mapped(s.view)
@@ -1203,7 +1246,8 @@ priv fn change(mut s: State, move msg: Msg) {
             let ids = std.mem.replace(mut s.doomed_ids, [])
             act(mut s, .Delete { paths: move paths, ids: move ids })
         }
-        .Privacy => s.outbox.push(.Launch { paths: ["x-apple.systempreferences:com.apple.preference.security?${if s.unread is .Private && asked_for(s) { "Privacy_FilesAndFolders" } else { "Privacy_AllFiles" }}"], app: "" })
+        .Privacy => s.outbox.push(privacy_job(s.home, s.path, s.unread))
+        .OtherPrivacy => if s.other.failed && s.other.unread is .Private { s.outbox.push(privacy_job(s.home, s.other.path, s.other.unread)) }
         .OpenTrash => s.outbox.push(.Launch { paths: [trash_dir(s.home)], app: "" })
         .Peek => { s.refocus = true; if s.peek { s.peek = false } else if s.picks > 0 { s.peek = true; if s.picks > 1 { let one = chosen(s); pick(mut s, one, false, false) } } }
         .Count => { s.allowed = s.path.clone(); s.refocus = true; count_folders(mut s) }
@@ -1332,6 +1376,7 @@ priv fn change(mut s: State, move msg: Msg) {
             else if s.renaming { s.renaming = false }
             else if s.peek { s.peek = false }
             else if s.slow && leaving(s) { stop_opening(mut s) }
+            else if opening_other(s) { cancel_other(mut s) }
             else if s.arranging { s.arranging = false }
             else if !s.query.is_empty() { clear_search(mut s) }
             else if s.cut { s.cut = false; s.clip = [] }
@@ -1375,6 +1420,15 @@ priv fn commands(s: State) -> Vec<Choice> {
         Choice { title: "New Folder", note: "⇧⌘N", icon: "folder.badge.plus", msg: .NewFolder }
         Choice { title: "New Tab", note: "⌘T", icon: "plus.square", msg: .TabNew }
     ]
+    list.push(Choice { title: if split(s) { "Close Split View" } else { "Split View" }, note: "⌘\\", icon: "rectangle.split.2x1", msg: .Split })
+    if split(s) {
+        list.push(Choice { title: "Switch Pane", note: "Tab", icon: "arrow.left.arrow.right", msg: .SwitchPane })
+        if can_send_across(s) {
+            let destination = pane_title(s, s.other.path)
+            list.push(Choice { title: "Copy to $destination", note: "F5", icon: "doc.on.doc", msg: .Across(true) })
+            list.push(Choice { title: "Move to $destination", note: "F6", icon: "arrow.right", msg: .Across(false) })
+        }
+    }
     if any {
         list.push(Choice { title: "Open", note: "Return", icon: "arrow.up.forward", msg: .Open })
         if can_choose_app(s) { list.push(Choice { title: "Open With…", note: "", icon: "app", msg: .OpenWith }) }

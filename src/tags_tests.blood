@@ -1,0 +1,273 @@
+namespace vein
+
+test "Finder tags round trip colours and survive undo and redo across launches" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-tags")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let path = "${b.root}/A/note.txt"
+        std.sys.write_text(path, "sample")?
+        let id = identity_of(path)
+        let empty = read_tags(path, id)
+        assert empty.available && empty.bytes.is_empty()
+        let h = History {}
+        let names: Vec<str> = ["Red\n6", "Révision", "Travel\n2"]
+        let result = perform(.Tags { path: path.clone(), id: id.clone(), before: [], names: names.clone() }, mut h, b.root, b.store)
+        assert result.did && !result.problem
+        let current = read_tags(path, id)
+        assert current.available && current.names == names
+        let restored = load_history(b.store)
+        assert !perform(.Undo, mut restored, b.root, b.store).problem
+        assert read_tags(path, id).bytes.is_empty()
+        assert !perform(.Redo, mut restored, b.root, b.store).problem
+        assert read_tags(path, id).bytes == current.bytes
+        assert !write_tags(path, "stale", current.bytes, [])
+        assert !write_tags(path, id, [], current.bytes)
+        assert !write_tags(path, id, current.bytes, [0u8, 2, 3])
+        assert write_tags(path, id, current.bytes, [])
+        assert perform(.Undo, mut restored, b.root, b.store).problem
+        assert std.sys.Fs.read_text(path)? == "sample"
+    }
+}
+
+test "Finder tags on folders reject symlinks, changed identities and oversized data" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-dir-tags")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let dir = "$root/folder"
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.symlink(dir, "$root/link")?
+        let id = identity_of(dir)
+        let .Some(bytes) = encode_tags(["Needs Review\n4", "Project 🌊"]) else { assert false; return }
+        assert !write_tags("$root/link", id, [], bytes)
+        assert !read_tags("$root/link", id).available
+        assert write_tags(dir, id, [], bytes)
+        let values = read_tags(dir, id)
+        assert values.names.len() == 2 && values.names[1] == "Project 🌊"
+        assert !relocate(dir, "$root/old", id).is_empty()
+        std.sys.Fs.make_dir_all(dir)?
+        assert !write_tags(dir, id, bytes, []) && read_tags("$root/old", id).bytes == bytes
+        assert decode_tags(Vec.filled(TAG_LIMIT + 1, 0u8)).is_none()
+        assert !valid_tag("a\nb")
+    }
+}
+
+test "Finder tags filter both the open folder and deeper files by quoted names" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-tag-search")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        std.sys.Fs.make_dir_all("$root/Sub")?
+        let .Some(bytes) = encode_tags(["Needs Review\n2"]) else { assert false; return }
+        for path in ["$root/a.pdf", "$root/Sub/b.pdf", "$root/Sub/c.txt"] {
+            std.sys.write_text(path, "file")?
+            assert write_tags(path, identity_of(path), [], bytes)
+        }
+        std.sys.write_text("$root/Sub/other.pdf", "file")?
+        let f = read_filter("tag:\"Needs Review\" kind:pdf", 0)
+        assert f.tag == "needs review" && f.kind == "pdf" && f.problem.is_empty()
+        let names: Vec<str> = []
+        seek_filtered(root, f, false, root, || true, |move batch| {
+            for e in batch { names.push(e.name.clone()) }
+            true
+        })
+        assert names == ["a.pdf", "Sub/b.pdf"]
+        assert read_filter("tag:\"Red", 0).hint != ""
+    }
+}
+
+test "Finder tags put exact and prefix choices ahead of accidental edits" {
+    let s = sample(1)
+    pick(mut s, 1, false, false)
+    show_tags(mut s)
+    s.inspection = Inspection { path: s.tag_path.clone(), id: s.tag_id.clone(), tags: Tags { available: true, names: ["Blueberry"] } }
+    for q in ["Blue", "Blu"] {
+        change(mut s, .Ask(q.clone()))
+        let choices = tag_choices(s)
+        assert choices[0].title == "Blue" && choices[0].note.is_empty()
+    }
+}
+
+test "Finder tags refuse to remove a matching legacy label" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-label")?
+        defer tmp.close_quiet()
+        let file = "${tmp.path()}/tag.txt"
+        std.sys.write_text(file, "fixture")?
+        let id = identity_of(file)
+        let .Some(bytes) = encode_tags(["Red\n6"]) else { assert false; return }
+        assert write_tags(file, id, [], bytes)
+        let fd = std.sys.Fs.open(file, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let info = Vec.filled(32, 0u8)
+        info[9] = 12
+        assert (try Darwin.set(fd.borrow().raw_fd(), c"com.apple.FinderInfo", info.view_of(), 0, 0)).is_ok()
+        assert !write_tags(file, id, bytes, []) && read_tags(file, id).names == ["Red\n6"]
+    }
+}
+
+test "Finder tags disclose the limit even when all matches are in the open folder" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-tag-cap")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let .Some(bytes) = encode_tags(["Red\n6"]) else { assert false; return }
+        for i in 0..(SEEK_LIMIT + 1) {
+            let path = "$root/item-$i"
+            std.sys.write_text(path, "")?
+            assert write_tags(path, identity_of(path), [], bytes)
+        }
+        let s = State { home: root.clone(), path: root.clone(), query: "tag:red" }
+        seek_filtered(root, read_filter("tag:red", 0), false, root, || true, |move items| {
+            add_found(mut s, move items)
+            true
+        })
+        assert s.rows.len() == SEEK_LIMIT && limited_tags(s)
+        s.other.path = "/demo"
+        let v = ui.View.new<Msg>(512, 480.0, 320.0)
+        draw(s, mut v)
+        assert tag_limit_text(480.0) == "First 1,000"
+    }
+}
+
+test "Show in Its Folder clears a top-level tag filter and keeps the match selected" {
+    let s = sample(2)
+    change(mut s, .Query("tag:Blue"))
+    let tagged = s.items[2].clone()
+    tagged.found = true
+    add_found(mut s, [tagged])
+    assert s.picks == 1 && s.rows.len() == 1
+    change(mut s, .Enclose)
+    assert !s.loading && !s.seeking && s.query.is_empty() && s.rows.len() == 3
+    assert selected(s) == ["/demo/Work/file 1.txt"] && !s.items[s.rows[chosen(s)]].found
+}
+
+test "the tag picker shows reading during a refresh without Get Info" {
+    let s = sample(1)
+    pick(mut s, 1, false, false)
+    show_tags(mut s)
+    inspect(mut s)
+    let reply = Tags { available: true, names: ["Blue"] }
+    hear(mut s, .Inspected { serial: s.inspection.serial, mode: 0, tags: reply.clone() })
+    assert !s.details && tags_ready(s)
+    reload(mut s)
+    inspect(mut s)
+    assert s.finder && !tags_ready(s) && words(drawn(s, 480.0, 320.0)).contains("Reading tags…")
+    let items = s.items.clone()
+    answer_with(mut s, "/demo/Work", items, .None)
+    inspect(mut s)
+    assert s.finder && s.inspection.waiting
+    hear(mut s, .Inspected { serial: s.inspection.serial, mode: 0, tags: reply.clone() })
+    assert s.finder && tags_ready(s)
+}
+
+test "the tag picker closes if a completed operation selects another file or a replacement" {
+    for replacement in [false, true] {
+        let s = sample(2)
+        pick(mut s, 1, false, false)
+        s.touched = false
+        s.acting = 1
+        show_tags(mut s)
+        inspect(mut s)
+        let serial = s.inspection.serial
+        let items = s.items.clone()
+        if replacement { items[1].identity = "1:99" }
+        let target = if replacement { "/demo/Work/file 0.txt" } else { "/demo/Work/file 1.txt" }
+        hear(mut s, .Acted { out: Outcome { did: true, select: [target.clone()] } })
+        inspect(mut s)
+        assert s.finder && s.loading
+        answer_with(mut s, "/demo/Work", items, .None)
+        inspect(mut s)
+        assert !s.finder && s.tag_path.is_empty() && s.refocus && selected(s) == [target.clone()]
+        hear(mut s, .Inspected { serial, mode: 0, tags: Tags { available: true } })
+        s.outbox = []
+        toggle_tag(mut s, "Red")
+        assert s.outbox.is_empty()
+    }
+}
+
+test "a concurrent tag edit explains the conflict without replacing tags or recording undo" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-tag-conflict")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let path = "${b.root}/A/notes"
+        std.sys.write_text(path, "data")?
+        let id = identity_of(path)
+        let .Some(other) = encode_tags(["Changed elsewhere"]) else { assert false; return }
+        assert write_tags(path, id, [], other)
+        let h = History {}
+        let out = change_tags(path, id, [], ["Draft"], mut h, b.store)
+        assert out.problem && !out.did && out.notice == "Tags changed. Open Tags and try again."
+        assert h.done.is_empty() && read_tags(path, id).bytes == other
+        let missing = change_tags(path, "stale", other, [], mut h, b.store)
+        assert missing.problem && missing.notice.contains("permissions") && read_tags(path, id).bytes == other
+        let s = sample(1)
+        say(mut s, missing.notice, true, false)
+        let scene = drawn(s, 480.0, 320.0)
+        let card = ui.key("vein").child("toast").child("card")
+        assert scene.rect_of(card) is .Some(r) && r.x >= 16.0 && r.x + r.w <= 464.0
+    }
+}
+
+test "revealing a local tag result cancels a slow visit and ignores its late listing" {
+    let s = sample(2)
+    let items = s.items.clone()
+    change(mut s, .Query("tag:Blue"))
+    let tagged = items[2].clone()
+    tagged.found = true
+    add_found(mut s, [tagged])
+    change(mut s, .Go("/demo/Slow"))
+    let gen = s.gen
+    change(mut s, .Slow(gen))
+    change(mut s, .Enclose)
+    assert !leaving(s) && s.gen != gen
+    hear(mut s, .Listed { gen, path: "/demo/Slow", items: [], ok: true, stamp: 3, locked: false, took: 1 })
+    answer_with(mut s, "/demo/Work", items, .None)
+    assert s.path == "/demo/Work" && s.query.is_empty() && s.rows.len() == 3
+    assert selected(s) == ["/demo/Work/file 1.txt"]
+}
+
+test "the tag picker keeps focus between result batches until its exact target returns or search ends" {
+    for returns in [true, false] {
+        let s = sample(1)
+        let items = s.items.clone()
+        change(mut s, .Query("tag:Blue"))
+        let target = found("Archive/b.txt")
+        add_found(mut s, [target.clone()])
+        show_tags(mut s)
+        inspect(mut s)
+        reload(mut s)
+        inspect(mut s)
+        answer_with(mut s, "/demo/Work", items, .None)
+        inspect(mut s)
+        assert s.finder && s.stale
+        hear(mut s, .Found { gen: s.seek, items: [found("Archive/a.txt")] })
+        inspect(mut s)
+        assert s.finder && s.picks == 0 && s.tag_path == "/demo/Work/Archive/b.txt"
+        change(mut s, .Ask("Review"))
+        assert words(drawn(s, 480.0, 320.0)).contains("Reading tags…")
+        if !returns { target.identity = "1:replacement" }
+        hear(mut s, .Found { gen: s.seek, items: [target] })
+        inspect(mut s)
+        assert s.finder && s.ask == "Review"
+        hear(mut s, .Sought { gen: s.seek })
+        inspect(mut s)
+        assert s.finder == returns && s.tag_path.is_empty() == !returns
+        if returns { assert tag_target_selected(s) && s.ask == "Review" }
+    }
+}
+
+test "opening Tags replaces Open With and ignores its late application list" {
+    let s = sample(1)
+    pick(mut s, 1, false, false)
+    choose_app(mut s)
+    let serial = s.picker.serial
+    assert !s.picker.files.is_empty()
+    show_tags(mut s)
+    hear(mut s, .Handlers { serial, apps: Applications { paths: ["/demo/Editor.app"] } })
+    assert s.picker.files.is_empty() && s.picker.apps.paths.is_empty() && !s.picker.waiting
+    let text = words(drawn(s, 480.0, 320.0))
+    assert text.contains("Tags for file 0.txt") && !text.contains("Open file 0.txt with")
+}

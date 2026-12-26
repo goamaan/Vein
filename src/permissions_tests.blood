@@ -309,9 +309,25 @@ test "a permission change records its selection and never reselects over a newer
 
 test "permission sheet lets timers, worker polls and window housekeeping through" {
     // Include every message scheduled by update, even timers started before the sheet opened.
-    for msg in [Msg.Tick, Msg.Poll, Msg.AskReady, Msg.Slow(1), Msg.OtherLoading(1), Msg.Dismiss(1),
+    for msg in [Msg.Tick, Msg.Poll, Msg.AskReady(1), Msg.Slow(1), Msg.OtherLoading(1), Msg.Dismiss(1),
         Msg.Rested(1), Msg.Faded, Msg.Splashed(1), Msg.Bloomed, Msg.DragEnd, Msg.DragOut,
         Msg.Area { w: 480.0, h: 320.0 }, Msg.FocusPermission { serial: 1, waiting: true }] {
         assert permission_message(msg)
+    }
+}
+
+test "only the current palette timer can end a click wait behind Permissions" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(1)
+        pick(mut s, 1, false, false)
+        s.ask_waits = 2
+        s.ask_wait = 2
+        let _ = run_update(mut s, .EditPermissions, on)
+        let _ = run_update(mut s, .AskReady(1), on)
+        assert editing_access(s) && s.ask_wait == 2
+        let _ = run_update(mut s, .AskReady(2), on)
+        assert editing_access(s) && s.ask_wait == 0
     }
 }

@@ -55,6 +55,19 @@ move 500 100
 up 500 100
 key Esc
 settle
+# Hold one of those two files through a refresh while the sheet takes the release.
+stall Target
+key r c
+down 500 156
+key F2
+frames 4
+expect loading
+expect shows Rename 2 items
+release Target
+settle
+up 500 156
+key Esc
+settle
 key F2
 settle
 expect shows Rename 2 items

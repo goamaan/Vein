@@ -78,6 +78,36 @@ test "CI checks the combined tree, current layer tips and every integration comm
     }
 }
 
+// Compare actual Make recipes, including duplicates like the second budget
+// pass. The order is allowed to differ across runners.
+priv fn ci_recipes(move targets: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let args: Vec<str> = ["-n", "-j2"]
+    for target in targets { args.push(target.clone()) }
+    let output = std.sys.Process.run(ci_command(".", "/usr/bin/make", move args))?
+    output.stdout.trim().lines()
+}
+
+test "CI requires all suites and runs exactly the local check and smoke recipes" {
+    provide { std.sys.Host } {
+        let workflow = std.sys.Fs.read_text(".github/workflows/ci.yml")?
+        assert workflow.contains("target: [ci-package, ci-source]")
+        assert workflow.contains(r"run: make -j2 ${{ matrix.target }}")
+        assert workflow.contains("needs: suite")
+        assert workflow.contains("if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)")
+        assert workflow.contains(r"RESULT: ${{ needs.suite.result }}")
+        assert workflow.contains("run: test \"$$RESULT\" = success")
+        let local = ci_recipes(["check", "smoke"])?
+        let split: Vec<str> = []
+        for suite in ["ci-package", "ci-source"] {
+            let commands = ci_recipes([suite.clone()])?
+            for command in commands { split.push(command.clone()) }
+        }
+        local.sort()
+        split.sort()
+        assert split == local
+    }
+}
+
 // The production verifier accepts a GitHub API reader. Supply its exact two
 // responses as data so wrong run attempts and unplanned API calls fail offline.
 test "a release needs a successful dispatch and release-check on the exact merge SHA" {
@@ -106,5 +136,25 @@ test "a release needs a successful dispatch and release-check on the exact merge
             if i == 0 { assert output.status is .Code { code: 0 } }
             else { assert !(output.status is .Code { code: 0 }) && output.stderr.contains("ValueError:") }
         }
+    }
+}
+
+test "local verification shares one release build and checks source before linking" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-verify")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let _ = ci_git(root, ["init", "-q"])?
+        std.sys.write_text("$root/Makefile", std.sys.Fs.read_text("Makefile")?)?
+        let plan = std.sys.Process.run(ci_command(root, "/usr/bin/make", ["-n", "-j8", "verify"]))?.stdout
+        let build = "blood build --release --opt 2 --lto full -o dist/Vein.app/Contents/MacOS/Vein"
+        assert plan.contains("-j1 check smoke app")
+        assert plan.split(build).len() == 2
+        assert plan.find("blood lint")? < plan.find("blood check")?
+        assert plan.find("blood check")? < plan.find("blood test")?
+        assert plan.find("blood test")? < plan.find("bash scripts/build-check.sh replay")?
+        assert plan.find("dist/replay/run tests/")? < plan.find(build)?
+        assert plan.split("dist/budgets/run").len() == 3
+        assert plan.contains("dist/host/run") && plan.contains("bash scripts/smoke.sh dist/Vein.app")
     }
 }

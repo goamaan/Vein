@@ -420,11 +420,16 @@ test "a command that is offered again once a refresh has landed doesn't move the
         let row = ask_row(s, suggestions(s))
         answer_with(mut s, "/demo/Work", s.items.clone(), .None)
         let _ = run_update(mut s, .Release, on)
-        assert lit(s) == id && ask_row(s, suggestions(s)) != row
-        // The arrows go on from where it is now.
-        let next = suggestions(s)[ask_row(s, suggestions(s)) + 1].clone()
+        let list = suggestions(s)
+        let at = ask_row(s, list)
+        assert !id.is_empty() && lit(s) == id && at < list.len() && at != row
+        // Restoring Edit Permissions can put the highlight on the last
+        // visible row. Down then wraps to the first, and Up returns to it.
+        let next = list[(at + 1) % list.len()].clone()
         let _ = run_update(mut s, .AskMove(1), on)
         assert lit(s) == row_id(s, next)
+        let _ = run_update(mut s, .AskMove(-1), on)
+        assert lit(s) == id
     }
 }
 

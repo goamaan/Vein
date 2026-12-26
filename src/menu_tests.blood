@@ -570,3 +570,55 @@ test "real Mac menus show the table, and leave every key to the window" {
         assert read_menu(file).contains("-Move to Trash") && read_menu(file).contains("-Open,")
     }
 }
+
+/// Commands in ⌘K that mean the same whatever is selected or open.
+priv fn anywhere(msg: Msg) -> bool {
+    msg is .TabNew || msg is .SearchMac || msg is .SearchDocs || msg is .Split || msg is .SwitchPane || msg is .Undo || msg is .Redo || msg is .Hidden || msg is .Rail || msg is .Details || msg is .View(_) || msg is .Sort(_)
+        || msg is .Duplicates || msg is .ShowDuplicates || msg is .RememberSearch || msg is .Recall(_) || msg is .Forget(_) || msg is .Query(_) || msg is .Preferences || msg is .Unpin(_) || msg is .Reorder { .. }
+}
+
+test "a command typed in ⌘K never lands on a file that was selected meanwhile" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let wrong = ""
+        let tried: u64 = 0
+        for trash in [false, true] {
+            for how in ["the same", "another file", "another folder"] {
+                let titles: Vec<str> = []
+                let s = sample(5)
+                if trash { s.path = trash_dir(s.home) }
+                pick(mut s, 2, false, false)
+                s.clip = ["/demo/one.txt"]
+                for c in commands(s) {
+                    // Every command is one or the other, so a new one has to be thought about.
+                    assert aimed(c.msg) != anywhere(c.msg)
+                    if aimed(c.msg) { titles.push(c.title.clone()) }
+                }
+                assert titles.len() > if trash { 8 } else { 14 }
+                for title in titles {
+                    let on = new_lines()
+                    defer release_lines(move on)
+                    let s = sample(5)
+                    s.meter = Darwin.blank(8, 8)
+                    defer Darwin.give_up(s.meter)
+                    if trash { s.path = trash_dir(s.home) }
+                    pick(mut s, 2, false, false)
+                    s.clip = ["/demo/one.txt"]
+                    let _ = run_update(mut s, .Finder, on)
+                    let _ = run_update(mut s, .Ask(title.clone()), on)
+                    if how == "another file" { pick(mut s, 3, false, false) }
+                    if how == "another folder" { s.path = "/demo/Elsewhere" }
+                    let list = suggestions(s)
+                    let at = for i in 0..list.len() { if list[i].title == title { break i } } else { UNKNOWN }
+                    // Not offered there at all.
+                    if at == UNKNOWN { continue }
+                    tried += 1
+                    let _ = run_update(mut s, .AskPick(at), on)
+                    let refused = s.toast.contains("nothing was done")
+                    if refused != (how != "the same") { wrong.push("$title over $how: ${s.toast}. ") }
+                    if refused && (s.finder || s.acting > 0 || s.renaming || s.menu || s.peek || s.picks != 1 || s.clip != ["/demo/one.txt"] || !s.doomed.is_empty() || !s.tag_path.is_empty() || !s.picker.files.is_empty()) { wrong.push("$title was done over $how. ") }
+                }
+            }
+        }
+        assert wrong == "" && tried > 60
+    }
+}

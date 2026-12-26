@@ -62,9 +62,18 @@ priv fn target(s: State) -> i64 {
     ((std.hash.mix64(s.path.hash() ^ s.picks) ^ s.pick_sum ^ first) >> 1).to_i64()
 }
 
-/// Whether an item acts on the selection or the open folder, rather than on the window or on a place it names.
+/// Whether an item or a command in ⌘K acts on the selection or the open folder, rather than on the window or on a place
+/// it names.
 priv fn aimed(msg: Msg) -> bool {
     msg is .NewFolder || msg is .Open || msg is .OpenWith || msg is .Peek || msg is .Preview || msg is .Rename || msg is .Duplicate || msg is .Compress || msg is .Pin || msg is .PutBack || msg is .Trash || msg is .EmptyTrash
+        || msg is .Copy || msg is .Cut || msg is .Paste(_) || msg is .CopyPath || msg is .CopyAs(_) || msg is .Tags || msg is .Delete || msg is .Enclose || msg is .Terminal || msg is .Reveal || msg is .Across(_)
+}
+
+/// Says so when what was chosen is no longer about what was on screen.
+priv fn moved_on(mut s: State, msg: Msg, seen: i64) -> bool {
+    if !aimed(msg) || seen == target(s) { return false }
+    say(mut s, "The selection changed just then, so nothing was done.", false, false)
+    true
 }
 
 priv fn facts_of(s: State) -> Facts {
@@ -141,9 +150,8 @@ priv fn answer_choice(mut s: State, code: u64, seen: i64) -> Option<Msg> {
     s.menu = false
     let .Some(msg) = chosen_item(s, code) else { return .None }
     // Closing Peek is the same whatever is in it.
-    if !aimed(msg) || seen == target(s) || (msg is .Peek && s.peek) { return .Some(msg) }
-    say(mut s, "The selection changed just then, so nothing was done.", false, false)
-    .None
+    if !(msg is .Peek && s.peek) && moved_on(mut s, msg, seen) { return .None }
+    .Some(msg)
 }
 
 /// What an item does. Asked again when it is chosen, because a menu can stay open while a copy finishes.

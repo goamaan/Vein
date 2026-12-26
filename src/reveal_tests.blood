@@ -220,3 +220,103 @@ test "a new folder isn't named over a file selected before it was listed" {
         assert selected(s) == [if by_hand { "/demo/Work/file 2.txt" } else { "/demo/Work/New Folder" }]
     }
 }
+
+test "a search still looking never selects a late result over what was chosen since" {
+    let wrong = ""
+    let tried: u64 = 0
+    for slow in [false, true] {
+        for by in ["empty space", "nothing", "commands", "this Mac", "its folder", "duplicate", "enclosing"] {
+            for path in ["/demo/Slow/file 1.txt", "/demo/Work/Archive/file 1.txt", "/demo/Work/file 2.txt", "/demo/Work"] {
+                let s = sample(5)
+                if slow { change(mut s, .Go("/demo/Slow")); let gen = s.gen; change(mut s, .Slow(gen)) }
+                change(mut s, .Query("zebra"))
+                let seek = s.seek
+                if by == "empty space" { change(mut s, .Press { x: 100.0, y: 500.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false }) }
+                else if by != "nothing" && !choose(mut s, by, path) { continue }
+                tried += 1
+                hear(mut s, .Found { gen: seek, items: [found("Deep/zebra.txt")] })
+                // Left alone, the search still selects its best match.
+                let want: Vec<str> = if by == "nothing" { ["/demo/Work/Deep/zebra.txt"] } else { [] }
+                if by == "nothing" || by == "empty space" {
+                    if selected(s) != want { wrong.push("slow $slow, $by: ${std.text.join(selected(s), "+")}. ") }
+                    continue
+                }
+                for p in selected(s) { if p.contains("zebra") { wrong.push("slow $slow, $by $path: selected $p. ") } }
+                land(mut s, "")
+                if s.path != folder_of(path) || selected(s) != [path.clone()] { wrong.push("slow $slow, $by: $path became ${std.text.join(selected(s), "+")}. ") }
+            }
+        }
+    }
+    assert wrong == "" && tried == 2 * (4 + 4 + 1 + 4 + 2 + 3 + 1)
+}
+
+test "results read again after a refresh don't join a selection made since" {
+    let files: Vec<Entry> = [found("Archive/file a"), found("Archive/file b"), found("Archive/file c")]
+    for by in ["nothing", "⌘-click", "a click", "Escape", "a new search", "another folder", "Select All"] {
+        let s = sample(3)
+        change(mut s, .Query("file"))
+        hear(mut s, .Found { gen: s.seek, items: files.clone() })
+        choose_names(mut s, ["Archive/file b", "Archive/file c"])
+        assert s.picks == 2
+        reload(mut s)
+        answer_with(mut s, "/demo/Work", holds("/demo/Work").clone(), .None)
+        hear(mut s, .Found { gen: s.seek, items: [files[0].clone(), files[1].clone()] })
+        assert selected(s) == ["/demo/Work/Archive/file b"] && s.wish.len() == 2
+        match by {
+            "⌘-click" => pick(mut s, 0, true, false)
+            "a click" => pick(mut s, 0, false, false)
+            "Escape" => { clear_picks(mut s); by_hand(mut s) }
+            "a new search" => change(mut s, .Query("file c"))
+            "another folder" => { change(mut s, .Recall(SavedSearch { path: "/demo/Slow", query: "file c" })); land(mut s, "") }
+            "Select All" => change(mut s, .SelectAll)
+            _ => {}
+        }
+        let before = s.picks
+        if by == "a new search" {
+            // It selects its own best match, not what an earlier one had selected.
+            hear(mut s, .Found { gen: s.seek, items: [files[0].clone(), files[2].clone()] })
+            assert selected(s) == ["/demo/Work/Archive/file a"]
+            continue
+        }
+        hear(mut s, .Found { gen: s.seek, items: [files[2].clone()] })
+        let joined = false
+        for p in selected(s) { if p.ends_with("Archive/file c") { joined = true } }
+        assert joined == (by == "nothing") && s.picks == before + if joined { 1 } else { 0 }
+    }
+}
+
+test "a new folder's name box, started behind ⌘K, ends when something else is chosen" {
+    for way in ways() {
+        for path in targets() {
+            let s = sample(5)
+            change(mut s, .NewFolder)
+            hear(mut s, .Acted { out: Outcome { did: true, folder: "/demo/Work/New Folder", select: ["/demo/Work/New Folder"] } })
+            change(mut s, .Finder)
+            let items = made(s)
+            answer_with(mut s, "/demo/Work", items, .None)
+            assert s.renaming && s.finder && selected(s) == ["/demo/Work/New Folder"]
+            s.finder = false
+            // Searching for something ends the name box by itself.
+            if way == "its folder" { continue }
+            if !choose(mut s, way, path) { continue }
+            assert !s.renaming && s.acting == 0
+            land(mut s, "")
+            assert !s.renaming && selected(s) == [path.clone()]
+        }
+    }
+}
+
+test "a search given up for a chosen file doesn't come back with its tab" {
+    let s = sample(3)
+    change(mut s, .Query("file 1"))
+    reload(mut s)
+    // Not listed yet, so it is looked for when the refresh arrives.
+    assert choose(mut s, "this Mac", "/demo/Work/new.txt")
+    assert s.query.is_empty() && s.picks == 0
+    change(mut s, .TabNew)
+    change(mut s, .TabClose(s.tab))
+    let items = made(s)
+    items.push(Entry { name: "new.txt", search: "new.txt", kind: "Text", identity: "6:6" })
+    answer_with(mut s, "/demo/Work", items, .None)
+    assert s.query.is_empty() && selected(s) == ["/demo/Work/new.txt"]
+}

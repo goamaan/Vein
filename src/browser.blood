@@ -187,6 +187,8 @@ priv struct State {
     going_to: bool = false
     ask: str = ""
     ask_at: u64 = 0
+    /// What ⌘K was opened over.
+    ask_aim: i64 = 0
     menu: bool = false
     menu_x: f32 = 0.0
     menu_y: f32 = 0.0
@@ -428,7 +430,6 @@ priv fn pick(mut s: State, row: u64, toggle: bool, range: bool) {
         s.anchor = row
     }
     s.cursor = row
-    s.eager = ""
     by_hand(mut s)
 }
 
@@ -438,6 +439,9 @@ priv fn by_hand(mut s: State) {
     s.want = []
     s.naming = ""
     s.pending_duplicate = .None
+    // Nor is the best match chosen, or what was selected among the results before a refresh.
+    s.eager = ""
+    if s.wish.len() > 0 { s.wish = Set.new() }
     // The folder on screen is only being read again, so the selection stays when it arrives.
     if s.loading && s.going.path == s.path { s.again = true }
 }
@@ -795,6 +799,8 @@ priv fn leaving(s: State) -> bool { s.loading && !s.path.is_empty() && s.going.p
 /// one still on its way, over a folder that is opening and over what a refresh would bring back. Anything selected by
 /// hand afterwards wins over this. With `file`, only that very file will do, as it was when it was found.
 priv fn reveal(mut s: State, path: str, move file: Option<Candidate>) {
+    // A folder just made may have started its name box behind ⌘K.
+    commit_edit(mut s)
     let dir = folder_of(path)
     let name = leaf(path)
     if s.path != dir || (leaving(s) && s.shown != s.tab) {
@@ -806,10 +812,10 @@ priv fn reveal(mut s: State, path: str, move file: Option<Candidate>) {
         // to the list still on screen again.
         if !(s.slow && leaving(s)) { s.query = "" }
         s.going.query = ""
-        s.want = if file.is_some() { [] } else { [move name] }
         // What was selected here isn't what was asked for, and must not be acted on while the folder opens.
         clear_picks(mut s)
-        s.touched = true
+        by_hand(mut s)
+        s.want = if file.is_some() { [] } else { [move name] }
     } else if file.is_some() {
         // Even the folder on screen can be out of date. Nothing is selected until it has been read again.
         stop_opening(mut s)
@@ -820,6 +826,8 @@ priv fn reveal(mut s: State, path: str, move file: Option<Candidate>) {
         // Choosing something in the folder on screen means staying there.
         stop_opening(mut s)
         if !s.query.is_empty() { s.query = ""; drop_found(mut s); look_deeper(mut s) }
+        // A refresh under way would otherwise bring the search back in another tab.
+        s.going.query = ""
         choose_names(mut s, [name.clone()])
         by_hand(mut s)
         if s.picks > 0 { show_row(mut s, s.cursor) }
@@ -888,6 +896,7 @@ priv fn arrive(mut s: State, path: str, move items: Vec<Entry>, stamp: i64) {
         s.peek = false
         s.lit = false
         s.fresh = Set.new()
+        s.wish = Set.new()
         if s.known.len() > 0 { for e in mut items { if e.folder { if s.known.lookup(e.identity) is .Some(n) { e.bytes = n } } } }
     }
     // Keep Tags on its original file until it closes. The new folder can
@@ -1329,6 +1338,7 @@ priv fn change(mut s: State, move msg: Msg) {
             commit_edit(mut s)
             s.refocus = false
             s.query = move q
+            s.wish = Set.new()
             drop_found(mut s)
             filter(mut s)
             look_deeper(mut s)

@@ -45,6 +45,8 @@ priv fn situations() -> Vec<(str, State)> {
     let s = plain(); pick(mut s, 1, false, false); change(mut s, .Rename); s.outbox = []; assert s.renaming; out.push(("typing a name", s))
     let s = plain(); change(mut s, .SelectAll); change(mut s, .Rename); assert s.many; out.push(("renaming many", s))
     let s = plain(); change(mut s, .Finder); out.push(("commands open", s))
+    let s = plain(); pick(mut s, 1, false, false); change(mut s, .Preferences); assert s.preferences; out.push(("Settings open", s))
+    let s = plain(); pick(mut s, 1, false, false); change(mut s, .Tags); assert !s.tag_path.is_empty(); s.outbox = []; out.push(("choosing a tag", s))
     let s = plain(); pick(mut s, 1, false, false); s.query = "file"; out.push(("searching", s))
     let s = plain(); change(mut s, .TabNew); s.loading = false; pick(mut s, 1, false, false); s.outbox = []; out.push(("two tabs", s))
     let s = plain(); s.unread = .Private; s.rows = []; s.items = []; s.picked = []; out.push(("a folder macOS keeps", s))
@@ -174,6 +176,8 @@ test "each situation offers what makes sense in it, and dims the rest" {
         ("typing a name", "New Folder, $way")
         ("renaming many", "nothing")
         ("commands open", "nothing")
+        ("Settings open", "nothing")
+        ("choosing a tag", "nothing")
         ("searching", "New Folder, Open, Open With…, $one, Add This Folder to Sidebar, Move to Trash, $way")
         ("two tabs", "New Folder, Open, Open With…, Close Tab, $one, Add This Folder to Sidebar, Move to Trash, Enclosing Folder")
         ("a folder macOS keeps", "Add This Folder to Sidebar, $way")
@@ -406,7 +410,7 @@ test "a choice that came too late says so, and the message goes away by itself" 
 test "Rename is only offered where there is a name to type over" {
     let wrong = ""
     for (name, s) in situations() {
-        if s.path.is_empty() || s.finder || s.many || !s.doomed.is_empty() || s.renaming || s.holding || s.picks == 0 { continue }
+        if s.path.is_empty() || s.finder || s.preferences || s.many || !s.doomed.is_empty() || s.renaming || s.holding || s.picks == 0 { continue }
         let listed = for c in commands(s) { if c.msg is .Rename { break true } } else { false }
         if listed != facts_of(s).rename { wrong.push("$name lists it wrongly. ") }
     }
@@ -416,7 +420,7 @@ test "Rename is only offered where there is a name to type over" {
 test "New Folder is dimmed or left out wherever it can't be made" {
     let wrong = ""
     for (name, s) in situations() {
-        if s.path.is_empty() || s.finder || s.many || !s.doomed.is_empty() { continue }
+        if s.path.is_empty() || s.finder || s.preferences || s.many || !s.doomed.is_empty() { continue }
         let listed = for c in commands(s) { if c.title == "New Folder" { break true } } else { false }
         if listed != can_make_folder(s) { wrong.push("$name lists it wrongly. ") }
         let scene = drawn(s, 1120.0, 720.0)

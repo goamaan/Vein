@@ -17,6 +17,21 @@ settle
 key i c
 settle
 expect shows POSIX permissions
+expect shows Add Tag…
+key k c
+type Tags
+key Enter
+settle
+expect shows Tags for notes.txt
+expect shows Find or create a tag
+expect shows Return closes Tags
+type Design
+settle
+expect shows Add “Design”
+expect shows Return adds the tag
+expect shows New tag
+key Esc
+settle
 key Home
 settle
 key i c
@@ -131,6 +146,23 @@ settle
 key F2
 settle
 expect shows Rename 7 items
+key 2 c
+settle
+expect shows Prefix
+expect shows Suffix
+type Copy-
+settle
+expect shows Rename 7
+key 3 c
+settle
+expect shows Start at
+expect shows Digits
+key Tab
+key a c
+type 1x
+settle
+expect shows Start at a number from 0 to 999,999,999.
+expect shows Nothing changes yet
 key Esc
 settle
 key End
@@ -312,3 +344,29 @@ frames 1
 readable
 settle
 motion full
+# This folder includes the copies made above. duplicates.vein checks the empty result.
+key Esc
+settle
+key k c
+type Find Duplicates
+key Enter
+settle
+expect shows Duplicates in “Work”
+key Esc
+settle
+# Both states of Reset to Defaults and the selected segments.
+key , c
+settle
+expect shows Reset to Defaults
+expect shows Match macOS
+expect shows Does Nothing
+key Tab
+key Tab
+key Space
+settle
+expect shows Reduced
+size 480 320
+settle
+expect shows Reset to Defaults
+key Esc
+settle

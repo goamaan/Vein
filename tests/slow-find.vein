@@ -1,5 +1,6 @@
 # The first folder is slow. Something is typed in its search field, and then a file in it is found another way.
 dir Slow
+file Slow/old.txt o
 file alpha.txt a
 file beta.txt b
 file note.txt n
@@ -76,3 +77,42 @@ key Enter
 settle
 expect path .
 expect selected beta.txt
+release Slow
+settle
+expect selected beta.txt
+key Back c
+settle
+expect absent beta.txt
+expect file alpha.txt a
+key z c
+settle
+expect file beta.txt b
+# The same when it is chosen straight from the commands, however the slow folder was asked for.
+key Home
+expect selected Slow
+key Enter
+settle
+expect path Slow
+key Home
+expect selected old.txt
+key [ c
+settle
+expect path .
+stall Slow
+key ] c
+frames 60
+expect opening
+key k c
+type beta
+key Enter
+settle
+expect path .
+expect selected beta.txt
+release Slow
+settle
+expect path .
+expect selected beta.txt
+key Back c
+settle
+expect absent beta.txt
+expect file Slow/old.txt o

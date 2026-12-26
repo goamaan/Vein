@@ -1074,3 +1074,133 @@ test "Open With shows each application’s own icon, and a plain one in the same
         }
     }
 }
+
+test "the six largest Veins children keep earlier names on equal sizes" {
+    let kids: Vec<Twig> = []
+    for name in ["j","i","h","a","b","g","f","d","c","e"] {
+        offer_twig(mut kids, Twig { name: name.clone(), bytes: 4 })
+    }
+    offer_twig(mut kids, Twig { name: "folder", bytes: 6, kids: [Twig { name: "nested" }] })
+    assert kids.len() == 6 && kids[0].name == "folder" && kids[0].kids[0].name == "nested"
+    assert kids[1].name == "a" && kids[5].name == "e"
+}
+
+test "palette keeps the first nine equally ranked commands in stable order" {
+    let s = sample(3)
+    let items = commands(s)
+    let shown = suggestions(s)
+    assert shown.len() == 9
+    for i in 0..shown.len() { assert shown[i].title == items[i].title }
+}
+
+test "batch rename adds both ends and numbers without truncating names or extensions" {
+    let s = sample(3)
+    s.items[0].name = "Folder.1"
+    s.items[1].name = ".hidden"
+    s.items[2].name = "Été.tar.gz"
+    change(mut s, .SelectAll)
+    change(mut s, .Rename)
+    change(mut s, .ManyAdd)
+    change(mut s, .ManyFind("New "))
+    change(mut s, .ManyTo("-A"))
+    let names = many_names(s)
+    assert names[0] == "New Folder.1-A" && names[1] == "New .hidden-A" && names[2] == "New Été.tar-A.gz"
+    change(mut s, .ManyNumber(true))
+    change(mut s, .ManyTo("Trip"))
+    change(mut s, .ManyStart("98"))
+    change(mut s, .ManyWidth("2"))
+    let numbered = many_names(s)
+    assert numbered[0] == "Trip 98" && numbered[2] == "Trip 100.gz"
+    change(mut s, .ManyWidth("4"))
+    assert many_names(s)[0] == "Trip 0098"
+    change(mut s, .ManyStart("18446744073709551616"))
+    change(mut s, .ManyGo)
+    assert s.many && s.outbox.is_empty()
+    change(mut s, .ManyStart("0"))
+    change(mut s, .ManyWidth("0"))
+    change(mut s, .ManyGo)
+    assert s.many && s.outbox.is_empty()
+}
+
+test "rename modes keep separate drafts and bad numbering leaves the originals visible" {
+    let s = sample(2)
+    change(mut s, .SelectAll)
+    change(mut s, .Rename)
+    change(mut s, .ManyFind("file"))
+    change(mut s, .ManyTo("Draft"))
+    change(mut s, .ManyAdd)
+    change(mut s, .ManyFind("Pre-"))
+    change(mut s, .ManyTo("-Post"))
+    change(mut s, .ManyNumber(true))
+    change(mut s, .ManyTo("Day"))
+    change(mut s, .ManyStart("1x"))
+    assert many_names(s)[1] == "file 0.txt"
+    assert words(drawn(s, 480.0, 320.0)).contains("Nothing changes yet")
+    change(mut s, .ManyStart("4"))
+    change(mut s, .ManyWidth("13"))
+    assert many_names(s)[1] == "file 0.txt"
+    change(mut s, .ManyWidth("2"))
+    change(mut s, .ManyNumber(false))
+    assert many_names(s)[1] == "Draft 0.txt"
+    change(mut s, .ManyAdd)
+    assert many_names(s)[1] == "Pre-file 0-Post.txt"
+    change(mut s, .ManyNumber(true))
+    assert many_names(s)[1] == "Day 05.txt"
+    change(mut s, .Escape)
+    change(mut s, .Rename)
+    assert s.many_prefix.is_empty() && s.many_base.is_empty() && s.many_find.is_empty()
+}
+
+
+test "preferences keep defaults, honor system motion and round-trip keyboard choices" {
+    let s = sample(2)
+    assert !reduced(s) && !return_renames(s)
+    change(mut s, .Preferences)
+    assert s.preferences && !s.finder
+    change(mut s, .Option { key: "Motion", value: "Reduced" })
+    change(mut s, .Option { key: "Return key", value: "Renames" })
+    assert reduced(s) && return_renames(s)
+    let saved = parse_options(options_text(s.options))
+    assert saved.motion == "reduced" && saved.return_key == "rename"
+    change(mut s, .Option { key: "Reset", value: "" })
+    assert !return_renames(s) && !reduced(s)
+    s.system_reduced = true
+    assert reduced(s)
+    change(mut s, .Escape)
+    assert !s.preferences && !s.finder
+}
+
+test "preferences tolerate damaged files and preserve unknown keys" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-prefs")?
+        defer tmp.close_quiet()
+        let store = std.sys.Fs.resolve(tmp.path())?
+        assert read_options(store).return_key == "open"
+        assert save_options(store, "version=1\nappearance=light\nmotion=other\nfuture=keep\ndelete_key=none\n")
+        let settings = read_options(store)
+        assert settings.appearance == "light" && settings.motion == "system" && settings.delete_key == "none"
+        assert options_text(settings).contains("future=keep")
+        assert parse_options("broken").motion == "system"
+    }
+}
+
+test "preferences preserve a newer version and never obscure pending conflicts" {
+    let s = sample(2)
+    s.options = parse_options("version=2\nfuture=keep\nreturn_key=rename\ndelete_key=forward\nappearance=contrast\n")
+    change(mut s, .Preferences)
+    change(mut s, .Option { key: "Motion", value: "Reduced" })
+    let saved = options_text(s.options)
+    assert saved.starts_with("version=2\n") && saved.contains("future=keep") && saved.contains("return_key=rename")
+    assert saved.contains("delete_key=forward\n") && saved.contains("appearance=contrast\n")
+    assert enter_offset(s, 15.0) == 0.0
+    let op = Op.Transfer { paths: ["/a/one"], ids: ["1"], dir: "/demo/Work", copy: true, cut: false, ask: true, plan: [] }
+    hear(mut s, .Tangled { op, list: [one_clash("/a/one", false)] })
+    assert !s.preferences && s.tangles.len() == 1
+    change(mut s, .Preferences)
+    assert !s.preferences
+    change(mut s, .Escape)
+    assert s.tangles.is_empty()
+    s.many = true
+    change(mut s, .Preferences)
+    assert !s.preferences && s.many
+}

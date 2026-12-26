@@ -1,0 +1,39 @@
+file a.txt alpha
+file b.txt beta
+size 480 320
+settle
+key a c
+key F2
+key 2 c
+type New-
+key Tab
+type -Final
+settle
+expect shows New-a-Final.txt
+key Enter
+settle
+expect file New-a-Final.txt alpha
+expect file New-b-Final.txt beta
+key z c
+settle
+expect file a.txt alpha
+expect file b.txt beta
+key a c
+key F2
+key 3 c
+type Trip
+key Tab
+key a c
+type 42
+key Tab
+type 3
+settle
+expect shows Trip 042.txt
+key Enter
+settle
+expect file Trip%20042.txt alpha
+expect file Trip%20043.txt beta
+key z c
+settle
+expect file a.txt alpha
+expect file b.txt beta

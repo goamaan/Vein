@@ -111,6 +111,6 @@ By default, `make app` signs the app only for this Mac, so macOS asks for permis
 
 Everything is in `src`. `ops.blood` makes every change to your files, `folder.blood` reads folders, `browser.blood` holds what the window knows, and `window.blood`, `views.blood`, `veins.blood` and `sheets.blood` draw it. `make verify` runs the [full checks](tests/README.md).
 
-[Report a bug](https://github.com/goamaan/Vein/issues/new/choose) or read the [contribution guide](CONTRIBUTING.md).
+Vein isn't taking pull requests, but [bug reports](https://github.com/goamaan/Vein/issues/new/choose) are welcome. See [Contributing](CONTRIBUTING.md) to build your own version.
 
 [MIT license](LICENSE)

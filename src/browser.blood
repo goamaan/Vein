@@ -719,6 +719,9 @@ priv fn beside(s: State, x: f32, y: f32) -> bool {
     dx * dx + dy * dy <= 16.0
 }
 
+/// Whether the pointer has moved so far from the last click that this is a drag.
+priv fn drifted(s: State, x: f32, y: f32) -> bool { (x - s.tap_x).abs() + (y - s.tap_y).abs() > 6.0 }
+
 /// Whether the last click was so short a while ago that another may be the second of two. A drag's events can carry any time.
 priv fn just_clicked(s: State, now: u64) -> bool { s.held_at != 0 && now >= s.held_at && now - s.held_at <= s.pace }
 
@@ -727,7 +730,10 @@ priv fn just_clicked(s: State, now: u64) -> bool { s.held_at != 0 && now >= s.he
 priv fn tap(mut s: State, x: f32, y: f32, at: u64) -> bool {
     let recent = just_clicked(s, at)
     let quick = recent && at - s.held_at <= 400_000_000
-    s.taps = if recent && beside(s, x, y) { s.taps + 1 } else { 1 }
+    // Two clicks are done with, so a slower third one is the first of the next two. Whatever they opened, a folder too, can be
+    // double-clicked right after. Until it has opened, more clicks change nothing.
+    let more = s.taps < 2 || quick || s.next is .Some(.Open)
+    s.taps = if recent && more && beside(s, x, y) { s.taps + 1 } else { 1 }
     s.tap_x = x
     s.tap_y = y
     s.held_at = at
@@ -1676,13 +1682,12 @@ priv fn change(mut s: State, move msg: Msg) {
             } else if menu {
                 if !s.picked[s.rows[row]] { pick(mut s, row, false, false) }
             } else if twice && quick { open_row(mut s, row) }
-            else if twice {
-                pick(mut s, row, false, false)
-                s.opens = true
-                s.strayed = row != under
+            else {
+                // Until it is let go or dragged, a slower second click is a click like any other.
+                if twice { s.opens = true; s.strayed = row != under }
+                if !toggle && !range && s.picks > 1 && s.picked[s.rows[row]] { s.narrow = true; s.cursor = row }
+                else { pick(mut s, row, toggle, range) }
             }
-            else if !toggle && !range && s.picks > 1 && s.picked[s.rows[row]] { s.narrow = true; s.cursor = row }
-            else { pick(mut s, row, toggle, range) }
             if menu { open_menu(mut s, wx, wy) }
         }
         .Drag { x, y } => {
@@ -1707,15 +1712,18 @@ priv fn change(mut s: State, move msg: Msg) {
             s.held = false
             s.band = false
             s.narrow = false
-            if std.mem.replace(mut s.opens, false) { let row = pressed_row(s); if row != UNKNOWN { open_row(mut s, row) } }
+            if std.mem.replace(mut s.opens, false) {
+                let row = pressed_row(s)
+                if s.held_name.starts_with("/") { change(mut s, .Go(s.held_id.clone())) } else if row != UNKNOWN { open_row(mut s, row) }
+            }
         }
-        // The button was taken away rather than let go.
-        .Cancel => { s.opens = false; change(mut s, .Release) }
+        // The button was taken away rather than let go, or let go somewhere else.
+        .Cancel => { s.opens = false; s.held_at = 0; change(mut s, .Release) }
         // Something inside a branch of Veins. It can't be selected, and mustn't stand for the whole folder it is in.
         .TwigPress { path, folder, keep, right, x, y, at } => {
             s.refocus = true
             s.next = .None
-            let _ = tap(mut s, x, y, at)
+            let quick = tap(mut s, x, y, at)
             let twice = s.taps == 2 && !right && s.held_name == path
             // Nothing is left of an earlier press.
             s.held = false
@@ -1725,7 +1733,9 @@ priv fn change(mut s: State, move msg: Msg) {
             if menu && !right { return }
             if right { s.taps = 0 }
             // A folder deeper down opens straight away.
-            if twice { change(mut s, .Go(if folder { move path } else { folder_of(path) })); return }
+            s.held_id = if folder { path.clone() } else { folder_of(path) }
+            if twice && quick { change(mut s, .Go(s.held_id.clone())); return }
+            s.opens = twice
             s.held_name = path.clone()
             if s.renaming { commit_edit(mut s) }
             by_hand(mut s)
@@ -1776,7 +1786,7 @@ priv fn change(mut s: State, move msg: Msg) {
             scroll(mut s, was + dy)
             // Less than this is only a finger resting on the mouse.
             s.held_roll += s.top - was
-            if s.held_roll.abs() > 4.0 { s.held_at = 0 }
+            if s.held_roll.abs() > 4.0 { s.held_at = 0; s.opens = false }
         }
         .ScrollTo(top) => scroll(mut s, top)
         .Grab(y) => { s.grab = y; s.held_at = 0 }

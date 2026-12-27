@@ -106,7 +106,7 @@ expect selected f3.txt
 expect opened f2.txt f3.txt f2.txt f3.txt f2.txt f3.txt
 key \ c
 settle
-# A pointer that went away and came back between the clicks makes them two single clicks.
+# A shaky hand may go to another file and back between the clicks.
 down 600 128
 up 600 128
 frames 2
@@ -116,13 +116,13 @@ down 600 128
 up 600 128
 settle
 expect selected f1.txt
-expect opened f2.txt f3.txt f2.txt f3.txt f2.txt f3.txt
-# One that only shook doesn't.
+expect opened f2.txt f3.txt f2.txt f3.txt f2.txt f3.txt f1.txt
+# A pointer that left the list and came back makes them two single clicks.
 frames 40
 down 600 128
 up 600 128
 frames 2
-move 602 129
+move 80 300
 move 600 128
 down 600 128
 up 600 128

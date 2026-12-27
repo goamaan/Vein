@@ -354,10 +354,12 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
             if e.x > w - 12.0 && tall(s, w) > h { return if just_clicked(s, e.time_ns) { .Send(.Apart(s.hover)) } else { .Pass } }
             .Send(.Press { x: e.x, y: e.y, wx: e.rect.x + e.x, wy: e.rect.y + e.y, row, toggle: m.cmd, range: m.shift, menu, at: e.time_ns })
         }
-        .Up { .. } => .Send(.Release)
+        .Up { .. } => .Send(if s.opens && drifted(s, e.rect.x + e.x, e.rect.y + e.y) { .Cancel } else { .Release })
         .Cancel => .Send(.Cancel)
         .Move => {
             if s.held { return .Send(.Drag { x: e.x, y: e.y }) }
+            // Nothing is held inside a branch of Veins, or any more once the list was read again.
+            if s.opens && drifted(s, e.rect.x + e.x, e.rect.y + e.y) { return .Send(.Cancel) }
             if w != s.wide || h != s.page { return .Send(.Area { w, h }) }
             if s.view == "Veins" && s.over.is_empty() && !s.dropping {
                 if node_at(s, e.x, e.y, w, h) is .Some(n) {
@@ -366,11 +368,10 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
                 }
             }
             let next = row_at(s, e.x, e.y, w, h)
-            // Whatever is clicked elsewhere, coming back afterwards isn't the second click of two.
-            if just_clicked(s, e.time_ns) && !beside(s, e.rect.x + e.x, e.rect.y + e.y) { return .Send(.Apart(next)) }
             if next == s.hover && s.over.is_empty() && !s.outside { .Pass } else { .Send(.Hover(next)) }
         }
-        .Leave => if s.dropping { .Send(.Outside) } else if s.hover == UNKNOWN { .Pass } else { .Send(.Hover(UNKNOWN)) }
+        // A click outside the list may never be heard of here, so coming back afterwards isn't the second click of two.
+        .Leave => if s.dropping { .Send(.Outside) } else if just_clicked(s, e.time_ns) && !beside(s, e.rect.x + e.x, e.rect.y + e.y) { .Send(.Apart(UNKNOWN)) } else if s.hover == UNKNOWN { .Pass } else { .Send(.Hover(UNKNOWN)) }
         .Wheel { dy, .. } => .Send(.Wheel(dy))
         .Focus => if s.in_search { .Send(.InSearch(false)) } else { .Pass }
         .Text { text } => if s.renaming { .Pass } else { .Send(.Type { text: text.clone(), at: e.time_ns }) }

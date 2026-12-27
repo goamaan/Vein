@@ -18,6 +18,7 @@ test "duplicate finder verifies bytes between matching samples and skips links" 
         defer std.sync.Channel.release(move jobs)
         let matches = duplicate_files(dir, dir, false, jobs, replies, 1)
         assert matches.paths.len() == 2 && matches.paths.contains("$dir/one") && matches.paths.contains("$dir/deep/two")
+        assert matches.groups[0].group == 1 && matches.groups[1].group == 1
         assert matches.groups[0].label == matches.groups[1].label
         jobs.close()
         assert duplicate_files(dir, dir, false, jobs, replies, 1).paths.is_empty()
@@ -129,7 +130,7 @@ test "duplicate scans require a readable folder and cannot restore an invalidate
 }
 
 priv fn example_copy(path: str) -> DuplicateRow {
-    DuplicateRow { label: "Set 1 · 9 B", file: Candidate { path: path.clone(), id: "1:2", length: 9, modified: 10 } }
+    DuplicateRow { group: 1, label: "Set 1 · 9 B", file: Candidate { path: path.clone(), id: "1:2", length: 9, modified: 10 } }
 }
 
 test "duplicate selection requires a fresh matching entry in this folder or another" {
@@ -202,4 +203,170 @@ test "changing hidden file visibility drops the saved duplicate scan" {
     assert !s.hidden && s.previous_scan.paths.is_empty()
     change(mut s, .ShowDuplicates)
     assert !s.finder && !s.toast_bad
+}
+
+test "duplicate sets of equal length stay distinct even when their labels coincide" {
+    let s = sample(1)
+    start_duplicates(mut s)
+    let results = Indexed {}
+    for i in 0..4u64 {
+        add_duplicate(mut results, example_copy("/demo/Work/file-$i").file, 1 + i / 2)
+        results.groups[i].label = "Same label"
+    }
+    hear(mut s, .Indexed { serial: s.indexed.serial, paths: move results.paths, groups: move results.groups, note: "" })
+    let text = words(drawn(s, 700.0, 600.0))
+    assert text.contains("Copy 1 of 2") && text.contains("Copy 2 of 2") && !text.contains("of 4")
+}
+
+priv fn begin_duplicate_map(mut s: State, names: Vec<str>) {
+    start_duplicates(mut s)
+    let matches = Indexed {}
+    for i in 0..names.len() {
+        add_duplicate(mut matches, example_copy("${s.path}/${names[i]}").file, 1 + i / 2)
+    }
+    hear(mut s, .Indexed { serial: s.indexed.serial, paths: move matches.paths, groups: move matches.groups, note: "" })
+    change(mut s, .MapDuplicates(s.indexed.serial))
+}
+
+test "duplicate map counts only whole child names, including several sets in one folder" {
+    let s = sample(1)
+    change(mut s, .View("Grid"))
+    pick(mut s, 0, false, false)
+    begin_duplicate_map(mut s, ["Photos/one", "Photos 2/two", "Photos/Deep/three", "four"])
+    assert s.view == "Sizes" && settings_of(s).view == "Grid" && s.picks == 0 && s.loading
+    let listing: Vec<Entry> = [Entry { name: "Photos", folder: true, bytes: 18 }, Entry { name: "Photos 2", folder: true, bytes: 9 },
+        Entry { name: "four", identity: "1:2", bytes: 9, modified: 10 }]
+    answer_with(mut s, "/demo/Work", listing, .None)
+    assert s.duplicate_map.marks.lookup("Photos") == .Some(INDEX_LIMIT + 2)
+    assert s.duplicate_map.marks.lookup("Photos 2") == .Some(INDEX_LIMIT + 1)
+    assert s.duplicate_map.marks.lookup("four") == .Some(3) && s.duplicate_map.count == 4
+    s.system_reduced = true
+    let text = words(drawn(s, 1120.0, 720.0))
+    assert text.contains("Set 2") && text.contains("2 copies") && text.contains("1 copy")
+    go(mut s, "/demo/Work 2")
+    answer_with(mut s, "/demo/Work 2", listing, .None)
+    assert !s.duplicate_map.here && s.duplicate_map.marks.len() == 0
+    change(mut s, .Back)
+    answer_with(mut s, "/demo/Work", listing, .None)
+    assert s.duplicate_map.here && s.duplicate_map.count == 4
+    pick(mut s, 2, false, false)
+    change(mut s, .ShowDuplicates)
+    assert s.ask_at == 3 && s.finder && s.view == "Grid"
+    change(mut s, .Escape)
+    change(mut s, .Escape)
+    assert !s.finder && !s.duplicate_map.here
+}
+
+test "duplicate map refuses old listings and removes marks when an entry changes" {
+    for kind in ["missing", "replaced", "link", "modified", "resized", "folder"] {
+        let s = sample(1)
+        begin_duplicate_map(mut s, ["copy"])
+        let file = Entry { name: "copy", identity: "1:2", bytes: 9, modified: 10 }
+        answer_with(mut s, "/demo/Work", [file.clone()], .None)
+        assert s.duplicate_map.marks.len() == 1
+        pick(mut s, 0, false, false)
+        reload(mut s)
+        if kind == "link" { file.kind = "Link" }
+        if kind == "folder" { file.folder = true }
+        if kind == "replaced" { file.identity = "1:3" }
+        if kind == "modified" { file.modified += 1 }
+        if kind == "resized" { file.bytes += 1 }
+        answer_with(mut s, "/demo/Work", if kind == "missing" { [] } else { [file] }, .None)
+        assert s.previous_scan.invalidated && s.duplicate_map.marks.len() == 0 && s.picks == 0
+        assert words(drawn(s, 480.0, 320.0)).contains("Scan Again")
+        change(mut s, .ShowDuplicates)
+        assert s.indexed.invalidated && s.indexed.paths.is_empty() && s.indexed.groups.is_empty()
+        change(mut s, .MapDuplicates(s.indexed.serial))
+        assert s.finder && !s.loading
+    }
+}
+
+test "duplicate map distinguishes tiny or filtered copies and exits on an explicit view choice" {
+    let s = sample(1)
+    begin_duplicate_map(mut s, ["one", "two"])
+    let files: Vec<Entry> = [Entry { name: "giant", search: "giant", bytes: 1000000 }]
+    for name in ["one", "two"] { files.push(Entry { name: name.clone(), identity: "1:2", bytes: 9, modified: 10 }) }
+    answer_with(mut s, "/demo/Work", files, .None)
+    s.sizing = false
+    assert words(drawn(s, 1120.0, 720.0)).contains("too small to show")
+    change(mut s, .Query("giant"))
+    let text = words(drawn(s, 1120.0, 720.0))
+    assert text.contains("0 of 2 copies shown") && !text.contains("too small")
+    change(mut s, .Escape)
+    assert !s.finder && s.duplicate_map.here
+    change(mut s, .View("Sizes"))
+    assert !s.duplicate_map.here && settings_of(s).view == "Sizes" && !s.previous_scan.paths.is_empty()
+}
+
+test "duplicate map never adopts a pre-scan read or makes hidden names available after a change" {
+    let s = sample(1)
+    s.hidden = true
+    request(mut s, Spot { path: "/demo/Work" })
+    let early = s.gen
+    step_back(mut s)
+    begin_duplicate_map(mut s, [".name"])
+    assert s.adopted == early
+    hear(mut s, .Listed { gen: early, path: "/demo/Work", items: [], ok: true, stamp: 2, locked: false, took: 1 })
+    assert s.loading && !s.previous_scan.invalidated
+    answer_with(mut s, "/demo/Work", [Entry { name: ".name", identity: "1:2", bytes: 9, modified: 10 }], .None)
+    assert s.duplicate_map.here && s.duplicate_map.marks.len() == 1
+    change(mut s, .Hidden)
+    assert s.previous_scan.invalidated && s.previous_scan.paths.is_empty() && s.duplicate_map.marks.len() == 0
+    change(mut s, .ScanAgain)
+    assert s.finder && s.indexed.waiting && s.indexed.folder == "/demo/Work"
+}
+
+test "missing duplicate scan root reopens stale results in the prior view" {
+    let s = sample(1)
+    change(mut s, .View("Grid"))
+    start_duplicates(mut s)
+    let path = "/demo/Work/a"
+    hear(mut s, .Indexed { serial: s.indexed.serial, paths: [path.clone()], groups: [example_copy(path)], note: "" })
+    change(mut s, .Escape)
+    go(mut s, "/demo/Elsewhere")
+    answer_with(mut s, "/demo/Elsewhere", one_file("other"), .None)
+    change(mut s, .ShowDuplicates)
+    change(mut s, .MapDuplicates(s.indexed.serial))
+    assert s.loading && s.view == "Sizes" && !s.finder
+    answer_with(mut s, "/demo/Work", [], .Gone)
+    assert s.view == "Grid" && s.finder && s.path == "/demo/Elsewhere" && s.picks == 0
+    assert s.indexed.invalidated && s.indexed.paths.is_empty() && !s.loading
+    change(mut s, .ScanAgain)
+    assert s.indexed.waiting && s.indexed.folder == "/demo/Work"
+}
+
+test "partial duplicate map stays labelled when the results or window are small" {
+    for note in ["Stopped at the limit. There may be more.", "2 items couldn’t be checked"] {
+        let s = sample(1)
+        begin_duplicate_map(mut s, ["one", "two"])
+        s.previous_scan.note = note.clone()
+        let files: Vec<Entry> = []
+        for name in ["one", "two"] { files.push(Entry { name: name.clone(), identity: "1:2", bytes: 9, modified: 10 }) }
+        answer_with(mut s, "/demo/Work", files, .None)
+        assert words(drawn(s, 1120.0, 720.0)).contains("At least 2 copies")
+        s.details = true
+        assert words(drawn(s, 480.0, 320.0)).contains("2+ copies")
+        change(mut s, .Query("no matches"))
+        assert words(drawn(s, 480.0, 320.0)).contains("0 of 2+")
+        go(mut s, "/demo/Work/Notes")
+        answer_with(mut s, "/demo/Work/Notes", one_file("unique"), .None)
+        assert s.duplicate_map.here && s.duplicate_map.count == 0
+        assert words(drawn(s, 480.0, 320.0)).contains("0 found · partial")
+        assert words(drawn(s, 1120.0, 720.0)).contains("The scan didn’t check everything.")
+    }
+}
+
+test "failed visit outside a duplicate scan keeps its results but a missing marked folder invalidates them" {
+    let s = sample(1)
+    begin_duplicate_map(mut s, ["Archive/one", "Archive/two"])
+    answer_with(mut s, "/demo/Work", [Entry { name: "Archive", folder: true, bytes: 18 }], .None)
+    go(mut s, "/demo/Work 2/Missing")
+    answer_with(mut s, "/demo/Work 2/Missing", [], .Gone)
+    assert s.path == "/demo/Work" && s.duplicate_map.here && s.duplicate_map.count == 2
+    assert s.duplicate_map.marks.lookup("Archive") == .Some(INDEX_LIMIT + 2)
+    assert !s.previous_scan.invalidated && s.previous_scan.paths.len() == 2
+    go(mut s, "/demo/Work/Archive")
+    answer_with(mut s, "/demo/Work/Archive", [], .Gone)
+    assert s.previous_scan.invalidated && s.duplicate_map.here && s.duplicate_map.marks.len() == 0
+    assert words(drawn(s, 480.0, 320.0)).contains("Scan Again")
 }

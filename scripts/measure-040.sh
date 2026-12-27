@@ -1,0 +1,55 @@
+#!/bin/bash
+set -euo pipefail
+echo "TOOLCHAIN"
+sw_vers
+xcode-select -p
+xcodebuild -version
+xcrun --show-sdk-version
+xcrun --find ld
+xcrun ld -v 2>&1
+xcrun clang --version
+blood --version
+shasum -a 256 "$(command -v blood)" | cut -d ' ' -f1
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for sha in bc12143a680a5d293f39fcbaa9a04b1a8429edef 51ecfbd0d8b1e9389a99e79e98263c1b18a4b8b2; do
+    echo "MEASURE $sha"
+    mkdir "$work/$sha"
+    git archive "$sha" | tar -xf - -C "$work/$sha"
+    (
+        cd "$work/$sha"
+        blood pkg fetch
+        make app SIGN=-
+        bin=dist/Vein.app/Contents/MacOS/Vein
+        size -m "$bin"
+        xcrun vtool -show-build "$bin"
+        otool -l "$bin" >loads.txt
+        python3 - "$bin" <<'PY'
+import os, re, sys
+loads = open("loads.txt").read().split("Load command ")[1:]
+def field(chunk, name):
+    return re.search(r"^\s*" + name + r"\s+(\S+)", chunk, re.M)[1]
+for cmd in loads:
+    if "cmd LC_CODE_SIGNATURE" in cmd:
+        print("SIGNATURE",field(cmd,"datasize"))
+    if "cmd LC_SEGMENT_64" not in cmd:
+        continue
+    segment, *sections = cmd.split("Section\n")
+    name = field(segment,"segname")
+    start = int(field(segment,"vmaddr"),0)
+    length = int(field(segment,"filesize"),0)
+    print("SEGMENT",name,length)
+    end = 0
+    for sec in sections:
+        addr = int(field(sec,"addr"),0)
+        size = int(field(sec,"size"),0)
+        print("SECTION",name,field(sec,"sectname"),size)
+        end = max(end,addr-start+size)
+    if name=="__TEXT":
+        print("TEXT_END",end)
+        print("TEXT_SLACK",length-end)
+        print("PAGE_CUT",end-(length-16384))
+print("BINARY",os.stat(sys.argv[1]).st_size)
+PY
+    )
+done

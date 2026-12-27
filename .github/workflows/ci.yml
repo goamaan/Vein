@@ -1,63 +1,26 @@
-name: CI
+name: One-off size measurements (never merge)
 
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   workflow_dispatch:
     inputs:
       expected_sha:
-        description: Full release commit on main
+        description: Expected diagnostics commit
         required: true
         type: string
 
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: true
-
 jobs:
-  suite:
-    name: ${{ github.event_name == 'workflow_dispatch' && 'Release macOS' || 'Verify local Mac' }}
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'macos-15' || 'ubuntu-24.04' }}
+  measure:
+    if: github.ref == 'refs/heads/diagnostics/size-040' && github.sha == inputs.expected_sha
+    name: Compare two ad hoc builds
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Verify the checked-out commit and tree
-        env:
-          VEIN_MAC_RESULT: ${{ vars[format('VEIN_MAC_PR_{0}', github.event.number)] }}
-        run: python3 scripts/ci_tree.py
       - uses: ./.github/actions/blood
-        if: github.event_name == 'workflow_dispatch'
-      - name: Run full release suite on GitHub
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          blood pkg fetch
-          git diff --exit-code -- package.lock
-          make -j2 -f scripts/ci.mk ci-all
-      - name: Record the tested tree
-        run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git diff --exit-code HEAD --
-          echo "Tested $GITHUB_SHA tree $(git rev-parse HEAD^{tree})" >> "$GITHUB_STEP_SUMMARY"
-
-  check:
-    # Neither a skipped draft nor a manual run may report the protected name.
-    name: ${{ github.event_name == 'workflow_dispatch' && 'release-check' || github.event.pull_request.draft && 'draft' || 'check' }}
-    needs: suite
-    # A skipped required job can allow a merge. Run even on failure and
-    # cancellation, and only accept a successful verification job.
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Require the complete suite to pass
-        env:
-          RESULT: ${{ needs.suite.result }}
-        run: test "$RESULT" = success
+      - run: bash scripts/measure-040.sh

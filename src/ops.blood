@@ -319,6 +319,18 @@ priv fn record(mut h: History, move deed: Deed, store: str, mut out: Outcome) ne
     if !commit(mut h, move deed, store) && !out.problem { out.problem = true; out.notice = "Done, but the undo history couldn’t be saved." }
 }
 
+priv fn trash_result(total: u64, gone: u64, far: u64, there: u64, skipped: u64) -> Outcome {
+    let out = Outcome {}
+    if there == total { out.notice = if there == 1 { "That’s already in the Trash." } else { "Those are already in the Trash." } }
+    else if gone + there < total {
+        out.problem = true
+        out.notice = if skipped + gone == total { "Moved $gone to the Trash. Left $skipped because a copy changed." }
+            else { "Moved $gone of $total to the Trash. The rest changed or couldn’t be moved." }
+    } else { out.notice = "Moved ${count_of(gone)} to the Trash" }
+    if far > 0 { out.notice.push(" Use Finder to restore ${count_of(far)} on other disks.") }
+    move out
+}
+
 priv fn run_op(move op: Op, mut h: History, home: str, store: str, meter: u64) -> Outcome needs { Darwin, std.sys.Fs, std.sys.Process } {
     match move op {
         .Permissions { path, id, edit } => change_permissions(path, id, edit, mut h, store)
@@ -401,13 +413,7 @@ priv fn run_op(move op: Op, mut h: History, home: str, store: str, meter: u64) -
                     gone += 1
                 } else if is_far(path, id, home) && system_trash(path) { gone += 1; far += 1 }
             }
-            let out = Outcome { notice: if far > 0 { "Moved ${count_of(gone)} to the Trash. Use Finder to put ${if far == 1 { "it" } else { "them" }} back." } else { "Moved ${count_of(gone)} to the Trash" } }
-            if skipped > 0 {
-                out.problem = true
-                out.notice = "Moved $gone to the Trash. Left ${paths.len() - gone} because a copy changed."
-                if far > 0 { out.notice.push(" Use Finder to restore items on other disks.") }
-            } else if there == paths.len() { out.notice = if there == 1 { "That’s already in the Trash." } else { "Those are already in the Trash." } }
-            else if gone + there < paths.len() { out.problem = true; out.notice = "Moved $gone of ${paths.len()} to the Trash. The rest changed or couldn’t be moved." }
+            let out = trash_result(paths.len(), gone, far, there, skipped)
             record(mut h, move deed, store, mut out)
             move out
         }

@@ -172,7 +172,7 @@ priv fn review_copies(mut s: State, serial: u64, hands: u64, move rows: Vec<Dupl
     s.anchor = 1
     show_row(mut s, 1)
     let summary = if s.picks == 1 { "Selected 1 extra copy." } else { "Selected ${s.picks} extra copies." }
-    if skipped > 0 { invalidate_duplicates(mut s); summary.push(" Skipped $skipped ${if skipped == 1 { "set" } else { "sets" }} that may have changed.") }
+    if skipped > 0 { invalidate_duplicates(mut s); summary.push(" Skipped $skipped ${if skipped == 1 { "set" } else { "sets" }} that couldn’t be verified.") }
     say(mut s, summary, false, false)
 }
 

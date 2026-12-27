@@ -1910,10 +1910,10 @@ priv fn change(mut s: State, move msg: Msg) {
         .Paste(move_here) => {
             if s.clip.is_empty() { return }
             let copy = !(s.cut || move_here)
+            if !copy && s.checked_clip { refuse_cut(mut s); return }
             let paths = s.clip.clone()
             let dir = s.path.clone()
             if dir == trash_dir(s.home) {
-                if s.checked_clip { refuse_cut(mut s); return }
                 if copy { say(mut s, "Files can only be moved to the Trash, not copied there.", true, false); return }
                 let which = s.clip_ids.clone()
                 s.clip = []

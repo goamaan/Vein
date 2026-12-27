@@ -231,3 +231,37 @@ test "extra copies verify the new keeper after a manual swap" {
         assert !perform(.Undo, mut h, b.root, b.store).problem
     }
 }
+
+test "extra copies cannot bypass the checks with Move Here in another folder or below Trash" {
+    let s = sample_review()
+    change(mut s, .SelectAll)
+    change(mut s, .Copy)
+    change(mut s, .Escape)
+    change(mut s, .Escape)
+    for dir in ["/demo/.Trash/Old", "/demo/Elsewhere"] {
+        s.path = dir.clone()
+        change(mut s, .Paste(true))
+        assert s.outbox.is_empty() && s.checked_clip && s.clip.len() == 5
+    }
+    change(mut s, .Paste(false))
+    assert s.outbox.len() == 1 && s.outbox[0] is .Act { op: .Transfer { copy: true, .. } }
+}
+
+test "extra copies preserve the Finder recovery notice on a partial external move" {
+    for skipped in [0u64, 1] {
+        let out = trash_result(2, 1, 1, 0, skipped)
+        assert out.problem && out.notice.contains("Finder to restore 1 item") && out.notice.contains("Moved 1")
+    }
+    let local = trash_result(2, 1, 0, 0, 1)
+    assert local.problem && !local.notice.contains("Finder")
+}
+
+test "extra copies offer Scan Again even when no files from an incomplete scan could be compared" {
+    let s = sample(1)
+    start_duplicates(mut s)
+    hear(mut s, .Indexed { serial: s.indexed.serial, paths: [], note: "1 item couldn’t be checked" })
+    assert !can_select_extras(s)
+    assert words(drawn(s, 480.0, 320.0)).contains("Scan Again")
+    change(mut s, .ScanAgain)
+    assert s.indexed.waiting && s.indexed.folder == s.path
+}

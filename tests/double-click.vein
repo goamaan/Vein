@@ -179,12 +179,15 @@ settle
 expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt f15.txt
 # A file that goes away between the clicks opens nothing, and nor does the one that takes its place.
 key Home
+stall .
+key r c
+frames 4
 down 600 380
 up 600 380
 frames 2
 expect selected f25.txt
 vanish f25.txt
-key r c
+release .
 frames 8
 expect absent f25.txt
 down 600 380
@@ -247,3 +250,50 @@ down 841 115
 up 841 115
 settle
 expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt f15.txt
+# Nor when the window was another size just for that click on the scroll bar.
+frames 30
+down 1100 112
+up 1100 112
+size 1115 720
+down 1104 115
+up 1104 115
+size 1120 720
+down 1101 115
+up 1101 115
+settle
+expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt f15.txt
+# The scroll bar still moves the list, also right after a new size.
+frames 30
+expect scroll 0
+size 1115 720
+down 1106 115
+move 1106 200
+move 1106 700
+up 1106 700
+settle
+expect scroll 1059
+key Home
+size 1120 720
+settle
+# Anything done between the clicks makes them two clicks, for what is under the pointer by then.
+down 600 100
+up 600 100
+frames 2
+key 2 co
+frames 2
+down 600 100
+up 600 100
+settle
+key 1 co
+settle
+key Home
+down 600 100
+up 600 100
+frames 2
+wheel 600 100 56
+frames 2
+down 600 100
+up 600 100
+settle
+expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt f15.txt
+expect scroll 56

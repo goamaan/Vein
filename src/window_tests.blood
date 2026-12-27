@@ -1881,13 +1881,22 @@ test "a double-click needs both clicks, and ⌘ and ⇧ only select" {
         change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks: 2, toggle: false, range: false, menu: false, at })
         assert s.outbox.is_empty() && s.picks == 1 && s.picked[s.rows[3]]
     }
-    // Nor is one that follows a click inside a branch of Veins, or one on the scroll bar, which nothing is heard of.
-    for (between, x) in [("a branch", 100.0f32), ("the bar", 100.0), ("the bar, right beside it", 897.0)] {
-        change(mut s, .Press { x, y: 5.0, wx: 5.0, wy: 5.0, row: 6, clicks: 1, toggle: false, range: false, menu: false })
-        if between == "a branch" { change(mut s, .TwigPress { path: "/demo/Work/Archive/x", folder: false, keep: false, right: false, x, y: 5.0 }) }
-        change(mut s, .Press { x: if between == "the bar" { 897.0 } else { x }, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks: 2, toggle: false, range: false, menu: false })
-        assert s.outbox.is_empty() && s.picks == 1 && s.picked[s.rows[3]]
+    // Nor is one that follows a click inside a branch of Veins, one on the scroll bar, one in another place or a scroll. A finger
+    // resting on the mouse isn't a scroll.
+    for (n, between) in [(1u64, "a branch"), (2, "the bar"), (3, "another place"), (4, "a scroll"), (5, "a finger")] {
+        let at = n * 1_000_000_000
+        s.window_h = if between == "a scroll" || between == "a finger" { 200.0 } else { 720.0 }
+        change(mut s, .Press { x: 100.0, y: 5.0, wx: 5.0, wy: 5.0, row: 6, clicks: 1, toggle: false, range: false, menu: false, at })
+        if between == "a branch" { change(mut s, .TwigPress { path: "/demo/Work/Archive/x", folder: false, keep: false, right: false, x: 100.0, y: 5.0 }) }
+        if between == "the bar" { change(mut s, .Grab(0.0)) }
+        if between == "a scroll" { for _ in 0..3u64 { change(mut s, .Wheel(2.0)) } }
+        if between == "a finger" { for _ in 0..3u64 { change(mut s, .Wheel(-2.0)); change(mut s, .Wheel(2.0)) } }
+        change(mut s, .Press { x: if between == "another place" { 105.0 } else { 100.0 }, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks: 2, toggle: false, range: false, menu: false, at: at + 200_000_000 })
+        let opens = between == "a finger"
+        assert "$between ${s.outbox.len()} ${s.picks} ${s.picked[s.rows[if opens { 6u64 } else { 3u64 }]]}" == "$between ${if opens { 1u64 } else { 0u64 }} 1 true"
+        s.outbox = []
     }
+    s.window_h = 720.0
     for (toggle, range) in [(true, false), (false, true)] {
         pick(mut s, 1, false, false)
         for clicks in [1u32, 2] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks, toggle, range, menu: false }) }

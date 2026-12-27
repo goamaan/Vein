@@ -255,6 +255,8 @@ priv struct State {
     held_name: str = ""
     held_id: str = ""
     held_at: u64 = 0
+    /// How far the list has been scrolled since.
+    held_roll: f32 = 0.0
     /// A click on one of several selected items narrows the selection only if it wasn't a drag.
     narrow: bool = false
     band: bool = false
@@ -526,10 +528,7 @@ priv fn measure(mut s: State) {
     if s.window_w <= 0.0 || s.window_h <= 0.0 { return }
     let f = frame_of(s, s.window_w, s.window_h)
     // The pointer reports sizes to a sixteenth of a point.
-    let changed = (f.width - s.wide).abs() > 0.1
-    // The scroll bar moves with the edge, so a click on it could no longer be told from one on a file. Forget the last click.
-    if changed { s.held_at = 0 }
-    if changed || (f.page - s.page).abs() > 0.1 { s.wide = f.width; s.page = f.page }
+    if (f.width - s.wide).abs() > 0.1 || (f.page - s.page).abs() > 0.1 { s.wide = f.width; s.page = f.page }
 }
 
 priv fn show_row(mut s: State, row: u64) {
@@ -1594,13 +1593,11 @@ priv fn change(mut s: State, move msg: Msg) {
             // A third quick click adds nothing to a double-click that waits for a name to be saved.
             if clicks > 2 && s.next is .Some(.Open) { return }
             // The second click is for the file the first one was on, which may be in another place by now. If the first one
-            // was on no file, this is a click like any other. The toolkit counts clicks by the same time and distance, its
-            // INPUT_CLICK_WINDOW_NS and INPUT_CLICK_RADIUS_SQ, but also those that never get here, on the scroll bar. Right
-            // beside it one of those may have come between, so there both have to be on the same file as well.
+            // was on no file, or anything was done in between, this is a click like any other. The time and the distance are the
+            // toolkit's, its INPUT_CLICK_WINDOW_NS and INPUT_CLICK_RADIUS_SQ.
             let dx = x - s.held_x
             let dy = y - s.held_y
-            let twice = clicks == 2 && !menu && !toggle && !range && !s.held_name.is_empty() && at - s.held_at <= 400_000_000 && dx * dx + dy * dy <= 16.0 &&
-                (x < s.wide - 16.0 || pressed_row(s) == under)
+            let twice = clicks == 2 && !menu && !toggle && !range && !s.held_name.is_empty() && at - s.held_at <= 400_000_000 && dx * dx + dy * dy <= 16.0
             let row = if twice { pressed_row(s) } else { under }
             s.held_name = ""
             if s.menu { s.menu = false; if !menu { return } }
@@ -1614,6 +1611,7 @@ priv fn change(mut s: State, move msg: Msg) {
             s.held_y = y
             s.held_name = if row < s.rows.len() { s.items[s.rows[row]].name.clone() } else { "" }
             s.held_at = at
+            s.held_roll = 0.0
             s.held_id = if row < s.rows.len() { s.items[s.rows[row]].identity.clone() } else { "" }
             s.narrow = false
             s.band = false
@@ -1707,9 +1705,15 @@ priv fn change(mut s: State, move msg: Msg) {
         .Faded => s.lit = false
         .Rested(n) => { if n == s.stir { s.rested = n } }
         .Splashed(n) => { if n == s.splash_n { s.splashing = false } }
-        .Wheel(dy) => { let to = s.top + dy; scroll(mut s, to) }
+        .Wheel(dy) => {
+            let was = s.top
+            scroll(mut s, was + dy)
+            // Less than this is only a finger resting on the mouse.
+            s.held_roll += s.top - was
+            if s.held_roll.abs() > 4.0 { s.held_at = 0 }
+        }
         .ScrollTo(top) => scroll(mut s, top)
-        .Grab(y) => s.grab = y
+        .Grab(y) => { s.grab = y; s.held_at = 0 }
         .Move { by, extend } => {
             if s.rows.is_empty() { return }
             s.refocus = true

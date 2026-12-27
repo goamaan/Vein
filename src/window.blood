@@ -352,8 +352,8 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
             let row = row_at(s, e.x, e.y, w, h)
             // The name being typed takes its own clicks. One beside it saves the name.
             if !menu && is_edited(s, row) && in_name(s, e.x, e.y, w) { return .Pass }
-            // The scroll bar handles its own drags.
-            if e.x > w - 12.0 && tall(s, w) > h { return .Pass }
+            // The scroll bar handles its own drags. A click on it right after one on a file is not the first of two on the next.
+            if e.x > w - 12.0 && tall(s, w) > h { return if e.time_ns - s.held_at <= 400_000_000 { .Send(.Grab(0.0)) } else { .Pass } }
             .Send(.Press { x: e.x, y: e.y, wx: e.rect.x + e.x, wy: e.rect.y + e.y, row, clicks, toggle: m.cmd, range: m.shift, menu, at: e.time_ns })
         }
         .Up { .. } => .Send(.Release)

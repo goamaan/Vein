@@ -692,8 +692,7 @@ priv fn take_name(mut s: State, path: str) {
     // The selection knows its files by name.
     let on = s.picked[i]
     mark(mut s, i, false)
-    s.items[i].search = std.text.lower(leaf(now))
-    s.items[i].name = move now
+    renamed(mut s.items[i], move now)
     mark(mut s, i, on)
 }
 
@@ -1592,10 +1591,12 @@ priv fn change(mut s: State, move msg: Msg) {
             // A third quick click adds nothing to a double-click that waits for a name to be saved.
             if clicks > 2 && s.next is .Some(.Open) { return }
             // The second click is for the file the first one was on, which may be in another place by now. If the first one
-            // was on no file, this is a click like any other. The time is the toolkit's, its INPUT_CLICK_WINDOW_NS. It also counts
-            // clicks on the scroll bar, which never get here. One may have come between two right beside it, so there both have
-            // to be on the same file.
-            let twice = clicks == 2 && !menu && !toggle && !range && !s.held_name.is_empty() && at - s.held_at <= 400_000_000 &&
+            // was on no file, this is a click like any other. The toolkit counts clicks by the same time and distance, its
+            // INPUT_CLICK_WINDOW_NS and INPUT_CLICK_RADIUS_SQ, but also those that never get here, on the scroll bar. Right
+            // beside it one of those may have come between, so there both have to be on the same file as well.
+            let dx = x - s.held_x
+            let dy = y - s.held_y
+            let twice = clicks == 2 && !menu && !toggle && !range && !s.held_name.is_empty() && at - s.held_at <= 400_000_000 && dx * dx + dy * dy <= 16.0 &&
                 (x < s.wide - 16.0 || pressed_row(s) == under)
             let row = if twice { pressed_row(s) } else { under }
             s.held_name = ""

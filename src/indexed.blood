@@ -187,12 +187,12 @@ priv fn index_worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Repl
         let .Ok(job) = try jobs.recv() else { break }
         if job is .Duplicates { serial, folder, home, hidden } {
             let result = duplicate_files(folder, home, hidden, jobs, replies, serial)
-            let _ = replies.send(.Indexed { serial, paths: result.paths.clone(), groups: result.groups.clone(), note: result.note.clone() })
+            send_reply(replies, .Indexed { serial, paths: result.paths.clone(), groups: result.groups.clone(), note: result.note.clone() })
         }
         if job is .Index { serial, folder, query, hidden } {
             if query.is_empty() || jobs.len() > 0 { continue }
             let result = indexed_results(folder, query, hidden, || jobs.len() == 0 && !jobs.is_closed())
-            let _ = replies.send(.Indexed { serial, paths: result.paths.clone(), note: result.note.clone() })
+            send_reply(replies, .Indexed { serial, paths: result.paths.clone(), note: result.note.clone() })
         }
     }
 }

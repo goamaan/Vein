@@ -540,6 +540,8 @@ test "the Trash folder itself never moves, whatever is moved with it" {
             assert perform(.Rename { path: way.clone(), id: identity_of(way), name: "Gone" }, mut h, r, b.store).notice == TRASH_STAYS
             assert perform(.RenameMany { paths: ["$r/A/first", way.clone()], ids: ids.clone(), names: ["one", "Gone"] }, mut h, r, b.store).notice == TRASH_STAYS && std.sys.Fs.exists("$r/A/first")? && std.sys.Fs.exists(bin)?
             assert if cut { out.left == paths && out.left_ids == ids } else { out.left.is_empty() && out.left_ids.is_empty() }
+            // Move to Trash can't put it inside itself, and never hands it to macOS, which is only for another disk.
+            assert !is_far(way, identity_of(way), r) && !perform(.Trash { paths: [way.clone()], ids: [identity_of(way)] }, mut h, r, b.store).did && std.sys.Fs.read_text("$bin/x")? == ".Trash/x"
         } }
         // An older Vein could move it, and Undo and Redo still know how. It was put back, and has been used since.
         std.sys.Fs.rename("$r/.Trash", "$r/A/.Trash")?

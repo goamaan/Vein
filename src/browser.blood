@@ -1316,8 +1316,7 @@ priv fn drop_files(mut s: State, files: Vec<str>, copy: bool) {
     if paths.is_empty() { return }
     if dir == trash_dir(s.home) {
         if copy { say(mut s, "Files can only be moved to the Trash, not copied there.", true, false) }
-        else if paths.contains(dir) { say(mut s, TRASH_STAYS, false, false) }
-        else { act(mut s, .Trash { paths: move paths, ids: move ids }) }
+        else { act(mut s, .Trash { paths: move paths, ids: move ids, drag: true }) }
     } else { act(mut s, .Transfer { paths: move paths, ids: move ids, dir: move dir, destination, copy, cut: false, ask: true, plan: [] }) }
 }
 

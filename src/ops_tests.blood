@@ -570,7 +570,7 @@ test "the Trash folder itself never moves, whatever is moved with it" {
         assert job is .Act { op } && op is .Transfer { copy: false, .. } && perform(op.clone(), mut h, r, b.store).notice == TRASH_STAYS && std.sys.Fs.exists("$bin/x")?
         // Nor do the others when it is dropped in itself, or in a folder inside it, by either path.
         std.sys.Fs.make_dir_all("$bin/Old")?
-        for (way, to) in [(bin.clone(), "$bin/Old"), ("$r/B/around/.Trash", "$r/B/around/.Trash/Old"), ("$r/B/around/.Trash", "$r/B/around/.Trash")] {
+        for (way, to) in [(bin.clone(), "$bin/Old"), ("$r/B/around/.Trash", "$r/B/around/.Trash/Old"), ("$r/B/around/.Trash", "$r/B/around/.Trash"), (bin.clone(), bin.clone()), ("$r/B/around/.Trash", bin.clone())] {
             let s = sample(1)
             s.home = r.clone()
             s.lift = ["$r/A/first", way.clone()]
@@ -580,15 +580,10 @@ test "the Trash folder itself never moves, whatever is moved with it" {
             s.hover = UNKNOWN
             drop_files(mut s, ["$r/A/first", way.clone()], false)
             let .Ok(job) = try s.outbox.pop() else { assert false; return }
-            assert job is .Act { op } && perform(op.clone(), mut h, r, b.store).notice == TRASH_STAYS && std.sys.Fs.exists("$r/A/first")? && std.sys.Fs.exists("$bin/x")?
+            let .Act { op } = move job else { assert false; return }
+            let out = perform(move op, mut h, r, b.store)
+            assert out.notice == TRASH_STAYS && out.left.is_empty() && std.sys.Fs.exists("$r/A/first")? && std.sys.Fs.exists("$bin/x")?
         }
-        let s = sample(1)
-        s.home = r.clone()
-        s.dropping = true
-        s.path = bin.clone()
-        s.hover = UNKNOWN
-        drop_files(mut s, ["$r/A/first", bin.clone()], false)
-        assert s.outbox.is_empty() && s.toast == TRASH_STAYS
         std.sys.Fs.remove_tree("$bin/Old")?
         // Without it, the others move.
         assert !perform(haul(["$r/A/first", "$r/A/last"], "$r/B", false, []), mut h, r, b.store).problem && std.sys.Fs.read_text("$r/B/last")? == "A/last"

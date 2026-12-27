@@ -22,7 +22,7 @@ priv enum Op {
     /// With `ask`, nothing is touched until `plan` has an answer for every name that is already taken.
     Transfer { paths: Vec<str>, ids: Vec<str>, dir: str, copy: bool, cut: bool, ask: bool, plan: Vec<Ruling>, destination: str = "" }
     /// `cut` when pasted there, so that nothing moves if the Trash folder itself is among them, and it all stays cut.
-    Trash { paths: Vec<str>, ids: Vec<str>, cut: bool = false }
+    Trash { paths: Vec<str>, ids: Vec<str>, cut: bool = false, drag: bool = false }
     RenameMany { paths: Vec<str>, ids: Vec<str>, names: Vec<str> }
     Compress { paths: Vec<str>, ids: Vec<str>, dir: str }
     /// Returns items from the Trash to the folders they came from.
@@ -308,8 +308,8 @@ priv fn has_trash(paths: Vec<str>, home: str) -> bool needs { std.sys.Fs } {
     if !bin.is_empty() { for p in paths { if identity_of(p) == bin { return true } } }
     false
 }
-/// Refuses to move the Trash folder, and leaves everything cut.
-priv fn trash_stays(paths: Vec<str>, ids: Vec<str>) -> Outcome { Outcome { notice: TRASH_STAYS, left: paths.clone(), left_ids: ids.clone() } }
+/// Refuses to move the Trash folder, and leaves everything that was cut as it was.
+priv fn trash_stays(paths: Vec<str>, ids: Vec<str>, cut: bool) -> Outcome { if cut { Outcome { notice: TRASH_STAYS, left: paths.clone(), left_ids: ids.clone() } } else { Outcome { notice: TRASH_STAYS } } }
 @inline(never)
 priv fn failed(text: str) -> Outcome { Outcome { notice: text.clone(), problem: true } }
 
@@ -352,7 +352,7 @@ priv fn run_op(move op: Op, mut h: History, home: str, store: str, meter: u64) -
                 return failed("The destination folder changed. Open it again before transferring.")
             }
             // Everything that was cut stays cut, so this comes before anything is left out.
-            if !copy && has_trash(paths, home) { return if cut { trash_stays(paths, ids) } else { Outcome { notice: TRASH_STAYS } } }
+            if !copy && has_trash(paths, home) { return trash_stays(paths, ids, cut) }
             outermost(mut paths, mut ids)
             if ask {
                 let open = clashes(paths, ids, dir, plan)
@@ -376,8 +376,8 @@ priv fn run_op(move op: Op, mut h: History, home: str, store: str, meter: u64) -
             if gone == paths.len() { Outcome { notice: "Deleted ${count_of(gone)}" } }
             else { failed("Deleted $gone of ${paths.len()}. The rest changed or are locked.") }
         }
-        .Trash { paths, ids, cut } => {
-            if cut && has_trash(paths, home) { return trash_stays(paths, ids) }
+        .Trash { paths, ids, cut, drag } => {
+            if (cut || drag) && has_trash(paths, home) { return trash_stays(paths, ids, cut) }
             outermost(mut paths, mut ids)
             let deed = Deed { title: "Move to Trash" }
             let gone: u64 = 0

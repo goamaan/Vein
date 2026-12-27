@@ -380,3 +380,53 @@ test "when something else has taken the places for pictures, those off screen ma
         }
     }
 }
+
+test "Quick Look keeps its pending path until the single slot is read" {
+    provide { Darwin, Mac, ui.WindowHost, std.sys.Clock.Fixed } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(3)
+        pick(mut s, 1, false, false)
+        dispatch(mut s, on, .Preview)
+        pick(mut s, 2, false, false)
+        dispatch(mut s, on, .Preview)
+        assert on.looks.len() == 1 && preview_finished(on.looks)
+        assert on.looks.try_recv() is .Ok(.QuickLook("/demo/Work/file 0.txt"))
+        dispatch(mut s, on, .Preview)
+        assert on.looks.try_recv() is .Ok(.QuickLook("/demo/Work/file 1.txt"))
+        assert !preview_finished(on.looks)
+        on.looks.close()
+        assert preview_finished(on.looks)
+        dispatch(mut s, on, .Preview)
+        assert on.looks.len() == 0
+    }
+}
+
+test "Quick Look rejects a different job and reports it before exiting" {
+    provide { std.sys.SystemProcess } {
+        let on = new_lines()
+        defer release_lines(move on)
+        assert on.looks.try_send(.SaveOptions("unexpected")).is_ok()
+        on.looks.close()
+        previews(on.looks, on.replies)
+        assert on.replies.try_recv() is .Ok(.Note { text: "Unexpected request in Quick Look." })
+    }
+}
+
+test "quitting with a Quick Look request in flight stops the preview wait" {
+    provide { Darwin, Mac, ui.WindowHost, std.sys.Clock.Fixed } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = sample(1)
+        s.tabs = [Tab { here: Spot { path: s.path.clone() } }]
+        pick(mut s, 1, false, false)
+        dispatch(mut s, on, .Preview)
+        // Take the job as the preview worker would. No real process is started.
+        assert on.looks.try_recv() is .Ok(.QuickLook("/demo/Work/file 0.txt"))
+        assert !preview_finished(on.looks)
+        assert run_update(mut s, .TabClose(0), on)
+        // main closes this channel before cancelling and joining the worker.
+        on.looks.close()
+        assert preview_finished(on.looks)
+    }
+}

@@ -195,6 +195,7 @@ priv struct State {
     indexed: Indexed = Indexed {}
     pending_duplicate: Option<Candidate> = .None
     previous_scan: Indexed = Indexed {}
+    duplicate_map: DuplicateMap = DuplicateMap {}
     picker: AppPicker = AppPicker {}
     finder: bool = false
     /// ⇧⌘G lists places only, so a name that matches nothing can't run a command on the selected files.
@@ -347,7 +348,7 @@ priv struct State {
 priv enum Msg {
     Split, CancelOther, RetryOther, OtherPrivacy, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
     EditPermissions, FocusPermission { serial: u64, waiting: bool }, TogglePermission(u64), ApplyPermissions
-    Preferences, Option { key: str, value: str }, Tags, Tag(str), Duplicates, ShowDuplicates, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Search(ui.FieldChange), Views, NameLeft, NameText(str), Sort(str), Rail, Hidden
+    Preferences, Option { key: str, value: str }, Tags, Tag(str), Duplicates, ShowDuplicates, MapDuplicates(u64), ScanAgain, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Search(ui.FieldChange), Views, NameLeft, NameText(str), Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
     Drag { x: f32, y: f32 }, Release
@@ -1233,6 +1234,7 @@ priv fn stash_tab(mut s: State) {
 }
 
 priv fn load_tab(mut s: State, at: u64) {
+    end_duplicate_map(mut s)
     s.tab = at
     let tab = s.tabs[at].clone()
     s.back = tab.back.clone()
@@ -1397,7 +1399,7 @@ priv fn many_problem(s: State, names: Vec<str>) -> str {
 }
 
 priv fn settings_of(s: State) -> Settings {
-    Settings { saved: s.saved.clone(), favorites: s.favorites.clone(), view: if split(s) { s.previous_view.clone() } else { s.view.clone() }, details: s.details, rail: s.rail, hidden: s.hidden, sort: s.sort.clone(), down: s.down }
+    Settings { saved: s.saved.clone(), favorites: s.favorites.clone(), view: if split(s) { s.previous_view.clone() } else if s.duplicate_map.row != UNKNOWN { s.duplicate_map.view.clone() } else { s.view.clone() }, details: s.details, rail: s.rail, hidden: s.hidden, sort: s.sort.clone(), down: s.down }
 }
 
 priv fn open_picked(mut s: State) {
@@ -1540,7 +1542,7 @@ priv fn change(mut s: State, move msg: Msg) {
         }
         .Rail => { s.arranging = false; s.rail = !s.rail; s.refocus = true; s.save = true }
         .Hidden => { s.hidden = !s.hidden; invalidate_duplicates(mut s); s.save = true; reload(mut s); refresh_other(mut s) }
-        .View(v) => { commit_edit(mut s); if split(s) && v != "List" { toggle_split(mut s); if split(s) { return } }; s.view = move v; s.save = true; s.refocus = true; let top = s.top; scroll(mut s, top); if !s.rows.is_empty() { show_row(mut s, s.cursor) }
+        .View(v) => { commit_edit(mut s); if split(s) && v != "List" { toggle_split(mut s); if split(s) { return } }; s.duplicate_map = DuplicateMap {}; s.view = move v; s.save = true; s.refocus = true; let top = s.top; scroll(mut s, top); if !s.rows.is_empty() { show_row(mut s, s.cursor) }
             s.twig = ""
             s.dive = Spotlight { x: 0.42, y: 0.42, w: 0.16, h: 0.16 }
             s.blooming = mapped(s.view)
@@ -1810,6 +1812,8 @@ priv fn change(mut s: State, move msg: Msg) {
         .Tags => show_tags(mut s)
         .Tag(value) => toggle_tag(mut s, value)
         .Duplicates => start_duplicates(mut s)
+        .ScanAgain => scan_again(mut s)
+        .MapDuplicates(serial) => map_duplicates(mut s, serial)
         .ShowDuplicates => show_duplicates(mut s)
         .SearchMac => start_indexed(mut s, false)
         .SearchDocs => start_indexed(mut s, true)
@@ -1853,6 +1857,7 @@ priv fn change(mut s: State, move msg: Msg) {
             else if s.arranging { s.arranging = false }
             else if !s.query.is_empty() { clear_search(mut s) }
             else if s.cut { s.cut = false; s.clip = []; if !s.toast_bad && !s.toast_undo { s.toast = "" } }
+            else if s.duplicate_map.here && s.picks == 0 { show_duplicates(mut s) }
             else { clear_picks(mut s); by_hand(mut s) }
         }
         .CloseMenu => s.refocus = true

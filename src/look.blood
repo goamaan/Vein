@@ -49,11 +49,13 @@ priv fn symbol(mut v: ui.View<Msg>, key: str, name: str, size: f32, color: u32) 
     v.system_symbol(key, name, size + 5.0, size, 1, .Color { color: rgb(color) })
 }
 
+@inline(never)
 priv fn rule(mut v: ui.View<Msg>, key: str) {
     v.rect(key, ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(rgb(LINE)) }) })
 }
 
 /// A quiet square button holding one symbol.
+@inline(never)
 priv fn tool(mut v: ui.View<Msg>, key: str, icon: str, enabled: bool, move msg: Msg) {
     let style = v.style(ui.Style {
         radius: 6.0, opacity: if enabled { 1.0 } else { 0.38 }
@@ -67,13 +69,18 @@ priv fn tool(mut v: ui.View<Msg>, key: str, icon: str, enabled: bool, move msg: 
 
 /// A labelled button. `strong` marks the one main action in view.
 priv fn button(mut v: ui.View<Msg>, key: str, label: str, strong: bool, enabled: bool, move msg: Msg) {
+    sized_button(mut v, key, label, strong, enabled, move msg, 28.0)
+}
+
+@inline(never)
+priv fn sized_button(mut v: ui.View<Msg>, key: str, label: str, strong: bool, enabled: bool, move msg: Msg, height: f32) {
     let style = v.style(ui.Style {
         radius: 6.0
         bg: .Some(rgb(if strong && enabled { RED_FILL } else { RAISED }))
         hover_bg: if enabled { .Some(rgb(if strong { 0xdb2a43 } else { 0x2f2a2b })) } else { .None }
         pressed_bg: if enabled { .Some(rgb(if strong { 0xb51b31 } else { 0x383233 })) } else { .None }
     })
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(height), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style }) { mut v =>
         v.text("label", label, ink(mut v, if !enabled { FAINT } else if strong { 0xffffff } else { INK }, DETAIL, ui.FACE_MEDIUM))
     }
     if enabled { v.on_click(move msg); v.describe(0, label) }
@@ -95,6 +102,7 @@ priv fn plain_text(name: str) -> str {
 }
 
 /// Shortens in the middle, so the ending and the extension stay readable.
+@inline(never)
 priv fn fit(mut v: ui.View<Msg>, text: str, room: f32, font: ui.Font) -> str {
     if v.measure_text(text, font) <= room { return text.clone() }
     let lo: u64 = 0

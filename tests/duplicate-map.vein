@@ -1,0 +1,73 @@
+dir Archive
+file Archive/first.txt identical
+file second.txt identical
+file third.txt different
+settle
+key 2 co
+key End
+key k c
+type Find Duplicates
+key Enter
+settle
+key Down
+key 3 co
+settle
+expect view Sizes
+expect unselected
+expect shows Set 1
+expect shows 1 copy  ›
+# A folder badge must never imply selection of the folder.
+key Back c
+settle
+expect file Archive/first.txt identical
+expect file second.txt identical
+key Home
+key Esc
+settle
+expect unselected
+expect view Sizes
+key Esc
+settle
+expect view Grid
+expect shows Duplicates in “Work”
+# On return, the highlight is still on the second match.
+key Enter
+settle
+expect selected second.txt
+key k c
+type Show Duplicates
+key Enter
+settle
+key 3 co
+settle
+key Home
+key Down c
+settle
+expect path Archive
+expect shows Set 1
+replace Archive/first.txt different
+key r c
+settle
+expect unselected
+expect shows Files changed since this scan.
+size 480 320
+key i c
+settle
+expect shows Out of date
+key Esc
+settle
+expect shows Duplicates in “Work”
+expect shows Files changed since this scan.
+key Enter
+settle
+expect unselected
+key F5
+settle
+expect shows Duplicates in “Work”
+expect shows Copy 1 of 2
+key Esc
+key Esc
+settle
+expect view Grid
+expect file Archive/first.txt different
+expect file second.txt identical

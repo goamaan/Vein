@@ -115,20 +115,37 @@ priv fn size_map(s: State, mut v: ui.View<Msg>, all: Vec<Tile>, width: f32, page
         let e = s.items[s.rows[t.row]]
         let on = s.picked[s.rows[t.row]]
         let target = s.dropping && s.hover == t.row && e.folder && !(s.lifting && on)
-        let heat = (e.bytes.to_f32() / biggest).sqrt()
+        let mark = if s.duplicate_map.here { s.duplicate_map.marks.lookup(e.name) ?? UNKNOWN } else { UNKNOWN }
+        let heat = if s.duplicate_map.here && mark == UNKNOWN && !s.previous_scan.invalidated { 0.0 } else { (e.bytes.to_f32() / biggest).sqrt() }
         let fill = ui.Color.over_srgb(rgb(0x2a2022), rgb(0xb3203a), heat * 0.9)
+        let full = all[k].w > 92.0 && all[k].h > 78.0
+        let small = !full && mark != UNKNOWN
         let style = v.style(ui.Style {
             radius: 6.0, bg: .Some(fill), border_w: if on || target { 2.0 } else { 0.0 }, border: if target { .Some(rgb(0xff8a98)) } else if on { .Some(rgb(0xffffff)) } else { .None }
-            pad: ui.Insets.xy(10.0, 8.0), clip_children: true, fade_enter: true
+            pad: if small && (t.w <= 59.0 || t.h <= 31.0) { ui.Insets.all(3.0) } else { ui.Insets.xy(10.0, 8.0) }, clip_children: true, fade_enter: true
         })
         v.col_ix(k, ui.Box { h: .Fill, pad: ui.Insets { left: t.x + 1.5, top: t.y + 1.5 } }) { mut v =>
             let w = std.num.max(t.w - 3.0, 1.0)
             let h = std.num.max(t.h - 3.0, 1.0)
             v.col("tile", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 1.0, style }) { mut v =>
-                if w > 56.0 && h > 28.0 { v.text_box("name", fit(mut v, display_name(e.name), w - 20.0, ui.Font.sized(BODY, ui.FACE_MEDIUM)), .Fill, .Fixed(17.0), ink(mut v, 0xffffff, BODY, ui.FACE_MEDIUM)) }
-                if w > 56.0 && h > 46.0 { v.text_box("size", size_text(e.bytes), .Fill, .Fixed(16.0), v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(ui.Color.from_rgb(0xffffff, 0.72)) })) }
+                if small {
+                    v.row("compact", ui.Box { h: .Fixed(18.0), gap: 2.0 }) { mut v =>
+                        if w > 56.0 && h > 28.0 { tile_name(mut v, e.name, w - 52.0) }
+                        else { v.spacer("gap", .Fill, .Fixed(1.0)) }
+                        if grown >= 0.99 { copy_badge(mut v, s, mark, true, all[k].w, all[k].h) }
+                    }
+                } else {
+                    if w > 56.0 && h > 28.0 { tile_name(mut v, e.name, w - 20.0) }
+                    if w > 56.0 && h > 46.0 { v.text_box("size", size_text(e.bytes), .Fill, .Fixed(16.0), v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(ui.Color.from_rgb(0xffffff, 0.72)) })) }
+                    if mark != UNKNOWN && grown >= 0.99 {
+                        v.spacer("space", .Fixed(1.0), .Fill)
+                        copy_badge(mut v, s, mark, false, w, h)
+                    }
+                }
             }
-            v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), "${e.name}, ${size_text(e.bytes)}")
+            let description = "${e.name}, ${size_text(e.bytes)}"
+            if mark != UNKNOWN { description.push(if mark >= INDEX_LIMIT { ", contains ${copies_text(mark - INDEX_LIMIT)}" } else { ", duplicate, set ${s.previous_scan.groups[mark].group}" }) }
+            v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), description)
         }
     }
 }
@@ -299,4 +316,68 @@ priv fn rename_sheet(s: State, mut v: ui.View<Msg>) {
             }
         }
     }
+}
+
+priv fn copies_text(n: u64) -> str { if n == 1 { "1 copy" } else { "$n copies" } }
+
+@inline(never)
+priv fn tile_name(mut v: ui.View<Msg>, name: str, room: f32) {
+    v.text_box("name", fit(mut v, display_name(name), room, ui.Font.sized(BODY, ui.FACE_MEDIUM)), .Fill, .Fixed(17.0), ink(mut v, 0xffffff, BODY, ui.FACE_MEDIUM))
+}
+
+@inline(never)
+priv fn copy_badge(mut v: ui.View<Msg>, s: State, mark: u64, small: bool, w: f32, h: f32) {
+    let folder = mark >= INDEX_LIMIT
+    let n = if folder { mark - INDEX_LIMIT } else { s.previous_scan.groups[mark].group }
+    let dot = w < 30.0 || h < 26.0
+    let text = if folder {
+        if !small { "${copies_text(n)}  ›" } else if w < 41.0 { "›" } else { "$n ›" }
+    } else if small { "$n" } else { "Set $n" }
+    v.row("badge", ui.Box { w: .Hug, h: .Fixed(if dot { 6.0 } else { 18.0 }), align: .Center, pad: ui.Insets.xy(if dot { 3.0 } else { 4.0 }, 0.0), style: v.style(ui.Style { bg: .Some(if dot { rgb(0xffffff) } else { rgb(0x181516).with_alpha(0.85) }), radius: 5.0, fade_enter: true }) }) { mut v =>
+        if !dot { v.text("mark", text, ink(mut v, 0xffffff, CAPTION, ui.FACE_MEDIUM)) }
+    }
+    v.decorative()
+}
+
+priv fn duplicate_heading(s: State, mut v: ui.View<Msg>, areas: Vec<Tile>, width: f32) {
+    if width < 285.0 && s.previous_scan.invalidated { tool(mut v, "Back to duplicate results", "chevron.left", true, .ShowDuplicates) }
+    else { sized_button(mut v, "results", "‹  Results", false, true, .ShowDuplicates, 24.0) }
+    if s.previous_scan.invalidated {
+        v.text_box("stale", if width < 435.0 { "Out of date" } else { "Files changed since this scan." }, .Fill, .Fixed(16.0), ink(mut v, SOFT, CAPTION, ui.FACE_MEDIUM))
+        sized_button(mut v, "again", "Scan Again", false, true, .ScanAgain, 24.0)
+        return
+    }
+    let visible: u64 = 0
+    let nested: u64 = 0
+    for t in areas {
+        if t.w < 3.5 || t.h < 3.5 { continue }
+        if s.duplicate_map.marks.lookup(s.items[s.rows[t.row]].name) is .Some(i) {
+            if i >= INDEX_LIMIT { nested += i - INDEX_LIMIT; visible += i - INDEX_LIMIT } else { visible += 1 }
+        }
+    }
+    let n = s.duplicate_map.count
+    let partial = !s.previous_scan.note.is_empty() && s.previous_scan.note != DUPLICATE_NOTE
+    let count = if partial { "$n+" } else { "$n" }
+    let copies = if n == 0 { "No copies found" } else if partial { "At least ${copies_text(n)}" } else { copies_text(n) }
+    let font = ui.Font.sized(CAPTION, ui.FACE_MEDIUM)
+    let room = width - 118.0
+    let where = "$copies in “${display_name(title_of(s, s.path))}”"
+    let text = if n == 0 { copies.clone() } else if visible == n {
+        if partial { "$count copies" } else { copies.clone() }
+    } else { "$visible of $count copies shown" }
+    if v.measure_text(text, font) > room { text = "$visible of $count" }
+    if partial && n == 0 {
+        let notice = "$where. The scan didn’t check everything."
+        text = if v.measure_text(notice, font) <= room { move notice } else { "0 found · partial" }
+    } else if visible < n && s.query.is_empty() && !s.sizing && s.duplicate_map.nested == nested {
+        let more = if visible == 0 { "$where, in items too small to show." }
+            else { "$where. ${n - visible} ${if n - visible == 1 { "is" } else { "are" }} in items too small to show." }
+        if v.measure_text(more, font) <= room { text = move more }
+    } else if visible == n && v.measure_text("$where.", font) <= room {
+        text = "$where."
+        let hint = if partial { "$text The scan didn’t check everything." } else if nested > 0 { "$text Double-click a folder to look inside." } else { "" }
+        if !hint.is_empty() && v.measure_text(hint, font) <= room { text = move hint }
+    }
+    v.text("about", text, ink(mut v, SOFT, CAPTION, ui.FACE_MEDIUM))
+    if partial { v.describe(0, "$copies, $visible shown. The scan didn’t check everything.") }
 }

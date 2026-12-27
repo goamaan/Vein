@@ -1204,6 +1204,7 @@ priv fn whole_trash(mut s: State) -> bool {
     can_settle(s)
 }
 
+@inline(never)
 priv fn act(mut s: State, move op: Op) {
     s.act_hands.push(s.hands)
     let first = s.acting == 0

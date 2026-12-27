@@ -253,11 +253,13 @@ priv fn acted(mut s: State) -> bool {
     then is .Ok(n) && n == s.hands
 }
 
-/// Whether something may not be what was double-clicked any more. A file is looked for again by name and identity, so it can
+/// Whether something may not be what was clicked any more. A file is looked for again by name and identity, so it can
 /// be opened after the same folder has been read again. An item inside a branch of Veins is only a path, which may lead elsewhere.
-priv fn unsettles(s: State, reply: Reply) -> bool {
+priv fn unsettles(s: State, name: str, reply: Reply) -> bool {
     match reply {
-        .Listed { path, ok, other, .. } => !other && (!ok || path != s.path || s.open_name.starts_with("/"))
+        .Listed { path, ok, other, .. } => !other && (!ok || path != s.path || name.starts_with("/"))
+        // The branch it is in has been read again.
+        .Grown { twig, .. } => name.starts_with("${std.path.join(s.path, twig.name)}/")
         .Acted { .. } | .Tangled { .. } => true
         _ => false
     }
@@ -265,8 +267,9 @@ priv fn unsettles(s: State, reply: Reply) -> bool {
 
 priv fn hear(mut s: State, move reply: Reply) {
     s.ask_list = .None
-    // A slower second click that is still held down opens nothing then.
-    if s.opens && unsettles(s, reply) { s.opens = false }
+    // A slower second click that is still held down opens nothing then. A click inside a branch isn't the first of two any more.
+    if s.opens && unsettles(s, s.open_name, reply) { s.opens = false }
+    if s.held_name.starts_with("/") && unsettles(s, s.held_name, reply) { s.held_name = "" }
     match move reply {
         .AccessReady { serial, result } => {
             if s.permissions.waiting && serial == s.permissions.serial {

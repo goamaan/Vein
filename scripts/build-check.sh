@@ -28,7 +28,7 @@ cd "$dir"
 sed -i '' '/^pub fn main()/,$d' src/main.blood
 if [[ "$name" == host ]]; then
     # Permit test-only AppKit dispatch on the disposable host, never in the app.
-    selectors='"initWithFrame:", "setShellHandle:", "rightMouseDown:", "rightMouseUp:", "draggingExited:", "draggingEntered:", "performDragOperation:", "draggingSession:sourceOperationMaskForDraggingContext:", "draggingSession:endedAtPoint:operation:"'
+    selectors='"initWithFrame:", "setShellHandle:", "rightMouseDown:", "rightMouseUp:", "draggingExited:", "draggingEntered:", "performDragOperation:", "draggingSession:sourceOperationMaskForDraggingContext:", "draggingSession:endedAtPoint:operation:", "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"'
     sed -i '' "s/symbols: \[/symbols: [$selectors,/" package.blood
 fi
 blood build "$@" -o run

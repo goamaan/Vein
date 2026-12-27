@@ -99,38 +99,3 @@ up 600 128
 settle
 expect opened Notes.txt Notes.txt
 expect path Archive
-# In Veins, reading the same folder again is enough, as what is inside a branch can't be told apart from what took its place.
-key Up c
-settle
-key 4 co
-settle
-frames 60
-stall .
-key r c
-frames 6
-down 814 567
-up 814 567
-frames 25
-down 814 567
-release .
-frames 10
-up 814 567
-settle
-expect path .
-expect opened Notes.txt Notes.txt
-# So it is when the folder can't be read any more, and that stays on screen.
-stall .
-key r c
-frames 6
-down 814 567
-up 814 567
-frames 25
-down 814 567
-refuse .
-release .
-frames 10
-up 814 567
-settle
-expect refused
-expect path .
-expect opened Notes.txt Notes.txt

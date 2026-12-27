@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import subprocess
 import sys
@@ -14,6 +15,11 @@ def require(ok, reason):
 
 def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
+
+
+def app_version(commit):
+    info = plistlib.loads(subprocess.check_output(["git", "show", f"{commit}:Info.plist"]))
+    return info["CFBundleShortVersionString"], info["CFBundleVersion"]
 
 
 def stack(base, head, body):
@@ -79,6 +85,9 @@ def main():
         git("merge-base", "--is-ancestor", base, head)
         require(git("rev-parse", "HEAD^{tree}") == git("rev-parse", head + "^{tree}"),
                 "Test merge differs from proposed head")
+        if git("diff", "--name-only", base, head, "--", "Info.plist") and app_version(base) != app_version(head):
+            require(pr["head"]["ref"].startswith("release/v"),
+                    "Version and build number changes require a release/v* branch and hosted size check")
         body = pr["body"] or ""
         if pr["head"]["ref"].startswith("stack/") or any(line.startswith("Layer:") for line in body.splitlines()):
             stack(base, head, body)

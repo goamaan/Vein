@@ -91,6 +91,36 @@ test "CI checks the combined tree, current layer tips and every integration comm
     }
 }
 
+test "changing either version field needs the branch that triggers the hosted size check" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-version-branch")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        std.sys.write_text("$root/ci_tree.py", std.sys.Fs.read_text("scripts/ci_tree.py")?)?
+        let _ = ci_git(root, ["init", "-q", "-b", "main"])?
+        let _ = ci_git(root, ["config", "user.name", "Fixture"])?
+        let _ = ci_git(root, ["config", "user.email", "test@example.invalid"])?
+        let plist = "<plist><dict><key>CFBundleShortVersionString</key><string>0.4.0</string><key>CFBundleVersion</key><string>5</string></dict></plist>"
+        std.sys.write_text("$root/Info.plist", plist)?
+        let _ = ci_git(root, ["add", "Info.plist"])?
+        let _ = ci_git(root, ["commit", "-qm", "base"])?
+        let base = ci_git(root, ["rev-parse", "HEAD"])?
+        for (old, new, allowed) in [("0.4.0", "0.5.0", false), (">5<", ">6<", false), ("<dict>", "<dict>\n", true)] {
+            let _ = ci_git(root, ["switch", "-q", "--detach", base.clone()])?
+            std.sys.write_text("$root/Info.plist", plist.replace(old, new))?
+            let _ = ci_git(root, ["commit", "-qam", "change"])?
+            let head = ci_git(root, ["rev-parse", "HEAD"])?
+            let tree = ci_git(root, ["rev-parse", "HEAD^{tree}"])?
+            let sha = ci_git(root, ["commit-tree", tree.clone(), "-p", base.clone(), "-p", head.clone(), "-m", "merge"])?
+            let _ = ci_git(root, ["switch", "-q", "--detach", sha.clone()])?
+            let event = "{\"number\":4,\"repository\":{\"id\":17},\"pull_request\":{\"base\":{\"ref\":\"main\",\"sha\":\"$base\"},\"head\":{\"repo\":{\"id\":17},\"ref\":\"topic\",\"sha\":\"$head\"},\"draft\":false,\"body\":\"\"}}"
+            let pass = "v1:pass:17:4:$base:$head:$tree"
+            assert check_event(root, sha, "pull_request", event, pass)? == allowed
+            assert check_event(root, sha, "pull_request", event.replace("topic", "release/v0.5.0"), pass)?
+        }
+    }
+}
+
 // Compare actual Make recipes, including duplicates like the second budget
 // pass. Independent builds can run in either order.
 priv fn ci_recipes(move targets: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {

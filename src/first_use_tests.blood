@@ -617,6 +617,8 @@ test "every toolbar control stays inside the window" {
             }
         }
         assert seen >= 6
+        // New Folder only makes way in the very narrowest windows, and doesn't come and go in between.
+        if points >= 510 && !dual { assert scene.rect_of(tools.child("New Folder")).is_some() }
         // The folder's name keeps enough room to be read.
         assert scene.rect_of(tools.child("crumbs")) is .Some(r) && r.w >= 80.0
         // The views can always be changed, by the four buttons or the one with a menu, which opens right under it.

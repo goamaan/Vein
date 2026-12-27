@@ -49,3 +49,52 @@ up 468 26
 settle
 item View as Grid
 settle
+# Closed with Esc or a click elsewhere, it leaves the keyboard in Search if that is where it was.
+key f c
+settle
+type t
+settle
+expect rows 2
+down 438 26
+up 438 26
+settle
+expect shows View by Size
+key Esc
+settle
+expect no-menu
+type h
+settle
+expect rows 1
+key Back
+settle
+expect rows 2
+down 438 26
+up 438 26
+settle
+expect shows View by Size
+down 600 500
+up 600 500
+settle
+expect no-menu
+type h
+settle
+expect rows 1
+expect selected threes.txt
+key Esc
+settle
+# The view can be changed while a folder is opening.
+key Home
+stall Sub
+key Enter
+frames 40
+expect opening
+down 438 26
+up 438 26
+frames 4
+item View by Size
+frames 4
+expect view Sizes
+expect opening
+release Sub
+settle
+expect path Sub

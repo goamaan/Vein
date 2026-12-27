@@ -1,0 +1,146 @@
+# A name nothing has been typed into yet is replaced by what is typed, however far the list has moved since.
+file f10.txt 10
+file f11.txt 11
+file f12.txt 12
+file f13.txt 13
+file f14.txt 14
+file f15.txt 15
+file f16.txt 16
+file f17.txt 17
+file f18.txt 18
+file f19.txt 19
+file f20.txt 20
+file f21.txt 21
+file f22.txt 22
+file f23.txt 23
+file f24.txt 24
+file f25.txt 25
+file f26.txt 26
+file f27.txt 27
+file f28.txt 28
+file f29.txt 29
+file f30.txt 30
+file f31.txt 31
+file f32.txt 32
+file f33.txt 33
+file f34.txt 34
+file f35.txt 35
+file f36.txt 36
+file f37.txt 37
+file f38.txt 38
+file f39.txt 39
+file f40.txt 40
+file f41.txt 41
+file f42.txt 42
+file f43.txt 43
+file f44.txt 44
+file f45.txt 45
+file f46.txt 46
+file f47.txt 47
+file f48.txt 48
+file f49.txt 49
+file f50.txt 50
+file f51.txt 51
+file f52.txt 52
+file f53.txt 53
+file f54.txt 54
+file f55.txt 55
+file f56.txt 56
+file f57.txt 57
+file f58.txt 58
+file f59.txt 59
+file f60.txt 60
+file f61.txt 61
+file f62.txt 62
+file f63.txt 63
+file f64.txt 64
+file f65.txt 65
+file f66.txt 66
+file f67.txt 67
+file f68.txt 68
+file f69.txt 69
+settle
+# A nudge.
+key n cs
+settle
+wheel 600 400 10
+settle
+type Invoices
+settle
+expect name shown
+key Enter
+settle
+expect selected Invoices
+key n cs
+settle
+wheel 600 400 20
+settle
+type Letters
+settle
+expect name shown
+key Enter
+settle
+expect selected Letters
+# Right out of view.
+key n cs
+settle
+wheel 600 400 5000
+settle
+type Photos
+settle
+expect name shown
+key Enter
+settle
+expect selected Photos
+# Away and back by hand.
+key n cs
+settle
+wheel 600 400 5000
+settle
+wheel 600 400 -5000
+settle
+type Music
+settle
+expect name shown
+key Enter
+settle
+expect selected Music
+# An ending stays, by a nudge and from far away.
+type f10
+settle
+expect selected f10.txt
+key F2
+settle
+wheel 600 400 -10
+settle
+type ten
+settle
+expect name shown
+key Enter
+settle
+expect file ten.txt 10
+# With an arrow key first, nothing is replaced.
+key End
+key F2
+settle
+key Right
+wheel 600 400 -10
+settle
+type -b
+settle
+expect name shown
+key Enter
+settle
+# Grid as well.
+key 2 co
+settle
+key n cs
+settle
+wheel 600 400 10
+settle
+type Films
+settle
+expect name shown
+key Enter
+settle
+expect selected Films

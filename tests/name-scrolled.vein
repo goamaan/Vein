@@ -140,3 +140,42 @@ type een
 key Enter
 settle
 expect file fourteen.txt 14
+# Tab saves it from out of view too.
+key 1 co
+settle
+key Home
+key F2
+settle
+type fift
+wheel 600 400 5000
+settle
+key Tab
+settle
+expect file fift.txt 15
+# Scrolled just out of view, at either end, typing shows it again.
+key Home
+key F2
+settle
+type six
+wheel 600 400 40
+settle
+expect name hidden
+type teen
+settle
+expect name shown
+key Enter
+settle
+expect file sixteen.txt 16
+key End
+key F2
+settle
+type nin
+wheel 600 400 -40
+settle
+expect name hidden
+type ety
+settle
+expect name shown
+key Enter
+settle
+expect file ninety.txt 11

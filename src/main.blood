@@ -667,6 +667,8 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     // Whatever is done next in ⌘K answers this.
     if s.toast == ASK_AGAIN && (msg is .AskPick(_) || msg is .AskClick { .. } || msg is .AskMove(_) || msg is .Ask(_) || msg is .Finder || msg is .Escape) { s.toast = "" }
     let find = msg is .Find
+    // Closing a menu leaves the keyboard where it was.
+    let back = s.in_search && (msg is .CloseMenu || (msg is .Escape && s.menu))
     let number = msg is .ManyNumber(_) || msg is .ManyAdd
     let quiet = passes_by(msg)
     // The window can change size without the pointer coming over the list to say so. Asking is quick, so it is done
@@ -787,8 +789,9 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             if plain_palette(s) { s.ask_list = .Some(move list) }
         }
         .MenuPick { name, aim } => {
-            if menu_choice(mut s, name, aim) is .Some(next) { update(mut s, move next, mut cmds, on); return }
+            // Whatever is chosen may be refused.
             s.refocus = true
+            if menu_choice(mut s, name, aim) is .Some(next) { update(mut s, move next, mut cmds, on); return }
         }
         other => {
             if other is .Finder || other is .Press { menu: true, .. } { read_clipboard(mut s) }
@@ -825,13 +828,13 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     // A click on a button takes the keyboard. What would go back to the list belongs to a name still being typed. Where the
     // arrows had moved to is lost by then, so nothing is selected, and typing never replaces the name.
     let away = s.renaming && !name_drawn(s)
+    let untouched = s.edit_away && s.edit.value == leaf(s.edit_path)
     if away != s.edit_away {
         s.edit_away = away
         if away { cmds.focus(list_id()) } else { s.refocus = true }
     }
     if s.refocus && s.renaming && !s.edit_focus {
-        let end = s.edit.selection.end()
-        s.edit.select(end, end)
+        if !untouched { let end = s.edit.selection.end(); s.edit.select(end, end) }
         s.edit_focus = true
     }
     // A late folder listing can start a rename under an open sheet.
@@ -875,7 +878,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     if s.finder && !old_scope { s.ask_aim = target(s); note_across(mut s); cmds.focus(ask_id()) }
     else if s.many && !was_many || (s.many && number) { cmds.focus(many_id(s)) }
     else if find { cmds.focus(search_id()) }
-    else if s.refocus && !overlay_open(s) && !s.renaming { cmds.focus(list_id()) }
+    else if s.refocus && !overlay_open(s) && !s.renaming { cmds.focus(if back { search_id() } else { list_id() }) }
     s.refocus = false
     if s.toast_n != old_toast { cmds.after(std.time.millis(if s.toast_bad { 7000 } else { 4500 }), .Dismiss(s.toast_n)) }
     if !s.polling && (s.permissions.waiting || s.indexed.waiting || s.other.loading || s.inspection.waiting || (s.finder && s.picker.waiting) || s.loading || s.acting > 0 || s.sizing || s.seeking || s.enlarging || (s.peek && s.reading) || s.asked.len() > 0) {

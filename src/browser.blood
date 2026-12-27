@@ -175,6 +175,8 @@ priv struct State {
     edit_focus: bool = false
     /// It has been scrolled out of the window, where nothing is drawn, so the list has the keyboard for it.
     edit_away: bool = false
+    /// Whether Search had the keyboard last, rather than the list.
+    in_search: bool = false
     /// A new folder that should open for naming once it is listed.
     naming: str = ""
     /// What was clicked in Details while a name was typed, and the file it is for once the name is saved.
@@ -357,7 +359,7 @@ priv enum Msg {
     Copy, Cut, Paste(bool), Duplicate, Undo, Redo, CopyPath, CopyAs(PathStyle), Reveal, Terminal
     /// The sidebar or Details by a shortcut while a name is typed. Unlike a click, that leaves the keyboard where it is.
     Beside(bool)
-    OpenWith, UseApp(str), Chosen(u64), CloseWindow, Finder, GoTo, Ask(str), AskMove(i64), AskPick(str), AskClick { row: str, slot: u64, room: u64 }, AskReady(u64), Escape, CloseMenu, MenuPick { name: str, aim: i64 }
+    OpenWith, UseApp(str), Chosen(u64), CloseWindow, Finder, GoTo, Ask(str), AskMove(i64), AskPick(str), AskClick { row: str, slot: u64, room: u64 }, AskReady(u64), Escape, CloseMenu, MenuPick { name: str, aim: i64 }, InSearch(bool), FolderButton
     TabNew, TabClose(u64), TabPick(u64), TabStep(i64), Eject(str), Dismiss(u64)
     Settle(str), SettleAll(bool), Stop, PutBack, Delete, DeleteGo, EmptyTrash, Privacy, OpenTrash
     Slow(u64), StopOpening, ClearSearch
@@ -391,7 +393,7 @@ priv fn chosen(s: State) -> u64 {
 /// Whether this row is the one being renamed.
 priv fn is_edited(s: State, row: u64) -> bool { s.renaming && row < s.rows.len() && s.items[s.rows[row]].identity == s.edit_id && full(s, s.rows[row]) == s.edit_path }
 
-/// Whether the line with the name being typed is among those drawn.
+/// Whether the line with the name being typed is among those drawn, on screen or just off it.
 priv fn name_drawn(s: State) -> bool {
     let line = s.edit_row / lanes(s.view, s.wide)
     let first = (s.top / line_h(s.view)).to_u64()
@@ -1451,7 +1453,7 @@ priv fn privacy_job(home: str, path: str, why: Unread) -> Job {
 
 /// What comes by itself or many times a second, and leaves a menu open.
 priv fn keeps_menu(msg: Msg) -> bool {
-    msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_) || msg is .NameLeft
+    msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_) || msg is .NameLeft || msg is .InSearch(_)
 }
 
 priv fn change(mut s: State, move msg: Msg) {
@@ -1702,7 +1704,8 @@ priv fn change(mut s: State, move msg: Msg) {
             if !mapped(s.view) { s.peek = false }
             begin_edit(mut s, chosen(s))
         }
-        .Edit(change) => { if s.renaming { let _ = s.edit.apply_change(change) } }
+        // It may have been scrolled partly or just out of sight. What is typed is always shown.
+        .Edit(change) => { if s.renaming { let _ = s.edit.apply_change(change); show_row(mut s, s.edit_row) } }
         .CommitEdit => commit_edit(mut s)
         .Many => { s.finder = false; s.many = s.picks > 1; s.many_items = []
             for i in s.rows { if s.picked[i] { s.many_items.push(s.items[i].clone()) } }
@@ -1852,6 +1855,9 @@ priv fn change(mut s: State, move msg: Msg) {
             else { clear_picks(mut s); by_hand(mut s) }
         }
         .CloseMenu => s.refocus = true
+        .InSearch(on) => s.in_search = on
+        // A click on a button takes the keyboard, which goes back even if this is refused.
+        .FolderButton => { s.refocus = true; change(mut s, .NewFolder) }
         // A name being typed stays as it is until a view is chosen.
         .Views => {
             s.menu = true
@@ -1865,8 +1871,8 @@ priv fn change(mut s: State, move msg: Msg) {
         // Typed while its line is scrolled away.
         .NameText(text) => if s.renaming {
             show_row(mut s, s.edit_row)
-            let end = s.edit.selection.end()
-            s.edit.select(end, end)
+            // With nothing typed yet the whole name is still selected, and this replaces it as ever.
+            if s.edit.value != leaf(s.edit_path) { let end = s.edit.selection.end(); s.edit.select(end, end) }
             let _ = s.edit.commit(text, 0)
         }
         .TabNew => {

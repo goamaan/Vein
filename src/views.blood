@@ -357,23 +357,24 @@ priv fn duplicate_heading(s: State, mut v: ui.View<Msg>, areas: Vec<Tile>, width
     }
     let n = s.duplicate_map.count
     let partial = !s.previous_scan.note.is_empty() && s.previous_scan.note != DUPLICATE_NOTE
-    let count = if partial { "at least $n" } else { "$n" }
-    let text = if n == 0 { "No copies" } else if visible == n { copies_text(n) } else { "$visible of $count copies shown" }
+    let count = if partial { "$n+" } else { "$n" }
+    let copies = if n == 0 { "No copies found" } else if partial { "At least ${copies_text(n)}" } else { copies_text(n) }
     let font = ui.Font.sized(CAPTION, ui.FACE_MEDIUM)
     let room = width - 118.0
-    if partial && visible == n { text = if n == 0 { "No copies found" } else { "At least $text" } }
-    if v.measure_text(text, font) > room { text = "$visible of $n" }
-    let folder = display_name(title_of(s, s.path))
-    let where = "$text in “$folder”."
-    if v.measure_text(where, font) <= room { text = move where }
-    if visible < n && !partial && s.query.is_empty() && !s.sizing && s.duplicate_map.nested == nested {
-        let lead = "${copies_text(n)} in “$folder”"
-        let more = if visible == 0 { "$lead, in items too small to show." }
-            else { "$lead. ${n - visible} ${if n - visible == 1 { "is" } else { "are" }} in items too small to show." }
+    let where = "$copies in “${display_name(title_of(s, s.path))}”"
+    let text = if n == 0 { copies.clone() } else if visible == n {
+        if partial { "$count copies" } else { copies.clone() }
+    } else { "$visible of $count copies shown" }
+    if v.measure_text(text, font) > room { text = "$visible of $count" }
+    if visible < n && s.query.is_empty() && !s.sizing && s.duplicate_map.nested == nested {
+        let more = if visible == 0 { "$where, in items too small to show." }
+            else { "$where. ${n - visible} ${if n - visible == 1 { "is" } else { "are" }} in items too small to show." }
         if v.measure_text(more, font) <= room { text = move more }
-    } else if nested > 0 && text.ends_with(".") {
-        let hint = "$text Double-click a folder to look inside."
-        if v.measure_text(hint, font) <= room { text = move hint }
+    } else if visible == n && v.measure_text("$where.", font) <= room {
+        text = "$where."
+        let hint = if partial { "$text The scan didn’t check everything." } else if nested > 0 { "$text Double-click a folder to look inside." } else { "" }
+        if !hint.is_empty() && v.measure_text(hint, font) <= room { text = move hint }
     }
     v.text("about", text, ink(mut v, SOFT, CAPTION, ui.FACE_MEDIUM))
+    if partial { v.describe(0, "$copies, $visible shown. The scan didn’t check everything.") }
 }

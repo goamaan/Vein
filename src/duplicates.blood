@@ -210,11 +210,14 @@ priv fn map_duplicates(mut s: State, serial: u64) {
     else { go(mut s, root) }
 }
 
+priv fn in_scan(root: str, path: str) -> bool {
+    path == root || root == "/" || path.starts_with("$root/")
+}
+
 /// Index the scan once on arrival. The map then needs just a name lookup
 /// for each visible tile, regardless of the number of items in the folder.
 priv fn map_listing(mut s: State, path: str, items: Vec<Entry>, ok: bool) {
-    let root = s.previous_scan.folder
-    s.duplicate_map.here = path == root || root == "/" || path.starts_with("$root/")
+    s.duplicate_map.here = in_scan(s.previous_scan.folder, path)
     s.duplicate_map.marks = Map.new()
     s.duplicate_map.count = 0
     s.duplicate_map.nested = 0

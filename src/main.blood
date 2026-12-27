@@ -347,11 +347,7 @@ priv fn hear(mut s: State, move reply: Reply) {
             // Only a visit from the folder on screen can stay there. A tab that never opened has nowhere to stay.
             let gone = why is .Gone || why is .None
             let stays = !ok && gone && s.went && !s.path.is_empty() && (s.shown == s.tab || s.shown == UNKNOWN)
-            if s.duplicate_map.row != UNKNOWN {
-                // A failed visit outside the scan leaves the current folder and its marks intact.
-                if !stays { map_listing(mut s, path, items, ok) }
-                else if s.duplicate_map.here || path == s.previous_scan.folder { invalidate_duplicates(mut s) }
-            }
+            if !stays && s.duplicate_map.row != UNKNOWN { map_listing(mut s, path, items, ok) }
             // A search in the old folder doesn't follow into the new one.
             if s.slow && leaving(s) && !stays { s.query = s.going.query.clone() }
             let retry = std.mem.replace(mut s.retry, false)
@@ -360,6 +356,16 @@ priv fn hear(mut s: State, move reply: Reply) {
             if stays {
                 if !stale_copy { say(mut s, "Couldn’t open “${display_name(leaf(path))}”. It may have moved, or it isn’t a folder.", true, false) }
                 step_back(mut s)
+                // A failed visit outside the scan leaves the current map intact.
+                if s.duplicate_map.row != UNKNOWN && in_scan(s.previous_scan.folder, path) {
+                    invalidate_duplicates(mut s)
+                    // The scanned folder is gone. There is no map header in
+                    // the folder we stayed in, so restore the results here.
+                    if !s.duplicate_map.here && path == s.previous_scan.folder {
+                        if overlay_open(s) { end_duplicate_map(mut s) }
+                        else { show_duplicates(mut s) }
+                    }
+                }
                 // The count that was under way stopped when the visit began.
                 count_folders(mut s)
                 return

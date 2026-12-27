@@ -366,7 +366,10 @@ priv fn duplicate_heading(s: State, mut v: ui.View<Msg>, areas: Vec<Tile>, width
         if partial { "$count copies" } else { copies.clone() }
     } else { "$visible of $count copies shown" }
     if v.measure_text(text, font) > room { text = "$visible of $count" }
-    if visible < n && s.query.is_empty() && !s.sizing && s.duplicate_map.nested == nested {
+    if partial && n == 0 {
+        let notice = "$where. The scan didn’t check everything."
+        text = if v.measure_text(notice, font) <= room { move notice } else { "0 found · partial" }
+    } else if visible < n && s.query.is_empty() && !s.sizing && s.duplicate_map.nested == nested {
         let more = if visible == 0 { "$where, in items too small to show." }
             else { "$where. ${n - visible} ${if n - visible == 1 { "is" } else { "are" }} in items too small to show." }
         if v.measure_text(more, font) <= room { text = move more }

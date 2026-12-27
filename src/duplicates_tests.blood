@@ -348,6 +348,11 @@ test "partial duplicate map stays labelled when the results or window are small"
         assert words(drawn(s, 480.0, 320.0)).contains("2+ copies")
         change(mut s, .Query("no matches"))
         assert words(drawn(s, 480.0, 320.0)).contains("0 of 2+")
+        go(mut s, "/demo/Work/Notes")
+        answer_with(mut s, "/demo/Work/Notes", one_file("unique"), .None)
+        assert s.duplicate_map.here && s.duplicate_map.count == 0
+        assert words(drawn(s, 480.0, 320.0)).contains("0 found · partial")
+        assert words(drawn(s, 1120.0, 720.0)).contains("The scan didn’t check everything.")
     }
 }
 

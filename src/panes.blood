@@ -106,6 +106,7 @@ priv fn toggle_split(mut s: State) {
     }
     if s.path.is_empty() || s.loading { say(mut s, "Wait for this folder to open.", false, false); return }
     s.page = std.num.max(s.page - HEAD, 0.0)
+    end_duplicate_map(mut s)
     s.previous_view = s.view.clone()
     s.view = "List"
     let path = favorite_target(s)

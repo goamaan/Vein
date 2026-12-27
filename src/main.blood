@@ -343,10 +343,15 @@ priv fn hear(mut s: State, move reply: Reply) {
             if gen != s.gen && !late { return }
             s.adopted = 0
             // An old failure may be over by now, and a folder already on screen can wait for the newer reading.
-            if old && (s.pending_duplicate.is_some() || !ok || (path == s.path && s.unread is .None)) { read_now(mut s); return }
+            if old && (s.pending_duplicate.is_some() || s.duplicate_map.row != UNKNOWN || !ok || (path == s.path && s.unread is .None)) { read_now(mut s); return }
             // Only a visit from the folder on screen can stay there. A tab that never opened has nowhere to stay.
             let gone = why is .Gone || why is .None
             let stays = !ok && gone && s.went && !s.path.is_empty() && (s.shown == s.tab || s.shown == UNKNOWN)
+            if s.duplicate_map.row != UNKNOWN {
+                // A failed visit outside the scan leaves the current folder and its marks intact.
+                if !stays { map_listing(mut s, path, items, ok) }
+                else if s.duplicate_map.here || path == s.previous_scan.folder { invalidate_duplicates(mut s) }
+            }
             // A search in the old folder doesn't follow into the new one.
             if s.slow && leaving(s) && !stays { s.query = s.going.query.clone() }
             let retry = std.mem.replace(mut s.retry, false)

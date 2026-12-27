@@ -1,0 +1,47 @@
+# ⌘F selects what is already in Search, so typing replaces it, and Clear and Esc leave it empty.
+file alpha.txt a
+file beta.txt b
+settle
+key f c
+settle
+type alp
+settle
+expect rows 1
+expect selected alpha.txt
+key f c
+settle
+type bet
+settle
+expect rows 1
+expect selected beta.txt
+# From the list as well.
+key Down
+settle
+key f c
+settle
+type alpha
+settle
+expect selected alpha.txt
+# Typing without ⌘F adds to it.
+key Back
+settle
+type a
+settle
+expect selected alpha.txt
+key Esc
+settle
+expect rows 2
+# The field is empty by then, not only the search.
+down 1050 26
+up 1050 26
+type bet
+settle
+expect rows 1
+expect selected beta.txt
+key Esc
+settle
+key f c
+settle
+type beta
+settle
+expect rows 1

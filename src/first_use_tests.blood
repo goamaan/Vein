@@ -600,15 +600,16 @@ test "every toolbar control stays inside the window" {
     s.back = [Spot { path: "/demo" }]
     // Every width, because the breakpoints are where things go wrong.
     // Below 640 the window hides even a requested sidebar. Draw that case once.
-    for points in 480..1000u64 { for rail in [true, false] {
+    for dual in [false, true] { for points in 480..1000u64 { for rail in [true, false] {
         if !rail && points < 640 { continue }
         let w = points.to_f32()
         s.rail = rail
+        s.other.path = if dual { "/demo/Other" } else { "" }
         let scene = drawn(s, w, 420.0)
         let tools = browser_id().child("tools")
         let seen: u64 = 0
         let last: f32 = 0.0
-        for key in ["Show Sidebar", "Back", "Forward", "crumbs", "views", "Split View", "New Folder", "Show Details", "search"] {
+        for key in ["Show Sidebar", "Back", "Forward", "crumbs", "views", "view", "Split View", "Close Split View", "New Folder", "Show Details", "search"] {
             if scene.rect_of(tools.child(key)) is .Some(r) {
                 assert r.x >= last && r.x + r.w <= w - 11.0 && r.w > 0.0
                 last = r.x + r.w
@@ -616,9 +617,14 @@ test "every toolbar control stays inside the window" {
             }
         }
         assert seen >= 6
+        // New Folder only makes way in the very narrowest windows, and doesn't come and go in between.
+        if points >= 510 && !dual { assert scene.rect_of(tools.child("New Folder")).is_some() }
         // The folder's name keeps enough room to be read.
         assert scene.rect_of(tools.child("crumbs")) is .Some(r) && r.w >= 80.0
-    } }
+        // The views can always be changed, by the four buttons or the one with a menu, which opens right under it.
+        assert scene.rect_of(tools.child("views")).is_some() != scene.rect_of(tools.child("view")).is_some()
+        if scene.rect_of(tools.child("view")) is .Some(r) { assert (r.x - views_at(s, w)).abs() < 0.6 }
+    } } }
 }
 
 test "⌘W closes tabs, then the window" {

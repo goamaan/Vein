@@ -169,8 +169,12 @@ priv struct State {
     edit_id: str = ""
     edit_row: u64 = 0
     edit: ui.TextField = ui.TextField {}
+    /// The search field. What is searched for is `query`.
+    search: ui.TextField = ui.TextField {}
     /// Set until the name field has the keyboard.
     edit_focus: bool = false
+    /// Whether Search had the keyboard last, rather than the list.
+    in_search: bool = false
     /// A new folder that should open for naming once it is listed.
     naming: str = ""
     /// What was clicked in Details while a name was typed, and the file it is for once the name is saved.
@@ -219,6 +223,8 @@ priv struct State {
     menu: bool = false
     /// What the right-click menu was opened over.
     menu_aim: i64 = 0
+    /// What was in Peek when it closed by itself, because that file went away.
+    peek_aim: i64 = 0
     /// What the menu offered when it opened. It stays as it is until it closes, so nothing moves under the pointer.
     menu_rows: Vec<Choice> = []
     menu_x: f32 = 0.0
@@ -340,7 +346,7 @@ priv struct State {
 priv enum Msg {
     Split, CancelOther, RetryOther, OtherPrivacy, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
     EditPermissions, FocusPermission { serial: u64, waiting: bool }, TogglePermission(u64), ApplyPermissions
-    Preferences, Option { key: str, value: str }, Tags, Tag(str), Duplicates, ShowDuplicates, MapDuplicates(u64), ScanAgain, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Sort(str), Rail, Hidden
+    Preferences, Option { key: str, value: str }, Tags, Tag(str), Duplicates, ShowDuplicates, MapDuplicates(u64), ScanAgain, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Search(ui.FieldChange), Views, Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
     Drag { x: f32, y: f32 }, Release
@@ -352,7 +358,7 @@ priv enum Msg {
     Copy, Cut, Paste(bool), Duplicate, Undo, Redo, CopyPath, CopyAs(PathStyle), Reveal, Terminal
     /// The sidebar or Details by a shortcut while a name is typed. Unlike a click, that leaves the keyboard where it is.
     Beside(bool)
-    OpenWith, UseApp(str), Chosen(u64), CloseWindow, Finder, GoTo, Ask(str), AskMove(i64), AskPick(str), AskClick { row: str, slot: u64, room: u64 }, AskReady(u64), Escape, CloseMenu, MenuPick { name: str, aim: i64 }
+    OpenWith, UseApp(str), Chosen(u64), CloseWindow, Finder, GoTo, Ask(str), AskMove(i64), AskPick(str), AskClick { row: str, slot: u64, room: u64 }, AskReady(u64), Escape, CloseMenu, MenuPick { name: str, aim: i64 }, InSearch(bool), FolderButton
     TabNew, TabClose(u64), TabPick(u64), TabStep(i64), Eject(str), Dismiss(u64)
     Settle(str), SettleAll(bool), Stop, PutBack, Delete, DeleteGo, EmptyTrash, Privacy, OpenTrash
     Slow(u64), StopOpening, ClearSearch
@@ -1169,15 +1175,17 @@ priv fn can_empty(s: State) -> bool { in_trash(s) && !s.locked && !(s.loading &&
 priv fn in_trash(s: State) -> bool { s.path.ends_with("/.Trash") && s.path == trash_dir(s.home) }
 /// The Trash, or a folder inside it.
 priv fn under_trash(s: State) -> bool { in_trash(s) || (s.path.contains("/.Trash/") && s.path.starts_with("${trash_dir(s.home)}/")) }
-/// Something selected is in the Trash. A search from a folder above it finds things in there too.
+/// Something selected is in the Trash, or is the Trash itself, which is listed with the hidden files. A search from a
+/// folder above it finds things in there too.
 priv fn picked_trash(s: State) -> bool {
     if s.picks == 0 { return false }
     if under_trash(s) { return true }
-    if s.pick_deep == 0 { return false }
+    if s.pick_deep == 0 && s.path != s.home { return false }
     let bin = "${trash_dir(s.home)}/"
     let here = if s.path == "/" { "/" } else { "${s.path}/" }
     if !bin.starts_with(here) { return false }
-    for i in s.rows { if s.picked[i] && s.items[i].name.starts_with(bin[here.len()..]) { return true } }
+    let part = bin[here.len()..]
+    for i in s.rows { if s.picked[i] && (s.items[i].name.starts_with(part) || (s.items[i].name.len() + 1 == part.len() && part.starts_with(s.items[i].name))) { return true } }
     false
 }
 /// Only what is directly in the Trash can be put back or deleted. A search also finds things inside it.
@@ -1185,7 +1193,10 @@ priv fn can_settle(s: State) -> bool { in_trash(s) && s.picks > 0 && s.pick_deep
 /// What is in the Trash can be looked at, put back or deleted. A new name or a copy would have nowhere to be put back to.
 priv fn kept(mut s: State) -> bool {
     let bin = picked_trash(s)
-    if bin { s.finder = false; say(mut s, "Things in the Trash can’t be changed until they’re put back.", false, false) }
+    if bin {
+        s.finder = false
+        say(mut s, if selected(s).contains(trash_dir(s.home)) { TRASH_STAYS } else { "Things in the Trash can’t be changed until they’re put back." }, false, false)
+    }
     bin
 }
 priv fn whole_trash(mut s: State) -> bool {
@@ -1288,7 +1299,9 @@ priv fn drop_files(mut s: State, files: Vec<str>, copy: bool) {
     // Letting go in the folder the files are already in changes nothing.
     for i in 0..files.len() {
         let f = files[i]
-        if f == dir || dir.starts_with("$f/") || (!copy && folder_of(f) == dir) { continue }
+        // The Trash folder, into itself or something in it, goes along, so that the whole move is refused.
+        let bin = !copy && leaf(f) == ".Trash"
+        if (!bin && (f == dir || dir.starts_with("$f/"))) || (!copy && folder_of(f) == dir) { continue }
         paths.push(f.clone())
         // Vein's own drags remember exactly which files were picked up.
         ids.push(if i < s.lift.len() && s.lift[i] == f { s.lift_ids[i].clone() } else { "" })
@@ -1296,7 +1309,7 @@ priv fn drop_files(mut s: State, files: Vec<str>, copy: bool) {
     if paths.is_empty() { return }
     if dir == trash_dir(s.home) {
         if copy { say(mut s, "Files can only be moved to the Trash, not copied there.", true, false) }
-        else { act(mut s, .Trash { paths: move paths, ids: move ids }) }
+        else { act(mut s, .Trash { paths: move paths, ids: move ids, drag: true }) }
     } else { act(mut s, .Transfer { paths: move paths, ids: move ids, dir: move dir, destination, copy, cut: false, ask: true, plan: [] }) }
 }
 
@@ -1435,7 +1448,7 @@ priv fn privacy_job(home: str, path: str, why: Unread) -> Job {
 
 /// What comes by itself or many times a second, and leaves a menu open.
 priv fn keeps_menu(msg: Msg) -> bool {
-    msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_)
+    msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_) || msg is .InSearch(_)
 }
 
 priv fn change(mut s: State, move msg: Msg) {
@@ -1758,7 +1771,7 @@ priv fn change(mut s: State, move msg: Msg) {
                 let which = s.clip_ids.clone()
                 s.clip = []
                 s.cut = false
-                act(mut s, .Trash { paths: move paths, ids: move which })
+                act(mut s, .Trash { paths: move paths, ids: move which, cut: true })
                 return
             }
             // A copy takes whatever is there now. A move must be the very file that was cut.
@@ -1839,6 +1852,16 @@ priv fn change(mut s: State, move msg: Msg) {
             else { clear_picks(mut s); by_hand(mut s) }
         }
         .CloseMenu => s.refocus = true
+        .InSearch(on) => s.in_search = on
+        // A click on a button takes the keyboard, which goes back even if this is refused.
+        .FolderButton => { s.refocus = true; change(mut s, .NewFolder) }
+        // A name being typed stays as it is until a view is chosen.
+        .Views => {
+            s.menu = true
+            s.menu_aim = target(s)
+            s.menu_rows = []
+            for c in commands(s) { if c.msg is .View(_) { s.menu_rows.push(c.clone()) } }
+        }
         .TabNew => {
             let path = s.path.clone()
             stash_tab(mut s)

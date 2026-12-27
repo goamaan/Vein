@@ -1,0 +1,30 @@
+# The New Folder button and a menu command, refused while a folder opens, leave the keyboard with the list.
+file a.txt a
+dir Slow
+file Slow/x.txt x
+settle
+key Home
+expect selected Slow
+stall Slow
+key Enter
+frames 3
+down 833 26
+up 833 26
+frames 3
+expect says Can’t make a folder while “Slow” is opening.
+key a c
+expect selection Slow a.txt
+key Home
+frames 30
+expect opening
+menu 400 100
+frames 4
+item Duplicate
+frames 4
+expect says Can’t duplicate while “Slow” is opening. Press Esc to stay here.
+key a c
+expect selection Slow a.txt
+release Slow
+settle
+expect path Slow
+expect absent Slow/New%20Folder

@@ -1,0 +1,116 @@
+# The Trash folder itself never moves, by Cut, ⌥⌘V or F6. What is in it still can, and it can still be copied.
+file a.txt inbin
+file keep.txt k
+dir Dest
+settle
+key Home
+key End
+key Up
+settle
+expect selected a.txt
+key Back c
+settle
+expect absent a.txt
+key Up c
+settle
+key . cs
+settle
+key Home
+settle
+expect selected .Trash
+key x c
+settle
+key End
+settle
+expect selected Work
+key Down c
+settle
+key v c
+settle
+expect says The Trash itself can’t be changed.
+expect absent .Trash
+# Nothing cut with it goes into the Trash either.
+key Up c
+settle
+key a c
+key x c
+settle
+key Home
+settle
+key Down c
+settle
+expect rows 1
+key v c
+settle
+expect says The Trash itself can’t be changed.
+expect rows 1
+key Up c
+settle
+expect rows 3
+# Copy, then ⌥⌘V, is a move as well.
+key Home
+settle
+expect selected .Trash
+key c c
+settle
+key End
+settle
+key Down c
+settle
+key v co
+settle
+expect says The Trash itself can’t be changed.
+expect absent .Trash
+key Up c
+settle
+key End
+settle
+expect selected Work
+key \ c
+settle
+key Home
+settle
+expect selected .Trash
+key F6
+settle
+expect says The Trash itself can’t be changed.
+expect absent .Trash
+key \ c
+settle
+# A copy leaves it where it is.
+key Home
+settle
+key c c
+settle
+key End
+settle
+key Down c
+settle
+key v c
+settle
+expect file .Trash/a.txt inbin
+key z c
+settle
+expect absent .Trash
+# What is in it can be moved out. The copy that was undone went there too.
+key Up c
+settle
+key Home
+settle
+expect selected .Trash
+key Down c
+settle
+key End
+settle
+expect selected a.txt
+key x c
+settle
+key Up c
+settle
+key End
+settle
+key Down c
+settle
+key v c
+settle
+expect file a.txt inbin

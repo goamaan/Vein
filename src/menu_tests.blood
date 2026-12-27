@@ -336,6 +336,29 @@ test "a choice never lands on a file that took the place of the one it was made 
     let seen = target(s)
     pick(mut s, 2, false, false)
     assert answer_choice(mut s, code_of(s, "Close Peek"), seen) is .Some(m) && m is .Peek
+    // It has just closed by itself, because its file went away. That is what was asked for, so there is nothing to say.
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        let on = new_lines()
+        defer release_lines(move on)
+        let s = plain()
+        s.meter = Darwin.blank(8, 8)
+        defer Darwin.give_up(s.meter)
+        pick(mut s, 1, false, false)
+        let _ = run_update(mut s, .Peek, on)
+        let seen = s.aim
+        assert s.peek && seen == target(s)
+        let left: Vec<Entry> = []
+        for e in s.items { if e.identity != s.items[s.rows[1]].identity { left.push(e.clone()) } }
+        answer_with(mut s, s.path.clone(), left.clone(), .None)
+        let _ = run_update(mut s, .Poll, on)
+        assert !s.peek && s.picks == 0 && s.peek_aim == seen
+        assert answer_choice(mut s, code_of(s, "Peek"), seen) is .None && s.toast.is_empty()
+        // Peek chosen for something else that has gone is worth saying, and Peek for what is selected now opens it.
+        assert answer_choice(mut s, code_of(s, "Peek"), seen + 1) is .None && s.toast.contains("nothing was done")
+        pick(mut s, 1, false, false)
+        s.peek_aim = target(s)
+        assert answer_choice(mut s, code_of(s, "Peek"), target(s)) is .Some(m) && m is .Peek
+    }
     // Delete Forever… is chosen as a slow Back leaves the Trash.
     let s = plain()
     s.path = trash_dir(s.home)
@@ -497,6 +520,8 @@ test "what is in the Trash can't be changed, wherever it is listed" {
         ("/demo/Work", "file 0.txt", false), ("/demo/.Trash", "file 0.txt", true), ("/demo/.Trash/Old", "file 0.txt", true)
         // Found by a search from a folder above.
         ("/demo", ".Trash/Old/needle.txt", true), ("/demo", ".Trash/needle.txt", true), ("/", "demo/.Trash/needle.txt", true)
+        // The Trash itself, listed with the hidden files.
+        ("/demo", ".Trash", true), ("/", "demo/.Trash", true), ("/demo/Work", ".Trash", false), ("/demo", "Work/.Trash", false)
         ("/demo", "Work/needle.txt", false), ("/demo", ".Trashy/needle.txt", false), ("/demo", "Work/.Trash/needle.txt", false), ("/demo/Work", "demo/.Trash/needle.txt", false)
     ]
     let wrong = ""
@@ -506,7 +531,7 @@ test "what is in the Trash can't be changed, wherever it is listed" {
         for title in titles {
             let s = plain()
             s.path = path.clone()
-            if inside(Entry { name: name.clone() }) { add_found(mut s, [Entry { name: name.clone(), search: leaf(name), kind: "Text", identity: "8:8", found: true }]) }
+            if inside(Entry { name: name.clone() }) || name == ".Trash" { add_found(mut s, [Entry { name: name.clone(), search: leaf(name), kind: "Text", identity: "8:8", found: true }]) }
             let row = for r in 0..s.rows.len() { if s.items[s.rows[r]].name == name { break r } } else { UNKNOWN }
             pick(mut s, row, false, false)
             if extra { pick(mut s, 2, true, false) }

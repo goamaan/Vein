@@ -695,11 +695,10 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     // The list on screen never shows more than its end, so what is done here starts from there too.
     keep_fitted(mut s)
     // What waits for a name to be saved ends with whatever is done next. Moving the pointer isn't doing anything, and ⌘K's timer runs on by itself.
-    // A third quick click is still the same double-click.
-    let done = !(quiet || msg is .Press { .. } || msg is .Outside || msg is .AskReady(_) || keeps_menu(msg))
-    if done || (msg is .Press { clicks, .. } && clicks < 3) { s.next = .None }
-    // Nor is a click after that the second of two.
-    if done { s.held_at = 0 }
+    // Clicks settle that themselves, and whether they are the second of two. A click after anything else isn't.
+    let clicked = msg is .Press { .. } || msg is .TwigPress { .. } || msg is .OtherPress { .. }
+    if !(quiet || clicked || msg is .Outside || msg is .AskReady(_) || keeps_menu(msg)) { s.next = .None; s.held_at = 0; s.opens = false }
+    if clicked && s.host != 0 { s.pace = pace_of(Mac.double_click(Mac.event_class())) }
     match move msg {
         .Start => {
             clock(mut s)
@@ -822,6 +821,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     // selection or starting a drag behind it. A native drag owns its own end.
     if !had_overlay && overlay_open(s) {
         s.held = false
+        s.opens = false
         s.band = false
         s.narrow = false
         if s.lifting && !was_lifting { s.lifting = false; s.lift = []; s.lift_ids = [] }

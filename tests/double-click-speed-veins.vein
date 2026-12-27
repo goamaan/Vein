@@ -1,0 +1,29 @@
+dir Archive
+dir Archive/Old
+file Archive/Old/deep.txt ddddddddddddddddddddddddddddd
+file Archive/Plan.txt pppppppppppppppppppppppppppppppp
+file Archive/Notes.txt nnnnnnnnnnnnnnnnnnnnnnnnnnn
+file alpha.txt aaaaaaaaaaaaaaaaaa
+file beta.txt bbbbbbbbbbb
+settle
+key 4 co
+settle
+frames 60
+settle
+# A folder deeper down opens by the time set in System Settings, too.
+double-click-time 2000
+down 814 567
+up 814 567
+frames 118
+down 814 567
+up 814 567
+settle
+expect path .
+frames 200
+down 814 567
+up 814 567
+frames 117
+down 814 567
+up 814 567
+settle
+expect path Archive/Old

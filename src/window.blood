@@ -338,14 +338,12 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
     let m = e.mods
     let across = lanes(s.view, w).to_i64()
     match e.kind {
-        .Down { button, clicks } => {
+        .Down { button, .. } => {
             let menu = button is .Right || m.ctrl
             if s.view == "Veins" {
                 if node_at(s, e.x, e.y, w, h) is .Some(n) {
                     if n.level > 1 {
-                        // A folder deeper down opens straight away.
-                        if clicks == 2 && !menu { return .Send(.Go(if n.folder { n.path.clone() } else { folder_of(n.path) })) }
-                        return .Send(.TwigPress { path: n.path.clone(), folder: n.folder, keep: m.cmd || m.shift, right: menu, x: e.rect.x + e.x, y: e.rect.y + e.y })
+                        return .Send(.TwigPress { path: n.path.clone(), folder: n.folder, keep: m.cmd || m.shift, right: menu, x: e.rect.x + e.x, y: e.rect.y + e.y, at: e.time_ns })
                     }
                 }
             }
@@ -353,11 +351,11 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
             // The name being typed takes its own clicks. One beside it saves the name.
             if !menu && is_edited(s, row) && in_name(s, e.x, e.y, w) { return .Pass }
             // The scroll bar handles its own drags. A click on it right after one on a file is not the first of two on the next.
-            if e.x > w - 12.0 && tall(s, w) > h { return if e.time_ns - s.held_at <= 400_000_000 { .Send(.Grab(0.0)) } else { .Pass } }
-            .Send(.Press { x: e.x, y: e.y, wx: e.rect.x + e.x, wy: e.rect.y + e.y, row, clicks, toggle: m.cmd, range: m.shift, menu, at: e.time_ns })
+            if e.x > w - 12.0 && tall(s, w) > h { return if just_clicked(s, e.time_ns) { .Send(.Apart(s.hover)) } else { .Pass } }
+            .Send(.Press { x: e.x, y: e.y, wx: e.rect.x + e.x, wy: e.rect.y + e.y, row, toggle: m.cmd, range: m.shift, menu, at: e.time_ns })
         }
         .Up { .. } => .Send(.Release)
-        .Cancel => .Send(.Release)
+        .Cancel => .Send(.Cancel)
         .Move => {
             if s.held { return .Send(.Drag { x: e.x, y: e.y }) }
             if w != s.wide || h != s.page { return .Send(.Area { w, h }) }
@@ -368,6 +366,8 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
                 }
             }
             let next = row_at(s, e.x, e.y, w, h)
+            // Whatever is clicked elsewhere, coming back afterwards isn't the second click of two.
+            if just_clicked(s, e.time_ns) && !beside(s, e.rect.x + e.x, e.rect.y + e.y) { return .Send(.Apart(next)) }
             if next == s.hover && s.over.is_empty() && !s.outside { .Pass } else { .Send(.Hover(next)) }
         }
         .Leave => if s.dropping { .Send(.Outside) } else if s.hover == UNKNOWN { .Pass } else { .Send(.Hover(UNKNOWN)) }

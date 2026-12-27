@@ -1,0 +1,130 @@
+# A double-click opens the file wherever the keyboard was before it. Moving the keyboard to the list sends messages of its own, and none of them may come between the clicks.
+dir sub
+file f1.txt 1
+file f2.txt 2
+file f3.txt 3
+file f4.txt 4
+file f5.txt 5
+settle
+# Search, with text typed and no Return.
+key f c
+frames 2
+type f
+settle
+expect rows 5
+down 600 128
+up 600 128
+frames 6
+down 600 128
+up 600 128
+settle
+expect opened f2.txt
+frames 40
+# Search, with its text selected.
+key f c
+settle
+down 600 156
+up 600 156
+frames 6
+down 600 156
+up 600 156
+settle
+expect opened f2.txt f3.txt
+frames 40
+# Rename Many, just closed.
+key f c
+settle
+key a c
+key Delete
+settle
+expect rows 6
+key Esc
+settle
+key a c
+key F2
+settle
+expect shows Cancel
+type x
+key Esc
+frames 1
+down 600 156
+up 600 156
+frames 6
+down 600 156
+up 600 156
+settle
+expect opened f2.txt f3.txt f2.txt
+frames 40
+# ⌘K, just closed.
+key k c
+settle
+type f
+frames 4
+key Esc
+frames 1
+down 600 184
+up 600 184
+frames 6
+down 600 184
+up 600 184
+settle
+expect opened f2.txt f3.txt f2.txt f3.txt
+frames 40
+# The other half of Split View. The first click brings the keyboard to it.
+key \ c
+settle
+down 900 184
+up 900 184
+frames 6
+down 900 184
+up 900 184
+settle
+expect opened f2.txt f3.txt f2.txt f3.txt f2.txt
+frames 40
+# And back.
+down 300 212
+up 300 212
+frames 6
+down 300 212
+up 300 212
+settle
+expect opened f2.txt f3.txt f2.txt f3.txt f2.txt f3.txt
+frames 40
+# One click there only selects, and so do two at different places.
+down 900 240
+up 900 240
+settle
+expect selected f4.txt
+frames 40
+down 300 184
+up 300 184
+frames 6
+down 300 212
+up 300 212
+settle
+expect selected f3.txt
+expect opened f2.txt f3.txt f2.txt f3.txt f2.txt f3.txt
+key \ c
+settle
+# A pointer that went away and came back between the clicks makes them two single clicks.
+down 600 128
+up 600 128
+frames 2
+move 700 300
+move 600 128
+down 600 128
+up 600 128
+settle
+expect selected f1.txt
+expect opened f2.txt f3.txt f2.txt f3.txt f2.txt f3.txt
+# One that only shook doesn't.
+frames 40
+down 600 128
+up 600 128
+frames 2
+move 602 129
+move 600 128
+down 600 128
+up 600 128
+settle
+expect opened f2.txt f3.txt f2.txt f3.txt f2.txt f3.txt f1.txt

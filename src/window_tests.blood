@@ -483,10 +483,29 @@ test "a drop never slides onto another place when a disk goes away" {
 test "a name being typed keeps the keyboard when its row moves" {
     let s = sample(4)
     pick(mut s, 2, false, false)
+    let before = s.cursor
     change(mut s, .Rename)
     s.edit_focus = false
-    change(mut s, .Sort("Name"))
-    assert s.renaming && s.edit_focus && is_edited(s, s.cursor) && s.cursor == 3
+    for view_name in ["List", "Grid"] {
+        s.view = view_name.clone()
+        let scene = drawn(s, 1120.0, 720.0)
+        let .Some(box) = scene.rect_of(rename_id(s)) else { assert false; return }
+        for press in [true, false] {
+            let (x, y) = (box.x + 9.0, box.y + 9.0)
+            scene.input_with(mut s, if press { ui.Input.Down { x, y } } else { ui.Input.Up { x, y } }, draw, |mut state, move msg, move cmds| {
+                change(mut state, move msg)
+                move cmds
+            })
+        }
+        assert scene.focused() == rename_id(s)
+        let shell = ui.FakeShell {}
+        let at = s.cursor
+        change(mut s, .Sort("Name"))
+        assert s.renaming && is_edited(s, s.cursor) && s.cursor != at
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert scene.focused() == rename_id(s) && scene.rect_of(rename_id(s)) is .Some(_)
+    }
+    assert s.cursor == before
 }
 
 test "the scroll bar works when the list only just overflows" {

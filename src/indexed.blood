@@ -1,9 +1,8 @@
 namespace vein
 
-/// Indexed results are navigation suggestions. They never enter the mutation
-/// path until their actual containing folder has been listed and selected.
+/// Search results are navigation suggestions. Reviewing duplicates uses
+/// a separate metadata check before files become browser selections.
 priv struct Indexed {
-    finished: i64 = 0
     check_gen: u64 = UNKNOWN
     serial: u64 = 0
     active: bool = false
@@ -184,7 +183,7 @@ priv fn collect_indexed(cmd: std.sys.Command, folder: str, hidden: bool, going: 
     }
 }
 
-priv fn index_worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) needs { std.sys.Process, Darwin, std.sys.Fs, std.sys.Clock } {
+priv fn index_worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) needs { std.sys.Process, Darwin, std.sys.Fs } {
     loop {
         let .Ok(job) = try jobs.recv() else { break }
         if job is .CheckCopies { serial, root, rows, hands } {
@@ -193,9 +192,7 @@ priv fn index_worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Repl
         }
         if job is .Duplicates { serial, folder, home, hidden } {
             let result = duplicate_files(folder, home, hidden, jobs, replies, serial)
-            let now = std.sys.Clock.wall()
-            let finished = now.ns + (std.sys.Clock.zone_offset(now) ?? 0) * 1_000_000_000
-            send_reply(replies, .Indexed { serial, finished, paths: result.paths.clone(), groups: result.groups.clone(), note: result.note.clone() })
+            send_reply(replies, .Indexed { serial, paths: result.paths.clone(), groups: result.groups.clone(), note: result.note.clone() })
         }
         if job is .Index { serial, folder, query, hidden } {
             if query.is_empty() || jobs.len() > 0 { continue }

@@ -276,6 +276,7 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
     let i = s.rows[r]
     let e = s.items[i]
     let on = s.picked[i]
+    let kept = protected_selection(s) && !on
     let dim = s.cut && s.cut_ids.contains(e.identity)
     let above = on && r > 0 && s.picked[s.rows[r - 1]]
     let below = on && r + 1 < s.rows.len() && s.picked[s.rows[r + 1]]
@@ -297,12 +298,11 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
                 let named_as = if dim { v.style(ui.Style { font: ui.Font.sized(BODY, ui.FACE_REGULAR), color: .Some(on_glow(if on { 0xdcc6c9 } else { FAINT }, warm)) }) } else if on { name_on } else { name_st }
                 if e.found {
                     // A result says where it is, or shows the words that matched.
-                    let kept = protected_selection(s) && (i == 0 || s.review.checks[i - 1].group != s.review.checks[i].group)
                     let name = fit(mut v, display_name(title), (room - (if kept { 40.0 } else { 0.0 })) * 0.6, font)
                     let named = v.measure_text(name, font) + 2.0
                     v.row("found", ui.Box { h: .Fixed(18.0), align: .Center, gap: 10.0 }) { mut v =>
-                        if kept { v.text("keep", "Keep", ink(mut v, SOFT, DETAIL, ui.FACE_MEDIUM)) }
                         v.text_box("name", name, .Fixed(named), .Fixed(17.0), named_as)
+                        if kept { v.text("keep", "Keep", ink(mut v, SOFT, DETAIL, ui.FACE_MEDIUM)) }
                         v.text_box("where", fit(mut v, display_name(if e.note.is_empty() { folder_of(e.name) } else { e.note }), std.num.max(room - named - (if kept { 52.0 } else { 12.0 }), 0.0), ui.Font.sized(DETAIL, ui.FACE_REGULAR)), .Fill, .Fixed(16.0), if on { second } else { ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR) })
                     }
                 } else { v.text_box("name", fit(mut v, display_name(title), room, font), .Fill, .Fixed(17.0), named_as) }
@@ -316,7 +316,7 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
                 v.text_box("kind", e.kind, .Fixed(KIND_W), .Fixed(16.0), second)
             }
         }
-        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), e.name)
+        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), if kept { "${display_name(e.name)}, Keep" } else { e.name })
     }
 }
 
@@ -809,7 +809,7 @@ priv fn finder_rows(s: State, mut v: ui.View<Msg>, list: Vec<Choice>) {
                         if !s.indexed.waiting {
                             if mapping && s.indexed.note != DUPLICATE_NOTE { button(mut v, "again", "Scan Again   F5", false, true, .ScanAgain) }
                             else { button(mut v, "extras", "Select Extra Copies   ⌥⌘E", false, can_select_extras(s), .SelectExtras(s.previous_scan.serial)) }
-                            v.text("how", "Keeps the oldest modified copy", ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
+                            v.text("how", "Keeps the oldest, by date modified", ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
                             return
                         }
                         v.col("info", ui.Box { h: .Hug, gap: 2.0 }) { mut v =>

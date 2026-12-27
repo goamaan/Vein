@@ -15,7 +15,7 @@ expect shows Keep
 expect selection Archive/Sunrise.mov Archive/Photo.jpg
 key x c
 settle
-expect says Use Move to Trash for the checked copies.
+expect says You can only move these copies to the Trash here.
 size 480 320
 settle
 key Esc

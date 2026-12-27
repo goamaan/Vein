@@ -87,28 +87,49 @@ priv fn sample_review() -> State {
     move s
 }
 
-test "extra copies leave one per set, protect a subset and revert only on addition" {
+test "extra copies leave one per set and keep checking after swapping the keeper" {
     let s = sample_review()
     assert s.picks == 3 && !s.picked[0] && !s.picked[3] && protected_selection(s)
     pick(mut s, 1, true, false)
     assert s.picks == 2 && protected_selection(s)
     change(mut s, .Trash)
     assert s.outbox[0] is .Act { op: .Trash { paths, checks, .. } } && paths.len() == 2 && checks.len() == 5
-    for i in [0u64, 1] {
-        let t = sample_review()
-        pick(mut t, 1, true, false)
-        pick(mut t, i, true, false)
-        assert !protected_selection(t) && t.toast.contains("Selection changed")
-        assert !words(drawn(t, 700.0, 400.0)).contains("Keep\n")
-        change(mut t, .Trash)
-        assert t.outbox[0] is .Act { op: .Trash { checks, .. } } && checks.is_empty()
+    let t = sample_review()
+    pick(mut t, 1, true, false)
+    pick(mut t, 0, true, false)
+    assert protected_selection(t) && !t.picked[1] && t.picked[0]
+    assert words(drawn(t, 700.0, 400.0)).contains("Keep")
+    change(mut t, .Trash)
+    assert t.outbox[0] is .Act { op: .Trash { paths, checks, .. } } && paths.contains("/demo/Work/copy-0") && !paths.contains("/demo/Work/copy-1") && checks.len() == 5
+}
+
+test "extra copies refuse the entire Trash command after Select All, shift or command click" {
+    for method in ["all", "shift", "command"] {
+        let s = sample_review()
+        if method == "all" { change(mut s, .SelectAll) }
+        else {
+            s.anchor = 2
+            change(mut s, .Press { x: 10.0, y: 10.0, wx: 10.0, wy: 10.0, row: 0, clicks: 1, toggle: method == "command", range: method == "shift", menu: false })
+            change(mut s, .Release)
+        }
+        change(mut s, .Trash)
+        assert s.outbox.is_empty() && s.acting == 0 && s.toast_bad
+        assert s.toast.contains(if method == "all" { "2 sets" } else { "1 set." })
+        if method == "all" {
+            assert s.picks == 5
+            pick(mut s, 1, true, false)
+            pick(mut s, 4, true, false)
+            assert words(drawn(s, 1120.0, 720.0)).contains("Keep")
+            change(mut s, .Trash)
+            assert s.outbox[0] is .Act { op: .Trash { paths, checks, .. } } && paths.len() == 3 && checks.len() == 5
+        }
     }
 }
 
 test "extra copies block Cut, outgoing drag and moving the copied list into Trash" {
     let s = sample_review()
     change(mut s, .Cut)
-    assert s.clip.is_empty() && !s.cut && s.toast.contains("Move to Trash")
+    assert s.clip.is_empty() && !s.cut && s.toast == "You can only move these copies to the Trash here."
     s.held = true
     s.held_name = s.items[1].name.clone()
     s.held_id = s.items[1].identity.clone()
@@ -121,7 +142,7 @@ test "extra copies block Cut, outgoing drag and moving the copied list into Tras
     change(mut s, .Escape)
     s.path = trash_dir(s.home)
     change(mut s, .Paste(true))
-    assert s.outbox.is_empty() && s.toast.contains("Move to Trash")
+    assert s.outbox.is_empty() && s.toast == "You can only move these copies to the Trash here."
 }
 
 test "extra copies reject partial scans, abandoned replies, filters and replacement selections" {
@@ -153,4 +174,60 @@ test "extra copies choose oldest then shortest path then natural name order" {
     assert prefer_copy(b, a)
     a.path = "/demo/Work/part10"
     assert prefer_copy(b, a) && !prefer_copy(a, b)
+}
+
+test "extra copies recheck the keeper again before the second move in a set" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-extra-between")?
+        defer tmp.close_quiet()
+        let dir = std.sys.Fs.resolve(tmp.path())?
+        let scan = Indexed {}
+        for leaf in ["a", "b", "c"] {
+            std.sys.write_text("$dir/$leaf", "same")?
+            add_duplicate(mut scan, frozen_file("$dir/$leaf")?, 1)
+        }
+        let group: u64 = 0
+        let valid = false
+        let rows = scan.groups
+        let paths: Vec<str> = ["$dir/b", "$dir/c"]
+        assert !allow_extra(rows, ["$dir/a", "$dir/b", "$dir/c"], dir, "$dir/a", rows[0].file.id, mut group, mut valid)
+        assert allow_extra(rows, paths, dir, "$dir/b", rows[1].file.id, mut group, mut valid)
+        std.sys.Fs.remove("$dir/b")?
+        append_to("$dir/a", "x")?
+        assert !allow_extra(rows, paths, dir, "$dir/c", rows[2].file.id, mut group, mut valid)
+    }
+}
+
+test "extra copies never reuse a selection after a watcher reload or navigation" {
+    let s = sample_review()
+    hear(mut s, .Checked { path: s.path.clone(), stamp: 123, places: [] })
+    assert s.picks == 0 && !protected_selection(s) && s.previous_scan.invalidated
+    answer_with(mut s, "/demo/Work", one_file("copy-1"), .None)
+    assert s.picks == 0
+    change(mut s, .Escape)
+    assert s.finder && s.indexed.invalidated && s.indexed.paths.is_empty()
+    for msg in [Msg.View("Grid"), Msg.Query("file"), Msg.Sort("Size"), Msg.Split, Msg.Go("/demo/Work/Archive")] {
+        let t = sample_review()
+        change(mut t, msg.clone())
+        assert !protected_selection(t)
+        for e in t.items { assert !e.found }
+    }
+}
+
+
+test "extra copies verify the new keeper after a manual swap" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-swap-keeper")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let dir = "${b.root}/A"
+        let scan = four_copies(dir)?
+        let h = History {}
+        append_to("$dir/b", "edited")?
+        let out = perform(.Trash { paths: ["$dir/a", "$dir/c"], ids: [scan.groups[0].file.id.clone(), scan.groups[2].file.id.clone()], checks: scan.groups.clone(), root: dir.clone() }, mut h, b.root, b.store)
+        assert out.did && out.problem && out.notice.contains("Left 1")
+        assert std.sys.Fs.exists("$dir/a")? && std.sys.Fs.exists("$dir/b")?
+        assert !std.sys.Fs.exists("$dir/c")? && std.sys.Fs.exists("$dir/d")?
+        assert !perform(.Undo, mut h, b.root, b.store).problem
+    }
 }

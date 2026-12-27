@@ -340,13 +340,11 @@ priv fn copy_badge(mut v: ui.View<Msg>, s: State, mark: u64, small: bool, w: f32
 }
 
 priv fn duplicate_heading(s: State, mut v: ui.View<Msg>, areas: Vec<Tile>, width: f32) {
-    if width < 285.0 && s.previous_scan.invalidated { tool(mut v, "Back to duplicate results", "chevron.left", true, .ShowDuplicates) }
+    if width < 330.0 && (s.previous_scan.invalidated || !s.review.checks.is_empty()) { tool(mut v, "Back to duplicate results", "chevron.left", true, .ShowDuplicates) }
     else { sized_button(mut v, "results", "‹  Results", false, true, .ShowDuplicates, 24.0) }
-    if !s.review.allowed.is_empty() {
-        let when = date_text(s.previous_scan.finished, 0, s.today)
-        if when.starts_with("Today, ") { when = when[7..].clone() }
-        let text = if protected_selection(s) { "Contents matched in the scan finished $when. Only file details were rechecked." } else { "Selection changed. Kept copies won’t be checked before moving." }
-        v.text("about", fit(mut v, text, width - 142.0, ui.Font.sized(CAPTION, ui.FACE_MEDIUM)), ink(mut v, SOFT, CAPTION, ui.FACE_MEDIUM))
+    if !s.review.checks.is_empty() {
+        let text = if width < 433.0 { "Not compared since the last scan." } else { "Contents matched in the last scan, not compared since." }
+        v.text_box("about", text, .Fill, .Fixed(if width < 235.0 { 28.0 } else { 16.0 }), ink(mut v, SOFT, CAPTION, ui.FACE_MEDIUM))
         return
     }
     if s.previous_scan.invalidated {

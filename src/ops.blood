@@ -392,7 +392,7 @@ priv fn run_op(move op: Op, mut h: History, home: str, store: str, meter: u64) -
                 let path = paths[i].clone()
                 if path.starts_with("$bin/") { there += 1; continue }
                 let id = still(path, ids, i)
-                if !checks.is_empty() && (i >= ids.len() || !allow_extra(checks, root, path, ids[i], mut group, mut valid) || id.is_empty()) { skipped += 1; continue }
+                if !checks.is_empty() && (i >= ids.len() || !allow_extra(checks, paths, root, path, ids[i], mut group, mut valid) || id.is_empty()) { skipped += 1; continue }
                 if id.is_empty() { continue }
                 if id == itself { there += 1; continue }
                 let to = discard(path, home, id)

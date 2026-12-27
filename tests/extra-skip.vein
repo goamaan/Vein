@@ -1,0 +1,36 @@
+dir Archive
+file Archive/first.txt identical
+file second.txt identical
+file next.txt extra
+file extras.txt extra
+settle
+key k c
+type Find Duplicates
+key Enter
+settle
+# A same-size replacement makes the first set ineligible before selection.
+replace Archive/first.txt different
+key e co
+settle
+expect selected extras.txt
+expect rows 2
+expect shows Keep
+key Esc
+settle
+expect unselected
+expect shows Scan Again   F5
+key F5
+settle
+expect shows Copy 2 of 2
+key Enter
+settle
+key k c
+type Show Duplicates
+key Enter
+settle
+key e co
+settle
+expect selected extras.txt
+key Esc
+settle
+expect unselected

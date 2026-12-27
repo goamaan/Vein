@@ -25,17 +25,26 @@ priv fn copy_visible(path: str, file: Candidate, parent: bool) -> bool needs { s
     defer Darwin.free_security(sec)
     let c = std.sys.zero_stat()
     if (try Darwin.security_stat(raw, mut c, sec)).is_err() || (std.sys.stat_flags(c) & 0x40008000) != 0 { return false }
-    if parent { return std.sys.stat_meta(c).kind is .Dir }
+    if parent {
+        if !(std.sys.stat_meta(c).kind is .Dir) { return false }
+        // Other apps can register package types beyond the scan exclusions.
+        let pool = Darwin.pool_push()
+        defer Darwin.pool_pop(pool)
+        let .Some(name) = Darwin.string(0, path, 0x08000100, 0) else { return false }
+        defer Darwin.release(name)
+        return Darwin.is_package(Darwin.workspace(Darwin.workspace_class()), name) == 0
+    }
     unchanged(fd, file)
 }
 
 priv fn current_copy(f: Candidate, root: str) -> bool needs { std.sys.Fs, Darwin } {
-    if f.length == 0 || f.id.is_empty() || !in_scan(root, f.path) || f.path == root ||
+    if root.is_empty() || f.length == 0 || f.id.is_empty() || !in_scan(root, f.path) || f.path == root ||
         f.path[if root == "/" { 0 } else { root.len() }..].contains("/.") || !copy_visible(f.path, f, false) { return false }
     let dir = folder_of(f.path)
     loop {
         if dir == "/" { break }
-        if std.text.lower(leaf(dir)) == ".trash" || copy_package(dir) { return false }
+        let name = std.text.lower(leaf(dir))
+        if name == ".trash" || name == ".trashes" || copy_package(dir) { return false }
         if in_scan(root, dir) && !copy_visible(dir, f, true) { return false }
         dir = folder_of(dir)
     }
@@ -69,19 +78,20 @@ priv fn checked_sets(rows: Vec<DuplicateRow>, root: str) -> (Vec<DuplicateRow>, 
 /// Called on the serial mover. Check the entire set before its first
 /// move, then both affected files before each later move. The browser
 /// supplies selected paths in review order, with no keeper among them.
-priv fn allow_extra(rows: Vec<DuplicateRow>, root: str, path: str, id: str, mut group: u64, mut valid: bool) -> bool needs { std.sys.Fs, Darwin } {
+priv fn allow_extra(rows: Vec<DuplicateRow>, paths: Vec<str>, root: str, path: str, id: str, mut group: u64, mut valid: bool) -> bool needs { std.sys.Fs, Darwin } {
     let i = for j in 0..rows.len() { if rows[j].file.path == path && rows[j].file.id == id { break j } } else { return false }
     let first = i
     while first > 0 && rows[first - 1].group == rows[i].group { first -= 1 }
-    if first == i { return false }
+    let end = set_end(rows, first)
+    let keep = for j in first..end { if !paths.contains(rows[j].file.path) { break j } } else { return false }
     if group != rows[i].group {
         group = rows[i].group
         valid = true
-        for j in first..set_end(rows, first) {
+        for j in first..end {
             if !current_copy(rows[j].file, root) { valid = false; break }
         }
     } else if valid {
-        valid = current_copy(rows[i].file, root) && current_copy(rows[first].file, root)
+        valid = current_copy(rows[i].file, root) && current_copy(rows[keep].file, root)
     }
     valid
 }
@@ -89,12 +99,11 @@ priv fn allow_extra(rows: Vec<DuplicateRow>, root: str, path: str, id: str, mut 
 priv struct CopyReview {
     original: Vec<Entry> = []
     checks: Vec<DuplicateRow> = []
-    allowed: Vec<bool> = []
 }
 
 priv fn can_select_extras(s: State) -> bool {
-    !s.loading && s.acting == 0 && !s.renaming && !s.lifting && !s.dropping && s.query.is_empty() &&
-        s.review.allowed.is_empty() && !s.previous_scan.invalidated && s.previous_scan.note == DUPLICATE_NOTE && !s.previous_scan.groups.is_empty()
+    !s.loading && !s.seeking && s.acting == 0 && !s.renaming && !s.lifting && !s.dropping && s.query.is_empty() &&
+        s.review.checks.is_empty() && !s.previous_scan.invalidated && s.previous_scan.note == DUPLICATE_NOTE && !s.previous_scan.groups.is_empty()
 }
 
 priv fn select_extras(mut s: State, serial: u64) {
@@ -117,7 +126,7 @@ priv fn request_extras(mut s: State) {
 }
 
 priv fn close_review(mut s: State) {
-    if s.review.allowed.is_empty() { return }
+    if s.review.checks.is_empty() { return }
     if !s.previous_scan.invalidated {
         s.view = s.duplicate_map.view.clone()
         s.duplicate_map = DuplicateMap {}
@@ -134,7 +143,8 @@ priv fn review_copies(mut s: State, serial: u64, hands: u64, move rows: Vec<Dupl
     if s.loading || s.gen != s.indexed.check_gen || hands != s.hands || s.indexed.folder != s.path ||
         !s.query.is_empty() || s.acting != 0 || rows.is_empty() {
         invalidate_duplicates(mut s)
-        s.indexed.note = "No extra copies selected. Scan again."
+        s.indexed.note = if skipped == 0 { "No extra copies selected. Scan again." }
+            else { "Skipped $skipped ${if skipped == 1 { "set" } else { "sets" }}. No extra copies selected." }
         return
     }
     reset_indexed(mut s)
@@ -146,6 +156,7 @@ priv fn review_copies(mut s: State, serial: u64, hands: u64, move rows: Vec<Dupl
     s.rows = []
     s.picked = Vec.filled(rows.len(), false)
     s.top = 0.0
+    s.seek += 1
     s.cut = false
     s.hover = UNKNOWN
     forget_picks(mut s)
@@ -157,17 +168,33 @@ priv fn review_copies(mut s: State, serial: u64, hands: u64, move rows: Vec<Dupl
         if i > 0 && rows[i - 1].group == rows[i].group { mark(mut s, i, true) }
     }
     s.review.checks = move rows
-    s.review.allowed = s.picked.clone()
     s.cursor = 1
     s.anchor = 1
     show_row(mut s, 1)
     let summary = if s.picks == 1 { "Selected 1 extra copy." } else { "Selected ${s.picks} extra copies." }
-    if skipped > 0 { invalidate_duplicates(mut s); summary.push(" $skipped ${if skipped == 1 { "set" } else { "sets" }} skipped because files changed or couldn’t be checked.") }
+    if skipped > 0 { invalidate_duplicates(mut s); summary.push(" Skipped $skipped ${if skipped == 1 { "set" } else { "sets" }} that may have changed.") }
     say(mut s, summary, false, false)
 }
 
 priv fn protected_selection(s: State) -> bool { !s.review.checks.is_empty() }
 
 priv fn refuse_cut(mut s: State) {
-    say(mut s, "Use Move to Trash for the checked copies.", false, false)
+    say(mut s, "You can only move these copies to the Trash here.", false, false)
+}
+
+/// The picker may have changed. Count whole sets using the current
+/// selection before queueing any part of a move, including by menu.
+priv fn all_copies(mut s: State) -> bool {
+    let first: u64 = 0
+    let n: u64 = 0
+    while first < s.review.checks.len() {
+        let end = set_end(s.review.checks, first)
+        let all = for i in first..end { if !s.picked[i] { break false } } else { true }
+        if all { n += 1 }
+        first = end
+    }
+    if n == 0 { return false }
+    say(mut s, if n == 1 { "That’s every copy in 1 set. Leave one unselected." }
+        else { "That’s every copy in $n sets. Leave one of each unselected." }, true, false)
+    true
 }

@@ -275,6 +275,7 @@ priv fn end_duplicate_map(mut s: State) {
 /// Reopening a snapshot is navigation only. Keep the current serial so
 /// replies from any intervening search cannot be mistaken for this scan.
 priv fn show_duplicates(mut s: State) {
+    if protected_selection(s) && !s.toast_undo { s.toast = "" }
     close_review(mut s)
     if s.previous_scan.paths.is_empty() && !s.previous_scan.invalidated { return }
     start_indexed(mut s, true)

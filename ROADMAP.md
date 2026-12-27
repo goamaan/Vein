@@ -12,6 +12,10 @@ Find Duplicates in ⌘K groups matching file contents in the current folder and 
 
 From duplicate results, choose Show on Size Map (⌥⌘3) to see which files belong to each set and how many copies are inside each folder. Open a folder to look inside. The map shows the largest items, so small copies may only appear in Results. The counts describe the last scan. If Vein detects a change, Scan Again (F5) checks the original folder. Results or Esc returns to the list and restores the previous view. Esc clears a selection first. The map starts with nothing selected and uses the ordinary file commands.
 
+After a complete scan, use **Select Extra Copies** in Find Duplicates (⌥⌘E) or ⌘K. Review the selection in List, including copies in subfolders. Vein leaves the oldest modified file in each set unselected. Ties use the shortest path, then name order. Change the selection to choose which files to keep. Results or Esc returns without selecting anything.
+
+Move to Trash (⌘⌫) refuses the whole command if a set has no copy left unselected. Vein checks file identities, sizes and modification times again before moving a set and skips sets that changed. It does not compare contents again. It can miss an edit with the same length and restored timestamp, or a change between the check and the move. Undo restores local moves. Use Finder to restore files on other disks.
+
 Use Tags in ⌘K or Get Info to add or remove a Finder tag on one item at a time. Select a tag in Get Info or search for `tag:Blue` or `tag:"Needs Review"` to find matching items. Tag changes support undo and redo. Editing requires a writable APFS or HFS volume and a regular file or folder with a stable identity. Vein leaves legacy Finder labels alone and refuses to remove a tag if its colour would remain as a legacy label.
 
 Search now accepts filters such as `kind:pdf`, `ext:csv`, `size:>5mb`, `modified:week`, `before:2026-01-01` and `after:2025-06-30`. Combine them with a name or phrase in ⌘F. The bookmark saves the folder and query. Type “Saved Search” or part of the query in ⌘K to run it again.

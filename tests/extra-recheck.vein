@@ -17,7 +17,7 @@ move 408 134
 up 408 134
 settle
 expect no-drag
-expect says Use Move to Trash for the checked copies.
+expect says You can only move these copies to the Trash here.
 # Single click narrows to a subset. The kept file is still checked.
 down 340 160
 up 340 160
@@ -39,7 +39,18 @@ expect selection c.txt saved/c.txt
 key Home
 settle
 expect selected b.txt
-expect says Selection changed. Kept copies won’t be checked before moving.
+expect shows Keep
+key a c
+key Back c
+settle
+expect says That’s every copy in 1 set. Leave one unselected.
+expect selection b.txt c.txt saved/c.txt
+expect file b.txt text
+expect file c.txt text
+expect file saved/c.txt text
+key Home
+settle
+expect selected b.txt
 key Back c
 settle
 key z c

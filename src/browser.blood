@@ -66,7 +66,7 @@ priv enum Reply {
     Note { text: str }
     CopiesReady { serial: u64, hands: u64, rows: Vec<DuplicateRow>, skipped: u64 }
     ScanProgress { serial: u64, files: u64, bytes: u64 }
-    Indexed { serial: u64, paths: Vec<str>, note: str, groups: Vec<DuplicateRow> = [], finished: i64 = 0 }
+    Indexed { serial: u64, paths: Vec<str>, note: str, groups: Vec<DuplicateRow> = [] }
     Found { gen: u64, items: Vec<Entry> }
     Sought { gen: u64 }
     Drawn { key: str, pic: Painted }
@@ -473,10 +473,6 @@ priv fn inside(e: Entry) -> bool { e.name.contains("/") }
 /// Adds one item to the selection or takes it out. The sum tells one selection from another without reading the list.
 priv fn mark(mut s: State, i: u64, on: bool) {
     if s.picked[i] == on { return }
-    if on && protected_selection(s) && !s.review.allowed[i] {
-        s.review.checks = []
-        say(mut s, "Selection changed. Kept copies won’t be checked before moving.", false, false)
-    }
     s.picked[i] = on
     s.pick_sum = s.pick_sum ^ pick_hash(s.items[i])
     if on { s.picks += 1; if s.items[i].folder { s.pick_folders += 1 }; if inside(s.items[i]) { s.pick_deep += 1 } }
@@ -507,7 +503,6 @@ priv fn pick(mut s: State, row: u64, toggle: bool, range: bool) {
 /// Whatever is selected or cleared by hand ends everything still waiting to be selected: the best match of a search,
 /// results a refresh would select again, what a listing was to select, and a new folder's name box.
 priv fn by_hand(mut s: State) {
-    if protected_selection(s) { s.review.allowed = s.picked.clone() }
     s.hands += 1
     s.eager = ""
     if s.wish.len() > 0 { s.wish = Set.new() }
@@ -852,7 +847,7 @@ priv fn choose_names(mut s: State, names: Vec<str>) {
 }
 
 priv fn spot(s: State) -> Spot {
-    let name = if s.review.allowed.is_empty() && s.cursor < s.rows.len() && s.picked[s.rows[s.cursor]] { s.items[s.rows[s.cursor]].name.clone() } else { "" }
+    let name = if s.review.checks.is_empty() && s.cursor < s.rows.len() && s.picked[s.rows[s.cursor]] { s.items[s.rows[s.cursor]].name.clone() } else { "" }
     Spot { path: s.path.clone(), query: s.query.clone(), top: s.top, name: move name }
 }
 
@@ -1400,7 +1395,7 @@ priv fn drop_files(mut s: State, files: Vec<str>, copy: bool) {
     }
     if paths.is_empty() { return }
     if dir == trash_dir(s.home) {
-        if protected_selection(s) { refuse_cut(mut s); return }
+        if !s.review.checks.is_empty() { refuse_cut(mut s); return }
         if copy { say(mut s, "Files can only be moved to the Trash, not copied there.", true, false) }
         else { act(mut s, .Trash { paths: move paths, ids: move ids, drag: true }) }
     } else { act(mut s, .Transfer { paths: move paths, ids: move ids, dir: move dir, destination, copy, cut: false, ask: true, plan: [] }) }
@@ -1557,7 +1552,7 @@ priv fn change(mut s: State, move msg: Msg) {
     // Save the existing edit before deciding whether a new action may start.
     if s.renaming && (msg is .Tags || msg is .EditPermissions) { after_name(mut s, move msg); return }
     if refuse_visit(mut s, msg) { return }
-    if !s.review.allowed.is_empty() && (msg is .Query(_) || msg is .View(_) || msg is .Sort(_) || msg is .Split || msg is .ClearSearch) { close_review(mut s) }
+    if !s.review.checks.is_empty() && (msg is .Query(_) || msg is .View(_) || msg is .Sort(_) || msg is .Split || msg is .ClearSearch) { close_review(mut s) }
     match move msg {
         .Go(path) => { s.finder = false; go(mut s, path) }
         .GoTab(path) => {
@@ -1712,7 +1707,7 @@ priv fn change(mut s: State, move msg: Msg) {
             if far { s.opens = false }
             if s.band { band_to(mut s, x, y); by_hand(mut s) }
             else if s.held && !s.lifting && s.picks > 0 && !s.renaming && far && pressed_row(s) != UNKNOWN {
-                if protected_selection(s) { s.held = false; s.narrow = false; refuse_cut(mut s); return }
+                if !s.review.checks.is_empty() { s.held = false; s.narrow = false; refuse_cut(mut s); return }
                 s.lifting = true
                 // Let go of the pointer, so the folder or place underneath can light up and take the files.
                 s.held = false
@@ -1891,9 +1886,16 @@ priv fn change(mut s: State, move msg: Msg) {
             let dir = s.path.clone()
             act(mut s, .MakeFolder { dir: move dir })
         }
-        .Trash => { if under_trash(s) { change(mut s, .Delete) } else if s.picks > 0 { let paths = selected(s); let ids = selected_ids(s); act(mut s, .Trash { paths: move paths, ids: move ids, checks: s.review.checks.clone(), root: s.path.clone() }) } }
-        .Copy => { if s.picks > 0 { s.checked_clip = protected_selection(s); s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = false; say(mut s, "Copied ${count_of(s.picks)}", false, false) } }
-        .Cut => { if protected_selection(s) { refuse_cut(mut s); return }; if s.picks > 0 { s.checked_clip = false; s.cut_ids = Set.new(); for id in selected_ids(s) { let _ = s.cut_ids.insert(id.clone()) }; s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = true; say(mut s, "Cut ${count_of(s.picks)}. Paste where you want ${if s.picks == 1 { "it" } else { "them" }}.", false, false) } }
+        .Trash => {
+            if under_trash(s) { change(mut s, .Delete) }
+            else if s.picks > 0 && !all_copies(mut s) {
+                let paths = selected(s)
+                let ids = selected_ids(s)
+                act(mut s, .Trash { paths: move paths, ids: move ids, checks: s.review.checks.clone(), root: s.path.clone() })
+            }
+        }
+        .Copy => { if s.picks > 0 { s.checked_clip = !s.review.checks.is_empty(); s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = false; say(mut s, "Copied ${count_of(s.picks)}", false, false) } }
+        .Cut => { if !s.review.checks.is_empty() { refuse_cut(mut s); return }; if s.picks > 0 { s.checked_clip = false; s.cut_ids = Set.new(); for id in selected_ids(s) { let _ = s.cut_ids.insert(id.clone()) }; s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = true; say(mut s, "Cut ${count_of(s.picks)}. Paste where you want ${if s.picks == 1 { "it" } else { "them" }}.", false, false) } }
         .CopyPath => copy_paths(mut s, .Absolute)
         .CopyAs(style) => copy_paths(mut s, style)
         .Duplicate => {
@@ -1994,7 +1996,7 @@ priv fn change(mut s: State, move msg: Msg) {
             else if s.arranging { s.arranging = false }
             else if !s.query.is_empty() { clear_search(mut s) }
             else if s.cut { s.cut = false; s.clip = []; if !s.toast_bad && !s.toast_undo { s.toast = "" } }
-            else if !s.review.allowed.is_empty() { show_duplicates(mut s) }
+            else if !s.review.checks.is_empty() { show_duplicates(mut s) }
             else if s.duplicate_map.here && s.picks == 0 { show_duplicates(mut s) }
             else { clear_picks(mut s); by_hand(mut s) }
         }

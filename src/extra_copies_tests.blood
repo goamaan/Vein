@@ -71,3 +71,86 @@ test "extra copies never count two hard links as separate files or pick a hidden
         }
     }
 }
+
+priv fn sample_review() -> State {
+    let s = sample(4)
+    let scan = Indexed {}
+    for i in 0..5u64 {
+        let item = Candidate { path: "/demo/Work/copy-$i", id: "1:${i+7}", length: 5, modified: 4 }
+        add_duplicate(mut scan, item, if i < 3 { 1 } else { 2 })
+    }
+    start_duplicates(mut s)
+    hear(mut s, .Indexed { serial: s.indexed.serial, paths: scan.paths.clone(), groups: scan.groups.clone(), note: DUPLICATE_NOTE })
+    select_extras(mut s, s.previous_scan.serial)
+    hear(mut s, .CopiesReady { serial: s.indexed.serial, rows: move scan.groups, hands: s.hands, skipped: 0 })
+    s.outbox = []
+    move s
+}
+
+test "extra copies leave one per set, protect a subset and revert only on addition" {
+    let s = sample_review()
+    assert s.picks == 3 && !s.picked[0] && !s.picked[3] && protected_selection(s)
+    pick(mut s, 1, true, false)
+    assert s.picks == 2 && protected_selection(s)
+    change(mut s, .Trash)
+    assert s.outbox[0] is .Act { op: .Trash { paths, checks, .. } } && paths.len() == 2 && checks.len() == 5
+    for i in [0u64, 1] {
+        let t = sample_review()
+        pick(mut t, 1, true, false)
+        pick(mut t, i, true, false)
+        assert !protected_selection(t) && t.toast.contains("Selection changed")
+        assert !words(drawn(t, 700.0, 400.0)).contains("Keep\n")
+        change(mut t, .Trash)
+        assert t.outbox[0] is .Act { op: .Trash { checks, .. } } && checks.is_empty()
+    }
+}
+
+test "extra copies block Cut, outgoing drag and moving the copied list into Trash" {
+    let s = sample_review()
+    change(mut s, .Cut)
+    assert s.clip.is_empty() && !s.cut && s.toast.contains("Move to Trash")
+    s.held = true
+    s.held_name = s.items[1].name.clone()
+    s.held_id = s.items[1].identity.clone()
+    change(mut s, .Drag { x: 20.0, y: 20.0 })
+    assert !s.lifting && s.lift.is_empty() && !s.held
+    change(mut s, .Copy)
+    assert s.checked_clip
+    change(mut s, .Escape)
+    assert s.picks == 0 && s.finder && !protected_selection(s)
+    change(mut s, .Escape)
+    s.path = trash_dir(s.home)
+    change(mut s, .Paste(true))
+    assert s.outbox.is_empty() && s.toast.contains("Move to Trash")
+}
+
+test "extra copies reject partial scans, abandoned replies, filters and replacement selections" {
+    let s = sample_review()
+    change(mut s, .Escape)
+    let serial = s.previous_scan.serial
+    s.previous_scan.note = "Stopped at the limit. There may be more."
+    select_extras(mut s, serial)
+    assert !s.indexed.waiting && s.picks == 0
+    s.previous_scan.note = DUPLICATE_NOTE
+    select_extras(mut s, serial)
+    let check = s.indexed.serial
+    change(mut s, .Escape)
+    hear(mut s, .CopiesReady { serial: check, hands: s.hands, rows: s.previous_scan.groups.clone(), skipped: 0 })
+    assert !protected_selection(s) && s.picks == 0
+    change(mut s, .Query("file"))
+    assert !can_select_extras(s)
+    let t = sample_review()
+    change(mut t, .Refresh)
+    assert !protected_selection(t) && t.picks == 0 && t.want.is_empty()
+}
+
+test "extra copies choose oldest then shortest path then natural name order" {
+    let a = example_copy("/demo/Work/A/part10").file.clone()
+    let b = example_copy("/demo/Work/part02").file.clone()
+    a.modified -= 1
+    assert prefer_copy(a, b)
+    a.modified = b.modified
+    assert prefer_copy(b, a)
+    a.path = "/demo/Work/part10"
+    assert prefer_copy(b, a) && !prefer_copy(a, b)
+}

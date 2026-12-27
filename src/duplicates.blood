@@ -275,6 +275,7 @@ priv fn end_duplicate_map(mut s: State) {
 /// Reopening a snapshot is navigation only. Keep the current serial so
 /// replies from any intervening search cannot be mistaken for this scan.
 priv fn show_duplicates(mut s: State) {
+    close_review(mut s)
     if s.previous_scan.paths.is_empty() && !s.previous_scan.invalidated { return }
     start_indexed(mut s, true)
     if s.duplicate_map.row != UNKNOWN {
@@ -297,11 +298,12 @@ priv fn start_duplicates(mut s: State) {
 }
 
 priv fn scan_again(mut s: State) {
-    if s.finder && s.indexed.duplicates && s.indexed.invalidated { scan_folder(mut s, s.indexed.folder.clone()) }
+    if s.finder && s.indexed.duplicates && !s.indexed.waiting { scan_folder(mut s, s.indexed.folder.clone()) }
     else if s.duplicate_map.here && s.previous_scan.invalidated { scan_folder(mut s, s.previous_scan.folder.clone()) }
 }
 
 priv fn scan_folder(mut s: State, move root: str) {
+    close_review(mut s)
     end_duplicate_map(mut s)
     start_indexed(mut s, true)
     s.indexed.folder = move root

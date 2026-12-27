@@ -1,0 +1,42 @@
+dir Archive
+file Archive/Sunrise.mov sunrise-at-the-lake
+file Sunrise.mov sunrise-at-the-lake
+file Archive/Photo.jpg image
+file Photo.jpg image
+file Other.txt other
+settle
+key k c
+type Find Duplicates
+key Enter
+settle
+key e co
+settle
+expect shows Keep
+expect selection Archive/Sunrise.mov Archive/Photo.jpg
+key x c
+settle
+expect says Use Move to Trash for the checked copies.
+size 480 320
+settle
+key Esc
+settle
+expect unselected
+key Esc
+key k c
+type Select Extra Copies
+key Enter
+settle
+expect selection Archive/Sunrise.mov Archive/Photo.jpg
+replace Sunrise.mov different
+key Back c
+# The changed set must stay. Only the second set should move.
+settle
+expect file Archive/Sunrise.mov sunrise-at-the-lake
+expect says Moved 1 to the Trash. Left 1 because a copy changed.
+expect shows Scan Again
+key Esc
+settle
+key Esc
+key z c
+settle
+expect file Archive/Photo.jpg image

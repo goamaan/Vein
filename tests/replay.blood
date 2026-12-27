@@ -37,10 +37,15 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, stall_wor
     blank_thumbs(on.enlarge, on.replies)
     while on.index.len() > 0 {
         let .Ok(job) = on.index.try_recv() else { break }
+        if job is .CheckCopies { serial, root, rows, hands } {
+            assert root.starts_with("${s.home}/")
+            let (checked, skipped) = checked_sets(rows, root)
+            assert on.replies.try_send(.CopiesReady { serial, hands, rows: move checked, skipped }).is_ok()
+        }
         if job is .Duplicates { serial, folder, home, hidden } {
             assert folder.starts_with("${s.home}/") && home == s.home
             let result = duplicate_files(folder, home, hidden, on.index, on.replies, serial)
-            assert on.replies.try_send(.Indexed { serial, paths: result.paths.clone(), groups: result.groups.clone(), note: result.note.clone() }).is_ok()
+            assert on.replies.try_send(.Indexed { serial, finished: std.sys.Clock.wall().ns, paths: result.paths.clone(), groups: result.groups.clone(), note: result.note.clone() }).is_ok()
         }
         if job is .Index { serial, folder, query, .. } && !query.is_empty() {
             log.push("spotlight $query")

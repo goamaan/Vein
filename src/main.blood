@@ -293,18 +293,20 @@ priv fn hear(mut s: State, move reply: Reply) {
                 s.inspection.tags = move tags
             }
         }
+        .CopiesReady { serial, hands, rows, skipped } => review_copies(mut s, serial, hands, move rows, skipped)
         .ScanProgress { serial, files, bytes } => {
             if s.indexed.duplicates && s.indexed.waiting && s.indexed.serial == serial {
                 s.indexed.note = if bytes == 0 { "Scanning…   ${count_of(files)}   ·   Esc cancels" }
                     else { "Comparing files…   ${size_text(bytes)} read   ·   Esc cancels" }
             }
         }
-        .Indexed { serial, paths, note, groups } => {
+        .Indexed { serial, paths, note, groups, finished } => {
             if s.finder && s.indexed.waiting && s.indexed.serial == serial {
                 if s.indexed.duplicates && (s.indexed.invalidated || groups.len() != paths.len()) {
                     invalidate_duplicates(mut s)
                     return
                 }
+                s.indexed.finished = finished
                 s.indexed.paths = move paths
                 s.indexed.note = move note
                 s.indexed.groups = move groups
@@ -322,7 +324,10 @@ priv fn hear(mut s: State, move reply: Reply) {
             if !other.is_empty() && other == s.other.path && other_stamp != s.other.stamp && !s.other.loading && !s.other.failed && s.acting == 0 { refresh_other(mut s) }
             s.places = move places
             // Wait for anything in progress, then pick up changes made by other apps.
-            if path == s.path && stamp != s.stamp && !s.loading && s.acting == 0 && !s.renaming { reload(mut s) }
+            if path == s.path && stamp != s.stamp && !s.loading && s.acting == 0 && !s.renaming {
+                if !s.review.allowed.is_empty() { invalidate_duplicates(mut s) }
+                reload(mut s)
+            }
         }
         .Began { title } => { s.doing = move title; s.began = s.flow_now; s.flow = Flow {} }
         .Tangled { op, list } => {
@@ -374,6 +379,10 @@ priv fn hear(mut s: State, move reply: Reply) {
             if s.slow && leaving(s) && !stays { s.query = s.going.query.clone() }
             let retry = std.mem.replace(mut s.retry, false)
             let stale_copy = !check_duplicate(mut s, path, items, ok)
+            if s.indexed.waiting && s.indexed.check_gen != UNKNOWN {
+                if ok && s.gen == s.indexed.check_gen && path == s.indexed.folder { request_extras(mut s) }
+                else { invalidate_duplicates(mut s) }
+            }
             if ok { s.directory = move directory; let same = s.path == path; s.locked = locked; s.unread = .None; s.slow = false; arrive(mut s, path, move items, stamp); if !same { s.took = took }; if old { reload(mut s) }; return }
             if stays {
                 if !stale_copy { say(mut s, "Couldn’t open “${display_name(leaf(path))}”. It may have moved, or it isn’t a folder.", true, false) }
@@ -407,7 +416,7 @@ priv fn hear(mut s: State, move reply: Reply) {
             if gen != s.gen { return }
             for e in mut s.items { if e.folder && e.name == name { e.bytes = bytes; break } }
         }
-        .Counted { gen } => { if gen != s.gen { return }; s.sizing = false; if s.sort == "Size" && !s.renaming && s.query.is_empty() { resort(mut s) } }
+        .Counted { gen } => { if gen != s.gen { return }; s.sizing = false; if s.review.allowed.is_empty() && s.sort == "Size" && !s.renaming && s.query.is_empty() { resort(mut s) } }
         .Found { gen, items } => { if gen == s.seek { add_found(mut s, move items) } }
         .Sought { gen } => { if gen == s.seek { s.seeking = false; if s.stale { drop_stale(mut s) }; keep_editing(mut s); s.wish = Set.new(); s.keep_top = false; s.eager = "" } }
         .Drawn { .. } => {}
@@ -499,6 +508,7 @@ priv fn read_clipboard(mut s: State) needs { Mac } {
     s.clip_seen = now
     s.clip = board_files(CLIPBOARD)
     s.clip_ids = []
+    s.checked_clip = false
     s.cut = false
 }
 
@@ -693,7 +703,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     let was_lifting = s.lifting
     let had_overlay = overlay_open(s)
     // A refused Cut or Paste must leave both clipboards untouched.
-    let copying = (msg is .Copy || (msg is .Cut && !visiting(s))) && s.picks > 0
+    let copying = (msg is .Copy || (msg is .Cut && !protected_selection(s) && !visiting(s))) && s.picks > 0
     let was_many = s.many
     let old_scope = s.finder
     // Rows that come up by themselves where ⌘K listed nothing are new under the pointer too.
@@ -896,7 +906,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
         let _ = match job {
             .List { .. } => on.read.try_send(job.clone())
             .Size { .. } => on.count.try_send(job.clone())
-            .Duplicates { .. } | .Index { .. } => on.index.try_send(job.clone())
+            .CheckCopies { .. } | .Duplicates { .. } | .Index { .. } => on.index.try_send(job.clone())
             .Seek { .. } => on.find.try_send(job.clone())
             .Thumb { key, .. } => if key.starts_with("P") { on.enlarge.try_send(job.clone()) } else { on.paint.try_send(job.clone()) }
             .Act { .. } => on.work.try_send(job.clone())
@@ -1045,7 +1055,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             let spare_c = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.read, on.replies, home, store, false) } }
             let sizes = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.count, on.replies, home, store, false) } }
             let two = fork { provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Live, Darwin } { mover(on.work, on.replies, home, store, meter, false) } }
-            let indexed = fork { provide { std.sys.SystemProcess, Darwin, std.sys.SystemFs } { index_worker(on.index, on.replies) } }
+            let indexed = fork { provide { std.sys.SystemProcess, Darwin, std.sys.SystemFs, std.sys.Clock.Live } { index_worker(on.index, on.replies) } }
             let three = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { seeker(on.find, on.replies, home, false) } }
             let five = fork { provide { Mac, std.sys.SystemProcess, std.sys.SystemFs } { helper(on.help, on.replies, store) } }
             let six = fork { provide { std.sys.SystemFs, Darwin } { watcher(on.watch, on.replies, home) } }

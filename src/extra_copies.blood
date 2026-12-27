@@ -85,3 +85,89 @@ priv fn allow_extra(rows: Vec<DuplicateRow>, root: str, path: str, id: str, mut 
     }
     valid
 }
+
+priv struct CopyReview {
+    original: Vec<Entry> = []
+    checks: Vec<DuplicateRow> = []
+    allowed: Vec<bool> = []
+}
+
+priv fn can_select_extras(s: State) -> bool {
+    !s.loading && s.acting == 0 && !s.renaming && !s.lifting && !s.dropping && s.query.is_empty() &&
+        s.review.allowed.is_empty() && !s.previous_scan.invalidated && s.previous_scan.note == DUPLICATE_NOTE && !s.previous_scan.groups.is_empty()
+}
+
+priv fn select_extras(mut s: State, serial: u64) {
+    if s.indexed.waiting || serial != s.previous_scan.serial || !can_select_extras(s) { return }
+    show_duplicates(mut s)
+    s.indexed.waiting = true
+    s.indexed.note = "Checking file details…"
+    s.indexed.paths = []
+    s.indexed.groups = []
+    if split(s) { toggle_split(mut s) }
+    clear_picks(mut s)
+    by_hand(mut s)
+    if s.path != s.indexed.folder { go(mut s, s.indexed.folder.clone()) }
+    s.indexed.check_gen = s.gen
+    if !s.loading { request_extras(mut s) }
+}
+
+priv fn request_extras(mut s: State) {
+    s.outbox.push(.CheckCopies { serial: s.indexed.serial, root: s.indexed.folder.clone(), rows: s.previous_scan.groups.clone(), hands: s.hands })
+}
+
+priv fn close_review(mut s: State) {
+    if s.review.allowed.is_empty() { return }
+    if !s.previous_scan.invalidated {
+        s.view = s.duplicate_map.view.clone()
+        s.duplicate_map = DuplicateMap {}
+    }
+    s.items = std.mem.replace(mut s.review.original, [])
+    s.review = CopyReview {}
+    choose_names(mut s, [])
+    s.top = 0.0
+    s.refocus = true
+}
+
+priv fn review_copies(mut s: State, serial: u64, hands: u64, move rows: Vec<DuplicateRow>, skipped: u64) {
+    if !s.finder || !s.indexed.waiting || s.indexed.serial != serial || !s.indexed.duplicates { return }
+    if s.loading || s.gen != s.indexed.check_gen || hands != s.hands || s.indexed.folder != s.path ||
+        !s.query.is_empty() || s.acting != 0 || rows.is_empty() {
+        invalidate_duplicates(mut s)
+        s.indexed.note = "No extra copies selected. Scan again."
+        return
+    }
+    reset_indexed(mut s)
+    s.finder = false
+    s.refocus = true
+    s.duplicate_map = DuplicateMap { row: 0, view: s.view.clone(), here: true }
+    s.review = CopyReview { original: std.mem.replace(mut s.items, []) }
+    s.view = "List"
+    s.rows = []
+    s.picked = Vec.filled(rows.len(), false)
+    s.top = 0.0
+    s.cut = false
+    s.hover = UNKNOWN
+    forget_picks(mut s)
+    for i in 0..rows.len() {
+        let f = rows[i].file
+        let name = std.path.relative(s.path, f.path)
+        s.items.push(Entry { name: name.clone(), search: std.text.lower(leaf(name)), kind: file_kind(name, .File), bytes: f.length, identity: f.id.clone(), modified: f.modified, found: true })
+        s.rows.push(i)
+        if i > 0 && rows[i - 1].group == rows[i].group { mark(mut s, i, true) }
+    }
+    s.review.checks = move rows
+    s.review.allowed = s.picked.clone()
+    s.cursor = 1
+    s.anchor = 1
+    show_row(mut s, 1)
+    let summary = if s.picks == 1 { "Selected 1 extra copy." } else { "Selected ${s.picks} extra copies." }
+    if skipped > 0 { invalidate_duplicates(mut s); summary.push(" $skipped ${if skipped == 1 { "set" } else { "sets" }} skipped because files changed or couldn’t be checked.") }
+    say(mut s, summary, false, false)
+}
+
+priv fn protected_selection(s: State) -> bool { !s.review.checks.is_empty() }
+
+priv fn refuse_cut(mut s: State) {
+    say(mut s, "Use Move to Trash for the checked copies.", false, false)
+}

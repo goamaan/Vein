@@ -282,7 +282,7 @@ priv fn name_box(s: State, mut v: ui.View<Msg>) {
         if e.kind is .Blur { .Send(.NameLeft) }
         else if e.kind is .Key { key: .Tab, .. } && !e.mods.ctrl && !e.mods.cmd && !e.mods.opt { .Send(.CommitEdit) }
         // The caret never moves where it can't be seen. The first press only shows the name.
-        else if e.kind is .Key { key, .. } && (key is .Left || key is .Right || key is .Up || key is .Down || key is .Home || key is .End) && name_hidden(s) { .Send(.NameShown) }
+        else if e.kind is .Key { key, .. } && (key is .Left || key is .Right || key is .Home || key is .End || (!e.mods.cmd && (key is .Up || key is .Down))) && name_hidden(s) { .Send(.NameShown) }
         else { .Pass }
     }
 }

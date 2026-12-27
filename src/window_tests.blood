@@ -1352,6 +1352,30 @@ test "a size change while the item being named is still to be found again leaves
     assert top_in(s, 640.0, 400.0) > 300.0
 }
 
+test "a name counts as hidden just when its box isn't wholly in the list" {
+    for view_name in ["List", "Grid"] {
+        let s = sample(300)
+        s.view = view_name.clone()
+        change(mut s, .Area { w: 911.0, h: 601.0 })
+        pick(mut s, 150, false, false)
+        change(mut s, .Rename)
+        show_row(mut s, s.edit_row)
+        let from = s.top - 650.0
+        let hidden: u64 = 0
+        for step in 0..260u64 {
+            scroll(mut s, from + step.to_f32() * 5.0)
+            let scene = drawn(s, 1120.0, 720.0)
+            let .Some(list) = scene.rect_of(list_id()) else { assert false; return }
+            assert list.h == s.page && list.w == s.wide
+            let .Some(box) = scene.rect_of(rename_id(s)) else { assert false; return }
+            let whole = box.y >= list.y && box.y + box.h <= list.y + list.h
+            assert name_hidden(s) == !whole
+            if !whole { hidden += 1 }
+        }
+        assert hidden > 40 && hidden < 220
+    }
+}
+
 test "a name being typed out of view can't be clicked and isn't in what VoiceOver reads" {
     for view_name in ["List", "Grid"] { for end in [false, true] {
         let s = sample(300)

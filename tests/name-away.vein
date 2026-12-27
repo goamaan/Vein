@@ -193,3 +193,20 @@ key Esc
 settle
 expect file ten.txt 10
 expect file f33.txt 33
+# Command-Up still goes to the folder around, at once, and saves the name.
+key 1 co
+settle
+key Home
+key Down
+settle
+expect selected ten.txt
+key F2
+settle
+type inner
+wheel 600 400 5000
+settle
+expect name hidden
+key Up c
+settle
+expect file inner.txt 10
+expect selected Work

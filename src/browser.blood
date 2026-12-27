@@ -514,11 +514,10 @@ priv fn top_showing(s: State, row: u64, wide: f32, page: f32) -> f32 {
     let y = (row / lanes(s.view, wide)).to_f32() * h
     if y < s.top { y } else if y + h + 8.0 > s.top + page { y + h + 8.0 - page } else { s.top }
 }
-/// Whether the name being typed is out of view, or cut off, and could be shown.
+/// Whether the name being typed is out of view, or cut off, and could be shown. In Grid it is under the picture.
 priv fn name_hidden(s: State) -> bool {
-    let h = line_h(s.view)
-    let y = (s.edit_row / lanes(s.view, s.wide)).to_f32() * h
-    (y + 3.0 < s.top || y + h - 3.0 > s.top + s.page) && std.num.clamp(top_showing(s, s.edit_row, s.wide, s.page), 0.0, limit(s)) != s.top
+    let y = (s.edit_row / lanes(s.view, s.wide)).to_f32() * line_h(s.view) + (if s.view == "Grid" { 86.0 } else { 3.0 })
+    (y < s.top || y + 22.0 > s.top + s.page) && std.num.clamp(top_showing(s, s.edit_row, s.wide, s.page), 0.0, limit(s)) != s.top
 }
 priv fn limit(s: State) -> f32 { std.num.max(tall(s, s.wide) - s.page, 0.0) }
 priv fn scroll(mut s: State, top: f32) { measure(mut s); if top == top { s.top = std.num.clamp(top, 0.0, limit(s)) } }
@@ -1305,7 +1304,9 @@ priv fn drop_files(mut s: State, files: Vec<str>, copy: bool) {
     // Letting go in the folder the files are already in changes nothing.
     for i in 0..files.len() {
         let f = files[i]
-        if f == dir || dir.starts_with("$f/") || (!copy && folder_of(f) == dir) { continue }
+        // The Trash folder, into itself or something in it, goes along, so that the whole move is refused.
+        let bin = !copy && leaf(f) == ".Trash"
+        if (!bin && (f == dir || dir.starts_with("$f/"))) || (!copy && folder_of(f) == dir) { continue }
         paths.push(f.clone())
         // Vein's own drags remember exactly which files were picked up.
         ids.push(if i < s.lift.len() && s.lift[i] == f { s.lift_ids[i].clone() } else { "" })
@@ -1313,6 +1314,7 @@ priv fn drop_files(mut s: State, files: Vec<str>, copy: bool) {
     if paths.is_empty() { return }
     if dir == trash_dir(s.home) {
         if copy { say(mut s, "Files can only be moved to the Trash, not copied there.", true, false) }
+        else if paths.contains(dir) { say(mut s, TRASH_STAYS, false, false) }
         else { act(mut s, .Trash { paths: move paths, ids: move ids }) }
     } else { act(mut s, .Transfer { paths: move paths, ids: move ids, dir: move dir, destination, copy, cut: false, ask: true, plan: [] }) }
 }

@@ -226,3 +226,18 @@ settle
 key Enter
 settle
 expect file af172.txt 17
+# In Grid the name is in view when the top of its picture isn't, and the arrow works at once.
+key 2 co
+settle
+key Home
+key F2
+settle
+wheel 600 400 10
+settle
+expect name shown
+key Right
+type -v3
+settle
+key Enter
+settle
+expect file af172-v3.txt 17

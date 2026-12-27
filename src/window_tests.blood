@@ -1935,8 +1935,8 @@ test "a double-click may take as long as System Settings says" {
             if way.starts_with("listed again") { let items: Vec<Entry> = []; for e in s.items { items.push(e.clone()) }; arrive(mut s, "/demo/Work", move items, 2); if !quick { s.outbox = [] } }
             if way.ends_with("dragged") {
                 change(mut s, .Drag { x: 25.0, y: 25.0 })
-                // Never a file other than the one that was picked up.
-                assert s.lifting == (!quick && way == "dragged" || (moved && gap > pace))
+                // Only ever the file the button went down on.
+                assert s.lifting == (!quick && (way == "dragged" || moved))
                 if s.lifting { assert s.lift.len() == 1 && leaf(s.lift[0]) == s.items[s.rows[if moved { 5u64 } else { 3u64 }]].name }
             }
             change(mut s, if way == "taken away" { .Cancel } else { .Release })
@@ -1949,7 +1949,8 @@ test "a double-click may take as long as System Settings says" {
 }
 
 test "a slower second click on one of several selected files drags them all, or opens that one when let go" {
-    for (way, lifted, opened, picks) in [("dragged", 2u64, 0u64, 2u64), ("let go", 0, 1, 1), ("taken away", 0, 0, 1)] {
+    // After a refresh the other one may be under the pointer, or a file that isn't selected.
+    for (way, under, lifted, opened, picks) in [("dragged", 5u64, 2u64, 0u64, 2u64), ("let go", 5, 0, 1, 1), ("taken away", 5, 0, 0, 1), ("dragged", 3, 2, 0, 2), ("let go", 3, 0, 1, 1), ("dragged", 4, 1, 0, 1), ("let go", 4, 0, 1, 1)] {
         let s = sample(9)
         s.window_w = 1120.0
         s.window_h = 720.0
@@ -1958,11 +1959,12 @@ test "a slower second click on one of several selected files drags them all, or 
             change(mut s, .Press { x: 100.0, y: place, wx: 100.0, wy: place, row, toggle: n > 0, range: false, menu: false, at: (1000 + n * 1000) * 1_000_000 })
             change(mut s, .Release)
         }
-        change(mut s, .Press { x: 100.0, y: 33.0, wx: 100.0, wy: 33.0, row: 5, toggle: false, range: false, menu: false, at: 2_450_000_000 })
+        change(mut s, .Press { x: 100.0, y: 33.0, wx: 100.0, wy: 33.0, row: under, toggle: false, range: false, menu: false, at: 2_450_000_000 })
         if way == "dragged" { change(mut s, .Drag { x: 130.0, y: 60.0 }) }
         let files = s.lift.len()
         change(mut s, if way == "taken away" { .Cancel } else { .Release })
-        assert "$way $files ${s.outbox.len()} ${s.picks} ${s.picked[s.rows[5]]}" == "$way $lifted $opened $picks true"
+        let chosen = if way == "dragged" { under } else { 5 }
+        assert "$way $under $files ${s.outbox.len()} ${s.picks} ${s.picked[s.rows[chosen]]}" == "$way $under $lifted $opened $picks true"
         // A press that was taken away isn't the first of two.
         if way == "taken away" { click_at(mut s, 5, 100.0, 10_000); change(mut s, .Cancel); click_at(mut s, 5, 100.0, 10_100); change(mut s, .Release); assert s.outbox.is_empty() }
     }

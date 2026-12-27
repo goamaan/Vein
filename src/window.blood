@@ -370,8 +370,9 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
             let next = row_at(s, e.x, e.y, w, h)
             if next == s.hover && s.over.is_empty() && !s.outside { .Pass } else { .Send(.Hover(next)) }
         }
-        // A click outside the list may never be heard of here, so coming back afterwards isn't the second click of two.
-        .Leave => if s.dropping { .Send(.Outside) } else if just_clicked(s, e.time_ns) && !beside(s, e.rect.x + e.x, e.rect.y + e.y) { .Send(.Apart(UNKNOWN)) } else if s.hover == UNKNOWN { .Pass } else { .Send(.Hover(UNKNOWN)) }
+        // A click outside the list may never be heard of here, so coming back afterwards isn't the second click of two. This also
+        // comes when only the screen has changed, and then the pointer is still where it was.
+        .Leave => if s.dropping { .Send(.Outside) } else if just_clicked(s, e.time_ns) && !(beside(s, e.rect.x + e.x, e.rect.y + e.y) && e.x >= 0.0 && e.y >= 0.0 && e.x < w && e.y < h) { .Send(.Apart(UNKNOWN)) } else if s.hover == UNKNOWN { .Pass } else { .Send(.Hover(UNKNOWN)) }
         .Wheel { dy, .. } => .Send(.Wheel(dy))
         .Focus => if s.in_search { .Send(.InSearch(false)) } else { .Pass }
         .Text { text } => if s.renaming { .Pass } else { .Send(.Type { text: text.clone(), at: e.time_ns }) }

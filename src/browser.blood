@@ -266,8 +266,9 @@ priv struct State {
     pace: u64 = 500_000_000
     /// Set while a slower second click is held down. It opens its file when let go, so it can still become a drag.
     opens: bool = false
-    /// That file is no longer the one under the pointer, which mustn't be dragged in its place.
-    strayed: bool = false
+    /// Which file that is. After a refresh it may not be the one under the pointer, which is what a drag takes.
+    open_name: str = ""
+    open_id: str = ""
     /// A click on one of several selected items narrows the selection only if it wasn't a drag.
     narrow: bool = false
     band: bool = false
@@ -690,9 +691,11 @@ priv fn filter(mut s: State) {
 }
 
 /// Where the file the button went down on is now. A refresh can move it, or take it away.
-priv fn pressed_row(s: State) -> u64 {
-    if s.held_name.is_empty() { return UNKNOWN }
-    for r in 0..s.rows.len() { let e = s.items[s.rows[r]]; if e.name == s.held_name && e.identity == s.held_id { return r } }
+priv fn pressed_row(s: State) -> u64 { row_for(s, s.held_name, s.held_id) }
+
+priv fn row_for(s: State, name: str, id: str) -> u64 {
+    if name.is_empty() { return UNKNOWN }
+    for r in 0..s.rows.len() { let e = s.items[s.rows[r]]; if e.name == name && e.identity == id { return r } }
     UNKNOWN
 }
 
@@ -701,6 +704,7 @@ priv fn take_name(mut s: State, path: str) {
     let was = std.path.relative(s.path, s.given_path)
     let now = std.path.relative(s.path, path)
     if s.held_name == was { s.held_name = now.clone() }
+    if s.open_name == was { s.open_name = now.clone() }
     let i = for i in 0..s.items.len() { if s.items[i].name == was { break i } } else { return }
     // The selection knows its files by name.
     let on = s.picked[i]
@@ -1660,7 +1664,9 @@ priv fn change(mut s: State, move msg: Msg) {
             // branch of Veins, which is known by its whole path.
             let twice = s.taps == 2 && !menu && !toggle && !range && !s.held_name.is_empty() && !s.held_name.starts_with("/")
             if menu { s.taps = 0 }
-            let row = if twice { pressed_row(s) } else { under }
+            let row = if twice && quick { pressed_row(s) } else { under }
+            // Until it is let go or dragged, a slower second click is a click like any other, on what is there now.
+            if twice && !quick { s.opens = true; s.open_name = s.held_name.clone(); s.open_id = s.held_id.clone() }
             s.held_name = ""
             if s.menu { s.menu = false; if !menu { return } }
             // Clicking away from a name being edited keeps the new name.
@@ -1682,17 +1688,13 @@ priv fn change(mut s: State, move msg: Msg) {
             } else if menu {
                 if !s.picked[s.rows[row]] { pick(mut s, row, false, false) }
             } else if twice && quick { open_row(mut s, row) }
-            else {
-                // Until it is let go or dragged, a slower second click is a click like any other.
-                if twice { s.opens = true; s.strayed = row != under }
-                if !toggle && !range && s.picks > 1 && s.picked[s.rows[row]] { s.narrow = true; s.cursor = row }
-                else { pick(mut s, row, toggle, range) }
-            }
+            else if !toggle && !range && s.picks > 1 && s.picked[s.rows[row]] { s.narrow = true; s.cursor = row }
+            else { pick(mut s, row, toggle, range) }
             if menu { open_menu(mut s, wx, wy) }
         }
         .Drag { x, y } => {
             let far = (std.num.max(x - s.held_x, s.held_x - x) + std.num.max(y - s.held_y, s.held_y - y)) > 6.0
-            if far { if s.opens && s.strayed { s.held = false }; s.opens = false }
+            if far { s.opens = false }
             if s.band { band_to(mut s, x, y); by_hand(mut s) }
             else if s.held && !s.lifting && s.picks > 0 && !s.renaming && far && pressed_row(s) != UNKNOWN {
                 s.lifting = true
@@ -1713,7 +1715,7 @@ priv fn change(mut s: State, move msg: Msg) {
             s.band = false
             s.narrow = false
             if std.mem.replace(mut s.opens, false) {
-                let row = pressed_row(s)
+                let row = row_for(s, s.open_name, s.open_id)
                 if s.held_name.starts_with("/") { change(mut s, .Go(s.held_id.clone())) } else if row != UNKNOWN { open_row(mut s, row) }
             }
         }

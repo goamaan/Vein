@@ -514,6 +514,68 @@ test "the Trash remembers where things came from, and only deletes what was conf
     }
 }
 
+test "the Trash folder itself never moves, whatever is moved with it" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-bin-stays")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let r = b.root.clone()
+        for f in ["A/first", "A/last", ".Trash/x"] { append_to("$r/$f", f)? }
+        std.sys.Fs.make_dir_all("$r/Else/.Trash")?
+        append_to("$r/Else/.Trash/y", "y")?
+        // The same folder by another way to it.
+        std.sys.Fs.symlink(r, "$r/B/around")?
+        let h = History {}
+        let bin = "$r/.Trash"
+        for way in [bin.clone(), "$r/B/around/.Trash"] { for cut in [true, false] {
+            let paths: Vec<str> = ["$r/A/first", way.clone(), "$way/x", "$r/A/last"]
+            let ids: Vec<str> = []
+            for p in paths { ids.push(identity_of(p)) }
+            let out = perform(.Transfer { paths: paths.clone(), ids: ids.clone(), dir: "$r/B", copy: false, cut, ask: true, plan: [] }, mut h, r, b.store)
+            assert out.notice == TRASH_STAYS && !out.did && out.select.is_empty() && out.undo.is_empty() && out.clashes.is_empty()
+            // Nothing at all has moved, and what was cut can be pasted again.
+            for f in ["A/first", "A/last", ".Trash/x"] { assert std.sys.Fs.read_text("$r/$f")? == f }
+            assert std.sys.Fs.list("$r/B")?.len() == 1
+            // Nor is it renamed, alone or with others.
+            assert perform(.Rename { path: way.clone(), id: identity_of(way), name: "Gone" }, mut h, r, b.store).notice == TRASH_STAYS
+            assert perform(.RenameMany { paths: ["$r/A/first", way.clone()], ids: ids.clone(), names: ["one", "Gone"] }, mut h, r, b.store).notice == TRASH_STAYS && std.sys.Fs.exists("$r/A/first")? && std.sys.Fs.exists(bin)?
+            assert if cut { out.left == paths && out.left_ids == ids } else { out.left.is_empty() && out.left_ids.is_empty() }
+        } }
+        // An older Vein could move it, and Undo and Redo still know how. It was put back, and has been used since.
+        std.sys.Fs.rename("$r/.Trash", "$r/A/.Trash")?
+        let old = identity_of("$r/A/.Trash")
+        let h = History {}
+        assert !perform(haul(["$r/A/.Trash", "$r/A/last"], r, false, []), mut h, r, b.store).problem && identity_of(bin) == old
+        append_to("$bin/since", "since")?
+        assert perform(.Undo, mut h, r, b.store).notice == TRASH_STAYS && h.done.is_empty() && h.undone.is_empty()
+        assert std.sys.Fs.read_text("$bin/since")? == "since" && std.sys.Fs.exists("$r/last")? && !(std.sys.Fs.exists("$r/A/.Trash")?)
+        std.sys.Fs.rename("$r/last", "$r/A/last")?
+        let h = History { undone: [Deed { title: "Move", steps: [Step { from: bin.clone(), to: "$r/B/.Trash", identity: old.clone() }] }] }
+        assert perform(.Redo, mut h, r, b.store).notice == TRASH_STAYS && std.sys.Fs.exists("$bin/x")? && h.undone.is_empty()
+        // Dropping it on a folder sends the same thing.
+        let s = sample(1)
+        s.home = r.clone()
+        s.lift = [bin.clone()]
+        s.lift_ids = [identity_of(bin)]
+        s.dropping = true
+        s.path = "$r/A"
+        s.hover = UNKNOWN
+        drop_files(mut s, [bin.clone()], false)
+        let .Ok(job) = try s.outbox.pop() else { assert false; return }
+        assert job is .Act { op } && op is .Transfer { copy: false, .. } && perform(op.clone(), mut h, r, b.store).notice == TRASH_STAYS && std.sys.Fs.exists("$bin/x")?
+        // Without it, the others move.
+        assert !perform(haul(["$r/A/first", "$r/A/last"], "$r/B", false, []), mut h, r, b.store).problem && std.sys.Fs.read_text("$r/B/last")? == "A/last"
+        // It can be copied, what is in it can be moved out, and a folder that has one of its own inside moves as ever.
+        assert !perform(haul([bin.clone()], "$r/A", true, []), mut h, r, b.store).problem && std.sys.Fs.read_text("$r/A/.Trash/x")? == ".Trash/x"
+        assert !perform(haul(["$bin/x"], "$r/A", false, []), mut h, r, b.store).problem && std.sys.Fs.read_text("$r/A/x")? == ".Trash/x"
+        assert !perform(haul(["$r/Else"], "$r/A", false, []), mut h, r, b.store).problem && std.sys.Fs.read_text("$r/A/Else/.Trash/y")? == "y"
+        // Even the folder this one is in, as when someone's home is moved by an administrator.
+        std.sys.Fs.make_dir_all("$r/Home/.Trash")?
+        assert !perform(haul(["$r/Home"], "$r/A", false, []), mut h, "$r/Home", b.store).problem && std.sys.Fs.exists("$r/A/Home/.Trash")?
+        assert std.sys.Fs.exists(bin)?
+    }
+}
+
 test "a copy reports its progress and Cancel leaves nothing half done" {
     provide { std.sys.Host, Darwin } {
         let tmp = std.r#test.TempDir.with_prefix("vein-gauge")?

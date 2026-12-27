@@ -1203,7 +1203,7 @@ priv fn kept(mut s: State) -> bool {
     let bin = picked_trash(s)
     if bin {
         s.finder = false
-        say(mut s, if selected(s).contains(trash_dir(s.home)) { "The Trash itself can’t be changed." } else { "Things in the Trash can’t be changed until they’re put back." }, false, false)
+        say(mut s, if selected(s).contains(trash_dir(s.home)) { TRASH_STAYS } else { "Things in the Trash can’t be changed until they’re put back." }, false, false)
     }
     bin
 }
@@ -1774,6 +1774,7 @@ priv fn change(mut s: State, move msg: Msg) {
             let dir = s.path.clone()
             if dir == trash_dir(s.home) {
                 if copy { say(mut s, "Files can only be moved to the Trash, not copied there.", true, false); return }
+                if paths.contains(dir) { say(mut s, TRASH_STAYS, false, false); return }
                 let which = s.clip_ids.clone()
                 s.clip = []
                 s.cut = false

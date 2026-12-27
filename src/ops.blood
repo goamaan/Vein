@@ -299,6 +299,14 @@ priv fn perform_with(move op: Op, mut h: History, home: str, store: str, meter: 
     move out
 }
 
+/// Nothing moves or renames the Trash folder itself. Without it macOS has nowhere to put what is deleted next.
+priv const TRASH_STAYS: str = "The Trash itself can’t be changed."
+/// By identity, as the same folder can be spelled in other ways.
+priv fn has_trash(paths: Vec<str>, home: str) -> bool needs { std.sys.Fs } {
+    let bin = identity_of(trash_dir(home))
+    if !bin.is_empty() { for p in paths { if identity_of(p) == bin { return true } } }
+    false
+}
 @inline(never)
 priv fn failed(text: str) -> Outcome { Outcome { notice: text.clone(), problem: true } }
 
@@ -316,6 +324,7 @@ priv fn run_op(move op: Op, mut h: History, home: str, store: str, meter: u64) -
             if !valid_name(name) { return failed("That name can’t be used.") }
             let old = leaf(path)
             if old == name { return Outcome { select: [path.clone()] } }
+            if has_trash([path.clone()], home) { return Outcome { notice: TRASH_STAYS } }
             let now = identity_of(path)
             if now.is_empty() || (!id.is_empty() && id != now) { return failed("“$old” was moved or replaced, so it wasn’t renamed.") }
             let to = std.path.join(folder_of(path), name)
@@ -339,6 +348,8 @@ priv fn run_op(move op: Op, mut h: History, home: str, store: str, meter: u64) -
             if !destination.is_empty() && (identity_of(dir) != destination || !is_directory(dir)) {
                 return failed("The destination folder changed. Open it again before transferring.")
             }
+            // Everything that was cut stays cut, so this comes before anything is left out.
+            if !copy && has_trash(paths, home) { return Outcome { notice: TRASH_STAYS, left: if cut { paths.clone() } else { [] }, left_ids: if cut { ids.clone() } else { [] } } }
             outermost(mut paths, mut ids)
             if ask {
                 let open = clashes(paths, ids, dir, plan)
@@ -386,7 +397,7 @@ priv fn run_op(move op: Op, mut h: History, home: str, store: str, meter: u64) -
             record(mut h, move deed, store, mut out)
             move out
         }
-        .RenameMany { paths, ids, names } => rename_many(paths, ids, names, mut h, store)
+        .RenameMany { paths, ids, names } => if has_trash(paths, home) { Outcome { notice: TRASH_STAYS } } else { rename_many(paths, ids, names, mut h, store) }
         .Compress { paths, ids, dir } => {
             for i in 0..paths.len() { if still(paths[i], ids, i).is_empty() { return failed("“${leaf(paths[i])}” was moved or replaced, so nothing was compressed.") } }
             let stage = if paths.is_empty() { "" } else { make_stage(dir) }
@@ -879,6 +890,15 @@ priv fn rewind(mut h: History, home: str, store: str, undo: bool) -> Outcome nee
             }
             return move out
         }
+    }
+    // An older Vein could move the Trash folder, and saved history can still ask for it. Like any step that can't be
+    // taken, the change is dropped.
+    let leaving: Vec<str> = []
+    for step in deed.steps { if step.from != step.to { leaving.push(if undo { step.to.clone() } else { step.from.clone() }) } }
+    if has_trash(leaving, home) {
+        let out = Outcome { notice: TRASH_STAYS }
+        if !save_history(store, mut h) { out.problem = true; out.notice.push(" History couldn’t be saved.") }
+        return move out
     }
     if undo { deed.steps.reverse() }
     let total = deed.steps.len()

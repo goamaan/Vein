@@ -3,7 +3,7 @@
 <p align="center">A fast, native Finder replacement for macOS, written in <a href="https://blood-lang.org">Blood</a>.</p>
 <p align="center">Find duplicates by content, save searches and work in two folders at once.</p>
 
-<p align="center"><strong><a href="https://github.com/goamaan/Vein/releases/download/v0.2.0/Vein-macOS.zip">Download Vein 0.2.0</a></strong> · 1.82 MB ZIP · Apple silicon · macOS 15 or later</p>
+<p align="center"><strong><a href="https://github.com/goamaan/Vein/releases/download/v0.3.0/Vein-macOS.zip">Download Vein 0.3.0</a></strong> · 1.86 MB ZIP · Apple silicon · macOS 15 or later</p>
 
 ![Vein groups Teaser.mov and Preview.mov together because their contents match](assets/screenshots/duplicates.png)
 
@@ -41,14 +41,19 @@ In **Veins** (⌥⌘4), the thicker the branch, the more space it takes. Here, A
 
 ## Stay on the keyboard
 
+- **Jump straight to a folder.** Choose **Go → Go to Folder…** (⇧⌘G). Type a path like `~/Downloads` or a folder name. The results show folders from the current location, the sidebar and recent visits.
+- **Run a command.** Press ⌘K and start typing. In large folders, narrowing the results is faster, and the arrow keys move through the matches without repeating the search. Try **Open With** to choose an app for up to 20 files without changing the default.
 - **Flip through photos.** Press Space to peek, then use the arrow keys. The last picture stays visible until the next one is ready. Space also previews text. ⌥Space opens Quick Look.
 - **Rename a whole selection.** Press F2 to replace text, add a prefix or suffix, or number files in the order shown. Choose the starting number and digit count, then preview the changes side by side.
-- **Jump to a folder or run a command.** Press ⌘K and type a path or a command name. Try Open With to choose an app for up to 20 files without changing the default.
 - **Paste paths into Terminal.** Choose Copy Shell-Quoted Path in ⌘K to quote each selected path separately. Copy Name and Copy Relative Path are there too. Right-click a folder to open it in Terminal.
+
+## Change permissions on one item
+
+Select a local file or folder you own and choose **File → Get Info** (⌘I). Click **Edit…** beside **POSIX permissions**, or choose **Edit Permissions…** in ⌘K. Review the old and new permissions before clicking **Apply**. Changing a folder leaves its contents alone. Press ⌘Z to undo.
 
 ## Fast in large folders
 
-On an M1 Pro, the median time to redraw the list while scrolling through 100,000 items was **under 1 ms** in our [headless benchmark](https://github.com/goamaan/Vein/blob/v0.2.0/tests/README.md#budgets). The app is about **3.45 MB** installed. It has no network code and needs no account.
+In both runs of our [0.3.0 headless benchmark](https://github.com/goamaan/Vein/blob/v0.3.0/tests/README.md#budgets) on GitHub’s macOS runner, the median time to redraw the list while scrolling through 100,000 items was **under 1 ms**. The app is about **3.51 MB** installed. It has no network code and needs no account.
 
 ## Install
 
@@ -56,11 +61,12 @@ Open the ZIP, drag Vein to Applications, then open it there. Vein is signed with
 
 ## Keyboard shortcuts
 
-These are the defaults. In **Settings**, you can reduce motion, use Return to rename files or make the Delete key do nothing.
+The **File** and **Go** menus show available actions and their shortcuts. These are the defaults. In **Settings**, you can reduce motion, use Return to rename files or make the Delete key do nothing.
 
 | Shortcut | Action |
 | --- | --- |
-| Return, ⌘↓ | Open |
+| Return, ⌘O, ⌘↓ | Open |
+| ⇧⌘G, ⌘L | Go to Folder |
 | Space, ⌥Space | Peek, Quick Look |
 | F2 | Rename one or more files |
 | `⌘\` | Open or close Split View |
@@ -72,9 +78,12 @@ These are the defaults. In **Settings**, you can reduce motion, use Return to re
 | ⇧⌘H, ⇧⌘D, ⇧⌘O, ⌥⌘L | Home, Desktop, Documents, Downloads |
 | ⌘⌫, Forward Delete | Move to Trash |
 | ⌘Z, ⇧⌘Z | Undo, redo |
-| ⌘F, ⌘K | Search the current folder, open commands |
+| ⌘F | Search the current folder |
+| ⌘K, ⇧⌘P | Open commands |
 | ⌘, | Settings |
-| ⌘T, ⌘W, ⌘1 to ⌘9 | New tab, close tab, go to tab |
+| ⌘T, ⌘1 to ⌘9 | New tab, go to tab |
+| ⌘W | Close the current tab or the window if it’s the last tab |
+| ⇧⌘W | Close the window |
 | ⌘[ or Delete | Back |
 | ⌘], ⌘↑ | Forward, enclosing folder |
 | ⌥⌘1 to ⌥⌘4 | List, grid, size map, Veins |
@@ -89,7 +98,7 @@ These are the defaults. In **Settings**, you can reduce motion, use Return to re
 - **Search.** ⌘F skips your Library folder when searching from Home. For text inside PDFs and Office files, use **Search Document Contents** in ⌘K.
 - **Tags.** Edit one item at a time on a writable APFS or HFS volume. ⌘Z undoes a tag change.
 - **Favorites.** Select a folder and press ⌃⌘T to add it to the sidebar. Use Edit next to Favorites to reorder shortcuts. Removing a shortcut leaves the folder alone.
-- **Permissions.** ⌘I shows the POSIX permissions for the selection or, with nothing selected, the open folder. Access lists and macOS privacy controls also affect what you can do.
+- **Permissions.** Vein leaves items with access control lists or special permission bits unchanged. With nothing selected, ⌘I shows the open folder’s permissions.
 - **Local data.** Vein keeps settings and undo history in `~/Library/Application Support/Vein`.
 
 ## Build from source

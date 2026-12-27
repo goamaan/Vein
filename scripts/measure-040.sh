@@ -12,7 +12,7 @@ blood --version
 shasum -a 256 "$(command -v blood)" | cut -d ' ' -f1
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-for sha in bc12143a680a5d293f39fcbaa9a04b1a8429edef 51c204f1ec1558ff1e2767ab0375a8243b2c6c6d; do
+for sha in 51c204f1ec1558ff1e2767ab0375a8243b2c6c6d; do
     echo "MEASURE $sha"
     mkdir "$work/$sha"
     git archive "$sha" | tar -xf - -C "$work/$sha"
@@ -53,6 +53,7 @@ for cmd in loads:
         print("PAGE_CUT",end-(length-16384))
 print("BINARY",os.stat(sys.argv[1]).st_size)
 PY
+        bash scripts/check-signed-app.sh dist/Vein.app tests/budgets.conf
         exit "$result"
     )
 done

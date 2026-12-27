@@ -45,6 +45,46 @@ def snapshot(number):
     return base, remote, head, git("rev-parse", "HEAD^{tree}")
 
 
+def text_end(loads):
+    """Last section end relative to __TEXT, before the linker rounds up."""
+    def field(block, key):
+        values = re.findall(rf"^[ \t]*{key}[ \t]+(\S+)[ \t]*$", block, re.M)
+        require(len(values) == 1, f"Missing or ambiguous __TEXT {key}")
+        return values[0]
+
+    def number(block, key):
+        value = field(block, key)
+        require(re.fullmatch(r"0x[0-9a-fA-F]+|[0-9]+", value), f"Unreadable __TEXT {key}")
+        return int(value, 0)
+
+    segments = [block for block in loads.split("Load command ")[1:]
+                if "cmd LC_SEGMENT_64" in block and field(block.split("Section\n")[0], "segname") == "__TEXT"]
+    require(len(segments) == 1, "Expected exactly one __TEXT segment from otool")
+    header, *sections = segments[0].split("Section\n")
+    require(sections and len(sections) == number(header, "nsects"), "Incomplete __TEXT section list")
+    start, length = number(header, "vmaddr"), number(header, "vmsize")
+    end = 0
+    for section in sections:
+        require(field(section, "segname") == "__TEXT", "Unexpected section in __TEXT")
+        offset = number(section, "addr") - start
+        last = offset + number(section, "size")
+        require(0 <= offset <= last <= length, "Invalid __TEXT section range")
+        end = max(end, last)
+    require(end > 0, "Empty __TEXT segment")
+    return end
+
+
+def check_text(loads, config):
+    rows = [line.split(maxsplit=3) for line in config.splitlines() if line.startswith("# verify-pr.text-end")]
+    require(len(rows) == 1 and len(rows[0]) == 4 and rows[0][1] == "verify-pr.text-end"
+            and re.fullmatch("[1-9][0-9]*", rows[0][2]), "Expected one valid local __TEXT guard")
+    limit, tools = int(rows[0][2]), rows[0][3]
+    measured = text_end(loads)
+    report = f"Local __TEXT end {measured} bytes, guard {limit} bytes ({tools})"
+    require(measured <= limit, f"This build would probably go over the size limit on GitHub's Mac. {report}")
+    print(report)
+
+
 def run_suite(head, tree):
     # No inherited Git, Make, signing or GitHub environment. This is not a sandbox.
     with tempfile.TemporaryDirectory(prefix="vein-verify-") as tmp:
@@ -73,6 +113,8 @@ def run_suite(head, tree):
         subprocess.run(["make", "-j2", "-f", "scripts/ci.mk", "ci-all", "SIGN=-"],
                        cwd=root, env=env, check=True)
         clean()
+        check_text(run("/usr/bin/otool", "-l", "dist/Vein.app/Contents/MacOS/Vein"),
+                   (root / "tests/budgets.conf").read_text())
 
 
 def main():

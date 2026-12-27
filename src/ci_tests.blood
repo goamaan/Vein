@@ -76,7 +76,9 @@ test "CI checks the combined tree, current layer tips and every integration comm
             "$pass$pass", "$pass "] {
             assert !check_event(root, sha, "pull_request", simple, bad)?
         }
-        assert !check_event(root, sha, "pull_request", simple.replace(r#""repo":{"id":17"#, r#""repo":{"id":18"#), pass)?
+        let fork = simple.replace(r#""repo":{"id":17"#, r#""repo":{"id":18"#)
+        assert !check_event(root, sha, "pull_request", fork, pass)?
+        assert !check_event(root, sha, "pull_request", fork.replace("single", "release/v0.4.0"), pass)?
         assert !check_event(root, sha, "pull_request", payload.replace(merges[0], base), pass)?
         assert !check_event(root, sha, "pull_request", payload.replace(tips[0], head), pass)?
         let _ = ci_git(root, ["update-ref", "refs/pull/1/head", tips[1].clone()])?
@@ -108,10 +110,10 @@ test "CI runs every local recipe and isolates the store and budget passes" {
         assert workflow.contains(r"github.event_name == 'workflow_dispatch' && 'release-check' || github.event.pull_request.draft && 'draft' || 'check'")
         assert workflow.contains("if: github.event_name != 'pull_request' || github.event.pull_request.draft == false")
         assert workflow.contains("          make -j2 -f scripts/ci.mk ci-all\n")
-        assert workflow.contains("needs: suite")
+        assert workflow.contains("needs: [suite, version_size]")
         assert workflow.contains("if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)")
         assert workflow.contains(r"RESULT: ${{ needs.suite.result }}")
-        assert workflow.contains("run: test \"$$RESULT\" = success")
+        assert workflow.contains("test \"$$RESULT\" = success")
         let local = ci_recipes(["check", "smoke"])?
         let ci = ci_recipes(["-f", "scripts/ci.mk", "ci-all"])?
         let plan = std.text.join(ci, "\n")
@@ -139,6 +141,88 @@ test "CI runs every local recipe and isolates the store and budget passes" {
         local.sort()
         ci.sort()
         assert ci == local
+    }
+}
+
+// Execute the final job's shell with synthetic Actions results, including a
+// missing output from a job whose size step was skipped.
+test "the version branch needs both a local pass and a real hosted size measurement" {
+    provide { std.sys.Host } {
+        let workflow = std.sys.Fs.read_text(".github/workflows/ci.yml")?
+        let parts = workflow.split("\n  version_size:\n")
+        assert parts.len() == 2
+        let jobs = parts[1].split("\n  check:\n")
+        assert jobs.len() == 2
+        assert jobs[0].contains("needs: suite\n    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.head.repo.id == github.event.repository.id && startsWith(github.head_ref, 'release/v')\n    runs-on: macos-15")
+        assert jobs[0].contains("make app SIGN=-") && jobs[0].contains("bash scripts/check-signed-app.sh dist/Vein.app tests/budgets.conf")
+        assert jobs[0].contains(r"measured: ${{ steps.size.outputs.measured }}")
+        assert jobs[1].contains("needs: [suite, version_size]")
+        assert jobs[1].contains(r"VERSION_PR: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/v') }}")
+        assert jobs[1].contains(r"SAME_REPO: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}")
+        assert jobs[1].contains(r"SIZE_RESULT: ${{ needs.version_size.result }}")
+        assert jobs[1].contains(r"MEASURED: ${{ needs.version_size.outputs.measured }}")
+        let shell = jobs[1].split("        run: |\n")
+        assert shell.len() == 2
+        for (suite, version, same, size, measured, ok) in [
+            ("success", "true", "true", "success", "yes", true),
+            ("success", "false", "true", "skipped", "", true),
+            ("failure", "false", "true", "skipped", "", false),
+            ("failure", "true", "true", "success", "yes", false),
+            ("success", "true", "true", "", "yes", false),
+            ("success", "true", "true", "cancelled", "yes", false),
+            ("success", "true", "true", "skipped", "yes", false),
+            ("success", "true", "true", "failure", "yes", false),
+            ("success", "true", "true", "success", "", false),
+            ("success", "true", "false", "success", "yes", false),
+            ("success", "", "true", "skipped", "", false)
+        ] {
+            let cmd = ci_command(".", "/bin/bash", ["-ec", shell[1].clone()])
+            cmd.env = .Some(["RESULT=$suite", "VERSION_PR=$version", "SAME_REPO=$same", "SIZE_RESULT=$size", "MEASURED=$measured"])
+            let result = std.sys.Process.run_status(cmd)?
+            assert (result.status is .Code { code: 0 }) == ok
+        }
+    }
+}
+
+test "the Mac size guard checks the unrounded end and rejects incomplete segment data" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-text-end")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        std.sys.write_text("$root/verify_pr.py", std.sys.Fs.read_text("scripts/verify_pr.py")?)?
+        let probe = r#"import verify_pr as v
+cfg = '# verify-pr.text-end 128 local toolchain, hosted toolchain'
+loads = '''Load command 0
+      cmd LC_SEGMENT_64
+  segname __TEXT
+   vmaddr 0x100000000
+   vmsize 0x4000
+   nsects 2
+Section
+  segname __TEXT
+     addr 0x100000060
+     size 0x20
+Section
+  segname __TEXT
+     addr 0x100000020
+     size 0x10
+'''
+v.check_text(loads, cfg)
+def refused(data, config=cfg):
+    try:
+        v.check_text(data, config)
+    except SystemExit as e:
+        return str(e)
+    raise AssertionError('expected a refusal')
+error = refused(loads.replace('size 0x20', 'size 0x21'))
+assert all(word in error for word in ('129', '128', 'local toolchain', 'hosted toolchain', "GitHub's Mac"))
+for bad in ('', 'not an object file', loads*2, loads.replace('__TEXT','__DATA'),
+            loads.replace('nsects 2','nsects 3'), loads.replace('size 0x20','size bad'),
+            loads.replace('size 0x20','size 0x5000'), loads.replace('addr 0x100000060','')):
+    refused(bad)
+for bad in ('', cfg+'\n'+cfg, cfg.replace('128','bad')):
+    refused(loads, bad)"#
+        let _ = std.sys.Process.run(ci_command(root, "/usr/bin/python3", ["-B", "-c", probe]))?
     }
 }
 
@@ -217,7 +301,7 @@ test "the owner publishes a pass only after a successful suite on the same revis
 from unittest.mock import patch
 sys.argv = ['verify_pr.py', '3']
 before = ('base', 'remote', 'head', 'tree')
-for fault in ('ok', 'build', 'base', 'remote', 'head', 'tree'):
+for fault in ('ok', 'build', 'size', 'base', 'remote', 'head', 'tree'):
     after = tuple('changed' if x == fault else x for x in before)
     with patch.object(v, 'snapshot', side_effect=[before, after]), \
          patch.object(v, 'run_suite') as suite, \
@@ -225,6 +309,8 @@ for fault in ('ok', 'build', 'base', 'remote', 'head', 'tree'):
          patch.object(subprocess, 'run') as publish:
         if fault == 'build':
             suite.side_effect = subprocess.CalledProcessError(1, 'make')
+        if fault == 'size':
+            suite.side_effect = lambda *_: v.check_text('', '# verify-pr.text-end 1234 fixture')
         try:
             v.main()
         except (SystemExit, subprocess.CalledProcessError):

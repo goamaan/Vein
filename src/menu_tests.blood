@@ -497,6 +497,8 @@ test "what is in the Trash can't be changed, wherever it is listed" {
         ("/demo/Work", "file 0.txt", false), ("/demo/.Trash", "file 0.txt", true), ("/demo/.Trash/Old", "file 0.txt", true)
         // Found by a search from a folder above.
         ("/demo", ".Trash/Old/needle.txt", true), ("/demo", ".Trash/needle.txt", true), ("/", "demo/.Trash/needle.txt", true)
+        // The Trash itself, listed with the hidden files.
+        ("/demo", ".Trash", true), ("/", "demo/.Trash", true), ("/demo/Work", ".Trash", false), ("/demo", "Work/.Trash", false)
         ("/demo", "Work/needle.txt", false), ("/demo", ".Trashy/needle.txt", false), ("/demo", "Work/.Trash/needle.txt", false), ("/demo/Work", "demo/.Trash/needle.txt", false)
     ]
     let wrong = ""
@@ -506,7 +508,7 @@ test "what is in the Trash can't be changed, wherever it is listed" {
         for title in titles {
             let s = plain()
             s.path = path.clone()
-            if inside(Entry { name: name.clone() }) { add_found(mut s, [Entry { name: name.clone(), search: leaf(name), kind: "Text", identity: "8:8", found: true }]) }
+            if inside(Entry { name: name.clone() }) || name == ".Trash" { add_found(mut s, [Entry { name: name.clone(), search: leaf(name), kind: "Text", identity: "8:8", found: true }]) }
             let row = for r in 0..s.rows.len() { if s.items[s.rows[r]].name == name { break r } } else { UNKNOWN }
             pick(mut s, row, false, false)
             if extra { pick(mut s, 2, true, false) }

@@ -1169,15 +1169,17 @@ priv fn can_empty(s: State) -> bool { in_trash(s) && !s.locked && !(s.loading &&
 priv fn in_trash(s: State) -> bool { s.path.ends_with("/.Trash") && s.path == trash_dir(s.home) }
 /// The Trash, or a folder inside it.
 priv fn under_trash(s: State) -> bool { in_trash(s) || (s.path.contains("/.Trash/") && s.path.starts_with("${trash_dir(s.home)}/")) }
-/// Something selected is in the Trash. A search from a folder above it finds things in there too.
+/// Something selected is in the Trash, or is the Trash itself, which is listed with the hidden files. A search from a
+/// folder above it finds things in there too.
 priv fn picked_trash(s: State) -> bool {
     if s.picks == 0 { return false }
     if under_trash(s) { return true }
-    if s.pick_deep == 0 { return false }
+    if s.pick_deep == 0 && s.path != s.home { return false }
     let bin = "${trash_dir(s.home)}/"
     let here = if s.path == "/" { "/" } else { "${s.path}/" }
     if !bin.starts_with(here) { return false }
-    for i in s.rows { if s.picked[i] && s.items[i].name.starts_with(bin[here.len()..]) { return true } }
+    let part = bin[here.len()..]
+    for i in s.rows { if s.picked[i] && (s.items[i].name.starts_with(part) || (s.items[i].name.len() + 1 == part.len() && part.starts_with(s.items[i].name))) { return true } }
     false
 }
 /// Only what is directly in the Trash can be put back or deleted. A search also finds things inside it.
@@ -1185,7 +1187,10 @@ priv fn can_settle(s: State) -> bool { in_trash(s) && s.picks > 0 && s.pick_deep
 /// What is in the Trash can be looked at, put back or deleted. A new name or a copy would have nowhere to be put back to.
 priv fn kept(mut s: State) -> bool {
     let bin = picked_trash(s)
-    if bin { s.finder = false; say(mut s, "Things in the Trash can’t be changed until they’re put back.", false, false) }
+    if bin {
+        s.finder = false
+        say(mut s, if selected(s).contains(trash_dir(s.home)) { TRASH_STAYS } else { "Things in the Trash can’t be changed until they’re put back." }, false, false)
+    }
     bin
 }
 priv fn whole_trash(mut s: State) -> bool {
@@ -1288,7 +1293,9 @@ priv fn drop_files(mut s: State, files: Vec<str>, copy: bool) {
     // Letting go in the folder the files are already in changes nothing.
     for i in 0..files.len() {
         let f = files[i]
-        if f == dir || dir.starts_with("$f/") || (!copy && folder_of(f) == dir) { continue }
+        // The Trash folder, into itself or something in it, goes along, so that the whole move is refused.
+        let bin = !copy && leaf(f) == ".Trash"
+        if (!bin && (f == dir || dir.starts_with("$f/"))) || (!copy && folder_of(f) == dir) { continue }
         paths.push(f.clone())
         // Vein's own drags remember exactly which files were picked up.
         ids.push(if i < s.lift.len() && s.lift[i] == f { s.lift_ids[i].clone() } else { "" })
@@ -1296,7 +1303,7 @@ priv fn drop_files(mut s: State, files: Vec<str>, copy: bool) {
     if paths.is_empty() { return }
     if dir == trash_dir(s.home) {
         if copy { say(mut s, "Files can only be moved to the Trash, not copied there.", true, false) }
-        else { act(mut s, .Trash { paths: move paths, ids: move ids }) }
+        else { act(mut s, .Trash { paths: move paths, ids: move ids, drag: true }) }
     } else { act(mut s, .Transfer { paths: move paths, ids: move ids, dir: move dir, destination, copy, cut: false, ask: true, plan: [] }) }
 }
 
@@ -1758,7 +1765,7 @@ priv fn change(mut s: State, move msg: Msg) {
                 let which = s.clip_ids.clone()
                 s.clip = []
                 s.cut = false
-                act(mut s, .Trash { paths: move paths, ids: move which })
+                act(mut s, .Trash { paths: move paths, ids: move which, cut: true })
                 return
             }
             // A copy takes whatever is there now. A move must be the very file that was cut.

@@ -1,0 +1,78 @@
+# The menu of views while duplicates are shown on the size map, in a window too narrow for the four view buttons.
+dir Archive
+file Archive/first.txt identical
+file second.txt identical
+file third.txt different
+settle
+size 700 640
+settle
+key 2 co
+key End
+key k c
+type Find Duplicates
+key Enter
+settle
+key 3 co
+settle
+expect view Sizes
+expect shows ‹  Results
+expect unselected
+# Esc closes the menu and stays on the map. The next Esc goes back to the results.
+down 438 26
+up 438 26
+settle
+expect shows View by Size
+key Esc
+settle
+expect no-menu
+expect view Sizes
+expect shows ‹  Results
+# So does a click elsewhere.
+down 438 26
+up 438 26
+settle
+expect shows View by Size
+down 600 26
+up 600 26
+settle
+expect no-menu
+expect view Sizes
+expect shows ‹  Results
+key Esc
+settle
+expect view Grid
+expect shows Duplicates in “Work”
+key 3 co
+settle
+expect view Sizes
+# Choosing the view it already has ends the duplicates and keeps the map.
+down 438 26
+up 438 26
+settle
+item View by Size
+settle
+expect view Sizes
+key Esc
+settle
+# There are no results to go back to now.
+expect view Sizes
+# Choosing another view keeps that one.
+key k c
+type Show Duplicates
+key Enter
+settle
+key 3 co
+settle
+expect shows ‹  Results
+down 438 26
+up 438 26
+settle
+item View as List
+settle
+expect no-menu
+expect view List
+key Esc
+settle
+expect view List
+key a c
+expect selection Archive second.txt third.txt

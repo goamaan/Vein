@@ -430,3 +430,14 @@ test "quitting with a Quick Look request in flight stops the preview wait" {
         assert preview_finished(on.looks)
     }
 }
+
+test "closing a full worker reply channel preserves the pending reply and drops later sends" {
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move replies)
+    send_reply(replies, .Note { text: "first" })
+    assert replies.len() == 1
+    replies.close()
+    send_reply(replies, .Note { text: "later" })
+    assert replies.try_recv() is .Ok(.Note { text: "first" })
+    assert replies.try_recv().is_err()
+}

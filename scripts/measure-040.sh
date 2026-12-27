@@ -12,15 +12,17 @@ blood --version
 shasum -a 256 "$(command -v blood)" | cut -d ' ' -f1
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-for sha in bc12143a680a5d293f39fcbaa9a04b1a8429edef 51ecfbd0d8b1e9389a99e79e98263c1b18a4b8b2; do
+for sha in bc12143a680a5d293f39fcbaa9a04b1a8429edef 51c204f1ec1558ff1e2767ab0375a8243b2c6c6d; do
     echo "MEASURE $sha"
     mkdir "$work/$sha"
     git archive "$sha" | tar -xf - -C "$work/$sha"
     (
         cd "$work/$sha"
         blood pkg fetch
-        make app SIGN=-
+        result=0
+        make app SIGN=- || result=$?
         bin=dist/Vein.app/Contents/MacOS/Vein
+        codesign -d --verbose=4 dist/Vein.app 2>&1 | grep -E '^(CodeDirectory |Page size=|Hash type=|Hash choices=|Signature=)'
         size -m "$bin"
         xcrun vtool -show-build "$bin"
         otool -l "$bin" >loads.txt
@@ -51,5 +53,6 @@ for cmd in loads:
         print("PAGE_CUT",end-(length-16384))
 print("BINARY",os.stat(sys.argv[1]).st_size)
 PY
+        exit "$result"
     )
 done

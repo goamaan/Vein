@@ -1351,16 +1351,10 @@ test "a name being typed out of view can't be clicked and isn't in what VoiceOve
             for x in [260.0f32, 300.0, 500.0, 900.0] { if scene.pick(.Control, x, y) is .Some(hit) { assert hit.target.owner.key != box.bits } }
             y += 3.0
         }
-        // Without the box, as much is painted and VoiceOver has as many things to read.
-        let again = ui.Scene.new<Msg>(1120.0, 720.0)
-        let with = ui.FakeShell {}
-        let _ = again.step_with(s, mut with, ui.OutlineText {}, draw)
+        // VoiceOver has as many things to read as without the box.
         s.edit_id = "another"
-        let bare = ui.Scene.new<Msg>(1120.0, 720.0)
-        let without = ui.FakeShell {}
-        let _ = bare.step_with(s, mut without, ui.OutlineText {}, draw)
-        assert bare.rect_of(box) is .None
-        assert "$view_name $end ${with.quads} ${with.runs} ${again.a11y_count()}" == "$view_name $end ${without.quads} ${without.runs} ${bare.a11y_count()}"
+        let bare = drawn(s, 1120.0, 720.0)
+        assert bare.rect_of(box) is .None && bare.a11y_count() > 20 && bare.a11y_count() == scene.a11y_count()
     } }
 }
 

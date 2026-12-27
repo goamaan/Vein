@@ -1,0 +1,25 @@
+# A double-click on a file whose new name is still being saved opens that file, also when another program has put one under the pointer between the clicks.
+file b.txt 1
+file c.txt 2
+settle
+key Home
+key F2
+settle
+type zebra
+stall .
+stall-work
+key r c
+frames 4
+down 234 100
+up 234 100
+appear a.txt 3
+release .
+frames 25
+down 234 100
+up 234 100
+frames 10
+expect opened
+release-work
+settle
+expect opened zebra.txt
+expect selected zebra.txt

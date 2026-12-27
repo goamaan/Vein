@@ -1722,3 +1722,70 @@ test "what was clicked in Details while typing a search result's name opens for 
         } }
     }
 }
+
+test "a click is in the name being typed just where its box is drawn" {
+    for view_name in ["List", "Grid"] { for wide in 48..130u64 {
+        let s = sample(300)
+        s.view = view_name.clone()
+        let w = wide.to_f32() * 10.0
+        s.window_w = w
+        s.window_h = 700.0
+        pick(mut s, 7, false, false)
+        change(mut s, .Rename)
+        let scene = drawn(s, w, 700.0)
+        let .Some(list) = scene.rect_of(list_id()) else { assert false; return }
+        let .Some(box) = scene.rect_of(rename_id(s)) else { assert false; return }
+        let (x, y) = (box.x - list.x, box.y - list.y)
+        assert in_name(s, x + 1.0, y + 1.0, list.w) && in_name(s, x + box.w - 1.0, y + box.h - 1.0, list.w)
+        let spots: Vec<(f32, f32)> = [(-1.0, 5.0), (box.w + 1.0, 5.0), (5.0, -1.0), (5.0, box.h + 1.0)]
+        for (dx, dy) in spots { assert !in_name(s, x + dx, y + dy, list.w) }
+    } }
+}
+
+test "a double-click never takes another name of the same file for the one that was clicked" {
+    // Hard links: every file here is the same one. The first is being named when it is clicked.
+    for done in ["saved", "refused", "gone", "other"] {
+        let s = sample(4)
+        s.window_w = 1120.0
+        s.window_h = 720.0
+        for e in mut s.items { e.identity = "7:7" }
+        let was = s.items[s.rows[1]].name.clone()
+        let next = s.items[s.rows[2]].name.clone()
+        pick(mut s, 1, false, false)
+        change(mut s, .Rename)
+        s.edit.set("new.txt")
+        let press = Msg.Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: if done == "other" { 2u64 } else { 1u64 }, clicks: 1, toggle: false, range: false, menu: false }
+        change(mut s, press.clone())
+        assert !s.renaming && s.acting == 1 && s.outbox.len() == 1
+        s.acting = 0
+        s.saving = 0
+        if done == "saved" { for e in mut s.items { if e.name == was { e.name = "new.txt" } } }
+        if done == "gone" { for e in mut s.items { if e.name == was { e.name = "third.txt" } } }
+        s.outbox = []
+        change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks: 2, toggle: false, range: false, menu: false })
+        if done == "gone" { assert s.outbox.is_empty() && s.picks == 0; continue }
+        let .Ok(job) = try s.outbox.pop() else { assert false; return }
+        let name = if done == "saved" { "new.txt" } else if done == "other" { move next } else { move was }
+        assert job is .Launch { paths, .. } && paths.len() == 1 && leaf(paths[0]) == name && s.outbox.is_empty()
+    }
+}
+
+test "a double-click needs both clicks, and ⌘ and ⇧ only select" {
+    let s = sample(9)
+    s.window_w = 1120.0
+    s.window_h = 720.0
+    // The second click alone, as after a click on the scroll bar or one that only closed a menu, however long ago another was.
+    for at in [0u64, 500_000_000] {
+        if at > 0 { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 6, clicks: 1, toggle: false, range: false, menu: false }) }
+        change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks: 2, toggle: false, range: false, menu: false, at })
+        assert s.outbox.is_empty() && s.picks == 1 && s.picked[s.rows[3]]
+    }
+    for (toggle, range) in [(true, false), (false, true)] {
+        pick(mut s, 1, false, false)
+        for clicks in [1u32, 2] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks, toggle, range, menu: false }) }
+        assert s.outbox.is_empty() && s.picks == (if toggle { 1u64 } else { 3u64 }) && s.picked[s.rows[1]]
+    }
+    // Both on one file open it.
+    for clicks in [1u32, 2] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks, toggle: false, range: false, menu: false }) }
+    assert s.outbox.len() == 1
+}

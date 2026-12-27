@@ -280,6 +280,14 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "file" => assert std.sys.Fs.read_text(target)? == p[3]
                 "absent" => assert !std.sys.Fs.exists(target)?
                 "log" => assert log.contains(line[11..].clone())
+                "opened" => {
+                    // Every file opened since the script began, in order.
+                    let names: Vec<str> = []
+                    for did in log { if did.starts_with("open  ") { names.push(did[6..].clone()) } }
+                    std.sys.Stdio.eprintln("        opened ${std.text.join(names, " ")}")
+                    assert names.len() == p.len() - 2
+                    for i in 0..names.len() { assert names[i] == p[i + 2].replace("%20", " ") }
+                }
                 _ => assert false
             }
             continue

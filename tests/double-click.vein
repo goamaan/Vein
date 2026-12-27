@@ -1,0 +1,194 @@
+# The second click of a double-click opens the file the first one was on, even when saving a name has moved the rows.
+file f10.txt 10
+file f11.txt 11
+file f12.txt 12
+file f13.txt 13
+file f14.txt 14
+file f15.txt 15
+file f16.txt 16
+file f17.txt 17
+file f18.txt 18
+file f19.txt 19
+file f20.txt 20
+file f21.txt 21
+file f22.txt 22
+file f23.txt 23
+file f24.txt 24
+file f25.txt 25
+file f26.txt 26
+file f27.txt 27
+file f28.txt 28
+file f29.txt 29
+file f30.txt 30
+file f31.txt 31
+file f32.txt 32
+file f33.txt 33
+file f34.txt 34
+file f35.txt 35
+file f36.txt 36
+file f37.txt 37
+file f38.txt 38
+file f39.txt 39
+file f40.txt 40
+file f41.txt 41
+file f42.txt 42
+file f43.txt 43
+file f44.txt 44
+file f45.txt 45
+file f46.txt 46
+file f47.txt 47
+file f48.txt 48
+file f49.txt 49
+file f50.txt 50
+file f51.txt 51
+file f52.txt 52
+file f53.txt 53
+file f54.txt 54
+file f55.txt 55
+file f56.txt 56
+file f57.txt 57
+file f58.txt 58
+file f59.txt 59
+file f60.txt 60
+file f61.txt 61
+file f62.txt 62
+file f63.txt 63
+file f64.txt 64
+file f65.txt 65
+file f66.txt 66
+file f67.txt 67
+file f68.txt 68
+file f69.txt 69
+settle
+key Home
+key F2
+settle
+type zebra
+down 600 380
+up 600 380
+frames 6
+down 600 380
+up 600 380
+settle
+expect opened f20.txt
+expect file zebra.txt 10
+# While the name is still being saved.
+key Home
+key F2
+settle
+type zebrb
+stall-work
+down 600 380
+up 600 380
+frames 3
+down 600 380
+up 600 380
+frames 10
+release-work
+settle
+expect opened f20.txt f21.txt
+expect file zebrb.txt 11
+# With the name scrolled away.
+key Home
+key F2
+settle
+type zebrc
+wheel 600 400 5000
+settle
+down 600 391
+up 600 391
+frames 6
+down 600 391
+up 600 391
+settle
+expect opened f20.txt f21.txt f61.txt
+# The file being named opens under its new name, right away or once that is saved. A third click changes nothing.
+key Home
+key F2
+settle
+type zebrd
+down 234 100
+up 234 100
+frames 6
+down 234 100
+up 234 100
+settle
+expect opened f20.txt f21.txt f61.txt zebrd.txt
+expect selected zebrd.txt
+key Home
+key F2
+settle
+type zebre
+stall-work
+down 900 100
+up 900 100
+frames 3
+down 900 100
+up 900 100
+frames 3
+down 900 100
+up 900 100
+frames 10
+expect opened f20.txt f21.txt f61.txt zebrd.txt
+release-work
+settle
+expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt
+# Under its old one when the new one is taken.
+key Home
+key F2
+settle
+type f40
+down 234 100
+up 234 100
+frames 6
+down 234 100
+up 234 100
+settle
+expect file f15.txt 15
+expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt
+# The same while it is still being saved. The pause keeps these clicks apart from the last two.
+frames 30
+key Home
+key F2
+settle
+type f40
+stall-work
+down 234 100
+up 234 100
+frames 3
+down 234 100
+up 234 100
+frames 10
+expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt
+release-work
+settle
+expect file f15.txt 15
+expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt f15.txt
+# In the box itself, two clicks select a word and open nothing.
+key Home
+key F2
+settle
+down 260 100
+up 260 100
+frames 6
+down 260 100
+up 260 100
+settle
+key Esc
+settle
+expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt f15.txt
+# A file that goes away between the clicks opens nothing, and nor does the one that takes its place.
+key Home
+down 600 380
+up 600 380
+frames 2
+expect selected f25.txt
+vanish f25.txt
+key r c
+frames 8
+expect absent f25.txt
+down 600 380
+up 600 380
+settle
+expect unselected
+expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt f15.txt

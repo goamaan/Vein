@@ -1943,72 +1943,77 @@ priv fn change(mut s: State, move msg: Msg) {
 
 priv struct Choice { title: str, note: str, icon: str, msg: Msg }
 
+@inline(never)
+priv fn offer(mut list: Vec<Choice>, move title: str, move note: str, move icon: str, move msg: Msg) {
+    list.push(Choice { title: move title, note: move note, icon: move icon, msg: move msg })
+}
+
 priv fn commands(s: State) -> Vec<Choice> {
     let any = s.picks > 0
     let list: Vec<Choice> = []
-    if can_make_folder(s) { list.push(Choice { title: "New Folder", note: "⇧⌘N", icon: "folder.badge.plus", msg: .NewFolder }) }
-    list.push(Choice { title: "New Tab", note: "⌘T", icon: "plus.square", msg: .TabNew })
-    list.push(Choice { title: "Search This Mac…", note: "Names", icon: "magnifyingglass", msg: .SearchMac })
-    if !s.path.is_empty() && !s.loading { list.push(Choice { title: "Search Document Contents…", note: "PDF & Office", icon: "doc.text", msg: .SearchDocs }) }
-    list.push(Choice { title: if split(s) { "Close Split View" } else { "Split View" }, note: "⌘\\", icon: "rectangle.split.2x1", msg: .Split })
+    if can_make_folder(s) { offer(mut list, "New Folder", "⇧⌘N", "folder.badge.plus", .NewFolder) }
+    offer(mut list, "New Tab", "⌘T", "plus.square", .TabNew)
+    offer(mut list, "Search This Mac…", "Names", "magnifyingglass", .SearchMac)
+    if !s.path.is_empty() && !s.loading { offer(mut list, "Search Document Contents…", "PDF & Office", "doc.text", .SearchDocs) }
+    offer(mut list, if split(s) { "Close Split View" } else { "Split View" }, "⌘\\", "rectangle.split.2x1", .Split)
     if split(s) {
-        list.push(Choice { title: "Switch Pane", note: "Tab", icon: "arrow.left.arrow.right", msg: .SwitchPane })
+        offer(mut list, "Switch Pane", "Tab", "arrow.left.arrow.right", .SwitchPane)
         // Offered while the other pane is busy too, and then it says so. Another command would answer to its name otherwise.
         if any && !in_trash(s) && s.other.path != trash_dir(s.home) {
             let destination = pane_title(s, s.other.path)
-            list.push(Choice { title: "Copy to $destination", note: "F5", icon: "doc.on.doc", msg: .Across(true) })
-            list.push(Choice { title: "Move to $destination", note: "F6", icon: "arrow.right", msg: .Across(false) })
+            offer(mut list, "Copy to $destination", "F5", "doc.on.doc", .Across(true))
+            offer(mut list, "Move to $destination", "F6", "arrow.right", .Across(false))
         }
     }
     if any {
-        list.push(Choice { title: "Open", note: if return_renames(s) { "⌘↓" } else { "Return" }, icon: "arrow.up.forward", msg: .Open })
-        if !s.renaming && can_edit_access(s) { list.push(Choice { title: "Edit Permissions…", icon: "lock", note: "", msg: .EditPermissions }) }
-        if !s.renaming && can_tag(s) { list.push(Choice { title: "Tags…", note: "", icon: "tag", msg: .Tags }) }
-        if can_choose_app(s) { list.push(Choice { title: "Open With…", note: "", icon: "app", msg: .OpenWith }) }
-        list.push(Choice { title: "Peek", note: "Space", icon: "eye", msg: .Peek })
-        list.push(Choice { title: "Quick Look", note: "⌥Space", icon: "play.rectangle", msg: .Preview })
+        offer(mut list, "Open", if return_renames(s) { "⌘↓" } else { "Return" }, "arrow.up.forward", .Open)
+        if !s.renaming && can_edit_access(s) { offer(mut list, "Edit Permissions…", "", "lock", .EditPermissions) }
+        if !s.renaming && can_tag(s) { offer(mut list, "Tags…", "", "tag", .Tags) }
+        if can_choose_app(s) { offer(mut list, "Open With…", "", "app", .OpenWith) }
+        offer(mut list, "Peek", "Space", "eye", .Peek)
+        offer(mut list, "Quick Look", "⌥Space", "play.rectangle", .Preview)
         let one = s.items[s.rows[chosen(s)]].found
-        if one { list.push(Choice { title: "Show in Its Folder", note: "", icon: "folder", msg: .Enclose }) }
+        if one { offer(mut list, "Show in Its Folder", "", "folder", .Enclose) }
         let alive = !picked_trash(s)
-        if alive && can_rename(s) { list.push(Choice { title: if s.picks == 1 { "Rename" } else { "Rename ${count_of(s.picks)}…" }, note: if return_renames(s) { "Return" } else { "F2" }, icon: "pencil", msg: .Rename }) }
-        if alive { list.push(Choice { title: "Duplicate", note: "⌘D", icon: "plus.square.on.square", msg: .Duplicate }) }
-        list.push(Choice { title: "Copy", note: "⌘C", icon: "doc.on.doc", msg: .Copy })
-        list.push(Choice { title: "Cut", note: "⌘X", icon: "scissors", msg: .Cut })
-        if alive { list.push(Choice { title: "Compress", note: "", icon: "doc.zipper", msg: .Compress }) }
+        if alive && can_rename(s) { offer(mut list, if s.picks == 1 { "Rename" } else { "Rename ${count_of(s.picks)}…" }, if return_renames(s) { "Return" } else { "F2" }, "pencil", .Rename) }
+        if alive { offer(mut list, "Duplicate", "⌘D", "plus.square.on.square", .Duplicate) }
+        offer(mut list, "Copy", "⌘C", "doc.on.doc", .Copy)
+        offer(mut list, "Cut", "⌘X", "scissors", .Cut)
+        if alive { offer(mut list, "Compress", "", "doc.zipper", .Compress) }
         if can_settle(s) {
-            list.push(Choice { title: "Put Back", note: "", icon: "arrow.uturn.backward", msg: .PutBack })
-            list.push(Choice { title: "Delete Forever…", note: "⌘⌫", icon: "trash.slash", msg: .Delete })
-        } else if !under_trash(s) { list.push(Choice { title: "Move to Trash", note: "⌘⌫", icon: "trash", msg: .Trash }) }
+            offer(mut list, "Put Back", "", "arrow.uturn.backward", .PutBack)
+            offer(mut list, "Delete Forever…", "⌘⌫", "trash.slash", .Delete)
+        } else if !under_trash(s) { offer(mut list, "Move to Trash", "⌘⌫", "trash", .Trash) }
     }
-    if can_empty(s) { list.push(Choice { title: "Empty Trash…", note: "", icon: "trash.slash", msg: .EmptyTrash }) }
-    if !s.clip.is_empty() { list.push(Choice { title: "Paste ${count_of(s.clip.len())}", note: "⌘V", icon: "doc.on.clipboard", msg: .Paste(false) }) }
+    if can_empty(s) { offer(mut list, "Empty Trash…", "", "trash.slash", .EmptyTrash) }
+    if !s.clip.is_empty() { offer(mut list, "Paste ${count_of(s.clip.len())}", "⌘V", "doc.on.clipboard", .Paste(false)) }
     // While something is still being done, they would act on whatever is newest by the time their turn comes.
     let still = s.acting == 0
-    if still && !s.undo.is_empty() { list.push(Choice { title: "Undo ${s.undo}", note: "⌘Z", icon: "arrow.uturn.backward", msg: .Undo }) }
-    if still && !s.redo.is_empty() { list.push(Choice { title: "Redo ${s.redo}", note: "⇧⌘Z", icon: "arrow.uturn.forward", msg: .Redo }) }
-    list.push(Choice { title: "Copy Path", note: "⌥⌘C", icon: "link", msg: .CopyPath })
-    list.push(Choice { title: "Copy Name", note: "", icon: "doc", msg: .CopyAs(.Name) })
-    list.push(Choice { title: "Copy Shell-Quoted Path", note: "", icon: "terminal", msg: .CopyAs(.Shell) })
-    if any { list.push(Choice { title: "Copy Relative Path", note: "", icon: "link", msg: .CopyAs(.Relative) }) }
-    list.push(Choice { title: "Show in Finder", note: "", icon: "macwindow", msg: .Reveal })
-    if s.picks <= 1 { list.push(Choice { title: "Open in Terminal", note: "", icon: "terminal", msg: .Terminal }) }
-    list.push(Choice { title: if s.hidden { "Hide Hidden Files" } else { "Show Hidden Files" }, note: "⇧⌘.", icon: "eye.slash", msg: .Hidden })
-    list.push(Choice { title: if s.rail { "Hide Sidebar" } else { "Show Sidebar" }, note: "⌘B", icon: "sidebar.left", msg: .Rail })
-    list.push(Choice { title: if s.details { "Hide Details" } else { "Get Info" }, note: "⌘I", icon: "sidebar.right", msg: .Details })
-    list.push(Choice { title: "View as List", note: "⌥⌘1", icon: "list.bullet", msg: .View("List") })
-    list.push(Choice { title: "View as Grid", note: "⌥⌘2", icon: "square.grid.2x2", msg: .View("Grid") })
-    list.push(Choice { title: "View by Size", note: "⌥⌘3", icon: "square.split.2x2", msg: .View("Sizes") })
-    list.push(Choice { title: "View as Veins", note: "⌥⌘4", icon: "point.3.connected.trianglepath.dotted", msg: .View("Veins") })
-    if can_scan(s) { list.push(Choice { title: "Find Duplicates", note: "", icon: "doc.on.doc", msg: .Duplicates }) }
+    if still && !s.undo.is_empty() { offer(mut list, "Undo ${s.undo}", "⌘Z", "arrow.uturn.backward", .Undo) }
+    if still && !s.redo.is_empty() { offer(mut list, "Redo ${s.redo}", "⇧⌘Z", "arrow.uturn.forward", .Redo) }
+    offer(mut list, "Copy Path", "⌥⌘C", "link", .CopyPath)
+    offer(mut list, "Copy Name", "", "doc", .CopyAs(.Name))
+    offer(mut list, "Copy Shell-Quoted Path", "", "terminal", .CopyAs(.Shell))
+    if any { offer(mut list, "Copy Relative Path", "", "link", .CopyAs(.Relative)) }
+    offer(mut list, "Show in Finder", "", "macwindow", .Reveal)
+    if s.picks <= 1 { offer(mut list, "Open in Terminal", "", "terminal", .Terminal) }
+    offer(mut list, if s.hidden { "Hide Hidden Files" } else { "Show Hidden Files" }, "⇧⌘.", "eye.slash", .Hidden)
+    offer(mut list, if s.rail { "Hide Sidebar" } else { "Show Sidebar" }, "⌘B", "sidebar.left", .Rail)
+    offer(mut list, if s.details { "Hide Details" } else { "Get Info" }, "⌘I", "sidebar.right", .Details)
+    offer(mut list, "View as List", "⌥⌘1", "list.bullet", .View("List"))
+    offer(mut list, "View as Grid", "⌥⌘2", "square.grid.2x2", .View("Grid"))
+    offer(mut list, "View by Size", "⌥⌘3", "square.split.2x2", .View("Sizes"))
+    offer(mut list, "View as Veins", "⌥⌘4", "point.3.connected.trianglepath.dotted", .View("Veins"))
+    if can_scan(s) { offer(mut list, "Find Duplicates", "", "doc.on.doc", .Duplicates) }
     if !s.previous_scan.paths.is_empty() {
         let folder = display_name(title_of(s, s.previous_scan.folder))
-        list.push(Choice { title: "Show Duplicates in “$folder”", note: "Last scan", icon: "doc.on.doc", msg: .ShowDuplicates })
+        offer(mut list, "Show Duplicates in “$folder”", "Last scan", "doc.on.doc", .ShowDuplicates)
     }
     search_commands(s, mut list)
-    list.push(Choice { title: "Settings…", note: "⌘,", icon: "gearshape", msg: .Preferences })
+    offer(mut list, "Settings…", "⌘,", "gearshape", .Preferences)
     favorite_commands(s, mut list)
     for key in ["Name", "Date Modified", "Size", "Kind"] {
-        list.push(Choice { title: "Sort by $key", note: "", icon: "arrow.up.arrow.down", msg: .Sort(key.clone()) })
+        offer(mut list, "Sort by $key", "", "arrow.up.arrow.down", .Sort(key.clone()))
     }
     list
 }

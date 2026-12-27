@@ -1362,14 +1362,17 @@ test "a delayed rename waits for every sheet and the tag picker to close" {
             assert s.renaming && s.edit_focus
             if overlay == "Tags" {
                 let scene = drawn(s, 1120.0, 720.0)
-                assert scene.rect_of(rename_id(s)).is_none()
+                // Its line is kept, without a height.
+                let line = list_id().child("rows").index(s.edit_row)
+                assert scene.rect_of(line) is .Some(r) && r.h == 0.0
                 scene.input_with(mut s, .Key { key: .Escape }, draw, |mut state, move msg, move cmds| {
                     update(mut state, move msg, mut cmds, on)
                     move cmds
                 })
                 let shell = ui.FakeShell {}
                 let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-                assert scene.rect_of(rename_id(s)).is_some() && scene.focused() == rename_id(s)
+                assert scene.rect_of(line) is .Some(r) && r.h == ROW && scene.focused() == rename_id(s)
+                assert scene.rect_of(list_id()) is .Some(list) && scene.rect_of(rename_id(s)) is .Some(box) && box.y >= list.y && box.y + box.h <= list.y + list.h
             } else { let _ = run_update(mut s, .Escape, on) }
             assert s.renaming && !s.edit_focus && s.edit_path == "/demo/Work/New Folder"
             assert selected(s) == ["/demo/Work/New Folder"]

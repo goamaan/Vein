@@ -272,12 +272,12 @@ priv fn heading(s: State, mut v: ui.View<Msg>, key: str, w: ui.Sizing, right: bo
     }
 }
 
-/// The name being typed. Tab saves it, as in Finder. A click elsewhere takes the keyboard from it only for a moment.
 /// The name being typed stays in the window while its line is scrolled away, without a height, so that its caret and
 /// selection last and typing still reaches it.
 priv fn name_away(s: State, first: u64, end: u64) -> bool { s.renaming && is_edited(s, s.edit_row) && (s.edit_row < first || s.edit_row >= end) }
 priv fn unseen(mut v: ui.View<Msg>) -> ui.Box { ui.Box { h: .Fixed(0.0), style: v.style(ui.Style { clip_children: true }) } }
 
+/// The name being typed. Tab saves it, as in Finder. A click elsewhere takes the keyboard from it only for a moment.
 priv fn name_box(s: State, mut v: ui.View<Msg>) {
     v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c))
     v.on_input() { move e =>

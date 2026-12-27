@@ -1,0 +1,73 @@
+namespace vein
+
+priv fn frozen_file(path: str) -> Candidate needs { std.sys.Fs } fails { std.sys.IoError } {
+    let st = std.sys.Fs.lstat(path)?
+    Candidate { path: path.clone(), id: identity_of(path), modified: st.modified.ns, length: st.len }
+}
+
+priv fn four_copies(dir: str) -> Indexed needs { std.sys.Fs } fails { std.sys.IoError } {
+    let scan = Indexed {}
+    for name in ["a","b","c","d"] {
+        let path = "$dir/$name"
+        std.sys.write_text(path, if name == "a" || name == "b" { "first" } else { "second" })?
+        std.sys.Fs.set_times(path, .Omit, .At(std.time.Timestamp { ns: 1_700_000_000_000_000_000 }))?
+        add_duplicate(mut scan, frozen_file(path)?, if scan.groups.len() < 2 { 1 } else { 2 })
+    }
+    move scan
+}
+
+test "extra copies skip the changed set and undo only the successfully moved files" {
+    provide { std.sys.Host, Darwin } {
+        for name in ["a", "b"] {
+            for how in ["gone", "edited", "replaced", "timestamp"] {
+                let tmp = std.r#test.TempDir.with_prefix("vein-extra")?
+                defer tmp.close_quiet()
+                let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+                let dir = "${b.root}/A"
+                let scan = four_copies(dir)?
+                assert copy_visible(dir, scan.groups[0].file, true)
+                assert copy_visible(scan.groups[0].file.path, scan.groups[0].file, false)
+                assert current_copy(scan.groups[0].file, dir)
+                let (checks, skipped) = checked_sets(scan.groups, dir)
+                assert skipped == 0 && checks.len() == 4
+                let path = "$dir/$name"
+                if how == "gone" { std.sys.Fs.remove(path)? }
+                if how == "edited" { append_to(path, "!")? }
+                if how == "timestamp" { std.sys.Fs.set_times(path, .Omit, .At(std.time.Timestamp { ns: 1_700_000_000_000_000_001 }))? }
+                if how == "replaced" {
+                    std.sys.Fs.write_atomic(path, "other")?
+                    std.sys.Fs.set_times(path, .Omit, .At(std.time.Timestamp { ns: 1_700_000_000_000_000_000 }))?
+                }
+                let (remaining, lost) = checked_sets(scan.groups, dir)
+                assert lost == 1 && remaining.len() == 2
+                let h = History {}
+                let out = perform(.Trash { paths: ["$dir/b", "$dir/d"], ids: [checks[1].file.id.clone(), checks[3].file.id.clone()], checks: move checks, root: dir.clone() }, mut h, b.root, b.store)
+                assert out.did && out.problem && out.notice.contains("Left 1")
+                assert std.sys.Fs.exists("$dir/c")? && !std.sys.Fs.exists("$dir/d")?
+                assert !std.sys.Fs.exists("${b.root}/.Trash/b")?
+                assert h.done.len() == 1 && h.done[0].steps.len() == 1
+                assert !perform(.Undo, mut h, b.root, b.store).problem
+                assert std.sys.Fs.read_text("$dir/d")? == "second"
+            }
+        }
+    }
+}
+
+test "extra copies never count two hard links as separate files or pick a hidden or packaged copy" {
+    provide { std.sys.Host, Darwin, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-extra-filter")?
+        defer tmp.close_quiet()
+        let dir = std.sys.Fs.resolve(tmp.path())?
+        std.sys.write_text("$dir/a", "same")?
+        std.os.link("$dir/a", "$dir/b")?
+        let scan = Indexed {}
+        for name in ["a", "b"] { add_duplicate(mut scan, frozen_file("$dir/$name")?, 1) }
+        let (links, dropped) = checked_sets(scan.groups, dir)
+        assert links.is_empty() && dropped == 1
+        for folder in [".Trash/Archive", ".hidden", "Demo.app", "Edit.fcpbundle", "Tune.logicx", "Disk.sparsebundle"] {
+            std.sys.Fs.make_dir_all("$dir/$folder")?
+            std.sys.write_text("$dir/$folder/one", "same")?
+            assert !current_copy(frozen_file("$dir/$folder/one")?, dir)
+        }
+    }
+}

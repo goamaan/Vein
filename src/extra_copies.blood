@@ -1,0 +1,87 @@
+namespace vein
+
+/// A complete scan is capped at 100 rows. Keep each set contiguous, with
+/// the suggested keeper first. The label and the listing order are cosmetic.
+priv fn prefer_copy(a: Candidate, b: Candidate) -> bool {
+    if a.modified != b.modified { return a.modified < b.modified }
+    if a.path.len() != b.path.len() { return a.path.len() < b.path.len() }
+    natural(std.text.lower(leaf(a.path)), std.text.lower(leaf(b.path))).then(std.text.cmp(a.path, b.path)) is .Less
+}
+
+priv fn set_end(rows: Vec<DuplicateRow>, first: u64) -> u64 {
+    let end = first + 1
+    while end < rows.len() && rows[end].group == rows[first].group { end += 1 }
+    end
+}
+
+/// Do not open a link, follow a substituted parent or download a placeholder.
+/// Flags and the file identity come from the same open descriptor.
+priv fn copy_visible(path: str, file: Candidate, parent: bool) -> bool needs { std.sys.Fs, Darwin } {
+    let .Some(raw) = permission_fd(path) else { return false }
+    let fd = std.os.from_raw(raw)
+    defer std.sys.Fs.close_quiet(move fd)
+    let sec = Darwin.security()
+    if sec == 0 { return false }
+    defer Darwin.free_security(sec)
+    let c = std.sys.zero_stat()
+    if (try Darwin.security_stat(raw, mut c, sec)).is_err() || (std.sys.stat_flags(c) & 0x40008000) != 0 { return false }
+    if parent { return std.sys.stat_meta(c).kind is .Dir }
+    unchanged(fd, file)
+}
+
+priv fn current_copy(f: Candidate, root: str) -> bool needs { std.sys.Fs, Darwin } {
+    if f.length == 0 || f.id.is_empty() || !in_scan(root, f.path) || f.path == root ||
+        f.path[if root == "/" { 0 } else { root.len() }..].contains("/.") || !copy_visible(f.path, f, false) { return false }
+    let dir = folder_of(f.path)
+    loop {
+        if dir == "/" { break }
+        if std.text.lower(leaf(dir)) == ".trash" || copy_package(dir) { return false }
+        if in_scan(root, dir) && !copy_visible(dir, f, true) { return false }
+        dir = folder_of(dir)
+    }
+    true
+}
+
+/// A missing member disqualifies its whole set, not the other sets.
+/// Like the scanner, count an inode only once, even with several names.
+priv fn checked_sets(rows: Vec<DuplicateRow>, root: str) -> (Vec<DuplicateRow>, u64) needs { Darwin, std.sys.Fs } {
+    let result: Vec<DuplicateRow> = []
+    let seen: Set<str> = Set.new()
+    let skipped: u64 = 0
+    let first: u64 = 0
+    while first < rows.len() {
+        let end = set_end(rows, first)
+        let before = result.len()
+        let valid = true
+        for i in first..end {
+            let f = rows[i].file
+            if !seen.insert(f.id.clone()) { continue }
+            if !current_copy(f, root) { valid = false; break }
+            result.push(rows[i].clone())
+            if prefer_copy(f, result[before].file) { result.swap(before, result.len() - 1) }
+        }
+        if !valid || result.len() < before + 2 { result.truncate(before); skipped += 1 }
+        first = end
+    }
+    (move result, skipped)
+}
+
+/// Called on the serial mover. Check the entire set before its first
+/// move, then both affected files before each later move. The browser
+/// supplies selected paths in review order, with no keeper among them.
+priv fn allow_extra(rows: Vec<DuplicateRow>, root: str, path: str, id: str, mut group: u64, mut valid: bool) -> bool needs { std.sys.Fs, Darwin } {
+    let i = for j in 0..rows.len() { if rows[j].file.path == path && rows[j].file.id == id { break j } } else { return false }
+    let first = i
+    while first > 0 && rows[first - 1].group == rows[i].group { first -= 1 }
+    if first == i { return false }
+    if group != rows[i].group {
+        group = rows[i].group
+        valid = true
+        for j in first..set_end(rows, first) {
+            if !current_copy(rows[j].file, root) { valid = false; break }
+        }
+    } else if valid {
+        valid = current_copy(rows[i].file, root) && current_copy(rows[first].file, root)
+    }
+    valid
+}

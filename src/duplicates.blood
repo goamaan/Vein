@@ -79,6 +79,13 @@ priv fn equal_data(a: Candidate, b: Candidate, mut remaining: u64, jobs: std.syn
 
 priv fn scanning(jobs: std.sync.Channel<Job>) -> bool { jobs.len() == 0 && !jobs.is_closed() }
 
+/// Keep package contents out of both discovery and revalidation.
+priv const COPY_PACKAGES: [str; 18] = ["app","bundle","framework","photoslibrary","pages","numbers","key","rtfd","xcodeproj","fcpbundle","logicx","sparsebundle","pkg","plugin","kext","xpc","appex","playground"]
+
+priv fn copy_package(path: str) -> bool {
+    has_ext(COPY_PACKAGES, std.text.lower(std.path.extension(path) ?? ""))
+}
+
 priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, serial: u64) -> Indexed needs { Darwin, std.sys.Fs } {
     let result = Indexed {}
     let meter = ScanMeter { last: std.perf.now_ns() }
@@ -105,7 +112,7 @@ priv fn duplicate_files(root: str, home: str, hidden: bool, jobs: std.sync.Chann
             if path_bytes > 16_777_216 || files.len() + dirs.len() >= 100_000 { limited = true; return false }
             if raw.object == 2 {
                 if dir == home && raw.name == "Library" || dir == "/" && has_ext(["System","Volumes","private","Library"], raw.name) { skipped += 1; return true }
-                if !has_ext(["app","bundle","framework","photoslibrary","pages","numbers","key","rtfd","xcodeproj"], std.text.lower(std.path.extension(raw.name) ?? "")) { dirs.push(move path) }
+                if !copy_package(raw.name) { dirs.push(move path) }
                 return true
             }
             if raw.object != 1 || raw.bytes == 0 { return true }

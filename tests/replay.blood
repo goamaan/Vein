@@ -86,7 +86,7 @@ priv fn press(words: Vec<str>) -> ui.Input {
         "Delete" => .Delete, "Home" => .Home, "End" => .End
         _ => { assert name.len() == 1; .Char(name.byte(0).to_u32()) }
     }
-    .Key { key, mods: ui.Mods { cmd: mods.contains("c"), opt: mods.contains("o"), shift: mods.contains("s") } }
+    .Key { key, mods: ui.Mods { cmd: mods.contains("c"), opt: mods.contains("o"), shift: mods.contains("s"), ctrl: mods.contains("t") } }
 }
 
 /// The code the menu bar sends for an item that can be chosen now.
@@ -246,6 +246,14 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "error" => assert s.toast_bad && !s.toast.is_empty()
                 "refused" => assert s.unread is .Private && s.rows.is_empty() && s.still == (p.len() > 2)
                 "opening" => assert s.slow
+                "name" => {
+                    // Whether the whole name being typed is in sight, not only drawn.
+                    let .Some(list) = scene.rect_of(list_id()) else { assert false; return }
+                    // Out of view it is still there, on a line without a height.
+                    let line = (s.edit_row / lanes(s.view, s.wide)).to_f32() * line_h(s.view)
+                    let whole = if scene.rect_of(rename_id(s)) is .Some(r) { line < s.top + s.page && line + line_h(s.view) > s.top && r.y >= list.y && r.y + r.h <= list.y + list.h } else { false }
+                    assert whole == (p[2] == "shown")
+                }
                 "other-opening" => assert split(s) && s.other.slow && s.other.loading
                 "other-refresh" => {
                     let contents = browser_id().child("body").child("other").child("contents")

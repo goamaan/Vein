@@ -1,0 +1,243 @@
+# A name scrolled out of view keeps the keyboard. Scrolling never jumps back to it by itself. Typing, or a click that
+# does nothing, shows it again.
+file f10.txt 10
+file f11.txt 11
+file f12.txt 12
+file f13.txt 13
+file f14.txt 14
+file f15.txt 15
+file f16.txt 16
+file f17.txt 17
+file f18.txt 18
+file f19.txt 19
+file f20.txt 20
+file f21.txt 21
+file f22.txt 22
+file f23.txt 23
+file f24.txt 24
+file f25.txt 25
+file f26.txt 26
+file f27.txt 27
+file f28.txt 28
+file f29.txt 29
+file f30.txt 30
+file f31.txt 31
+file f32.txt 32
+file f33.txt 33
+file f34.txt 34
+file f35.txt 35
+file f36.txt 36
+file f37.txt 37
+file f38.txt 38
+file f39.txt 39
+file f40.txt 40
+file f41.txt 41
+file f42.txt 42
+file f43.txt 43
+file f44.txt 44
+file f45.txt 45
+file f46.txt 46
+file f47.txt 47
+file f48.txt 48
+file f49.txt 49
+file f50.txt 50
+file f51.txt 51
+file f52.txt 52
+file f53.txt 53
+file f54.txt 54
+file f55.txt 55
+file f56.txt 56
+file f57.txt 57
+file f58.txt 58
+file f59.txt 59
+file f60.txt 60
+file f61.txt 61
+file f62.txt 62
+file f63.txt 63
+file f64.txt 64
+file f65.txt 65
+file f66.txt 66
+file f67.txt 67
+file f68.txt 68
+file f69.txt 69
+settle
+key Home
+key F2
+settle
+type first
+wheel 600 400 5000
+settle
+expect shows f69.txt
+type more
+settle
+expect shows firstmore.txt
+type  and
+key Enter
+settle
+expect file firstmore%20and.txt 10
+# A click that does nothing.
+key Home
+key F2
+settle
+type zagain
+wheel 600 400 5000
+settle
+down 600 708
+up 600 708
+settle
+expect name hidden
+type st
+key Enter
+settle
+expect file zagainst.txt 11
+# Backspace deletes one letter and shows the name.
+key Home
+key F2
+settle
+type twelve
+wheel 600 400 5000
+settle
+key Back
+settle
+expect shows f13.txt
+key Enter
+settle
+expect file twelv.txt 12
+# Scrolled back by hand.
+key Home
+key F2
+settle
+type thirt
+wheel 600 400 5000
+settle
+wheel 600 400 -5000
+settle
+type een
+key Enter
+settle
+expect file thirteen.txt 13
+# Esc still cancels, and Grid does the same.
+key 2 co
+settle
+key Home
+key F2
+settle
+type wrong
+wheel 600 400 9000
+settle
+expect shows f69.txt
+key Esc
+settle
+expect file f14.txt 14
+key Home
+key F2
+settle
+type fourt
+wheel 600 400 9000
+settle
+type een
+key Enter
+settle
+expect file fourteen.txt 14
+# Tab saves it from out of view too.
+key 1 co
+settle
+key Home
+key F2
+settle
+type fift
+wheel 600 400 5000
+settle
+key Tab
+settle
+expect file fift.txt 15
+# Scrolled just out of view, at either end, typing shows it again.
+key Home
+key F2
+settle
+type six
+wheel 600 400 40
+settle
+expect name hidden
+type teen
+settle
+expect name shown
+key Enter
+settle
+expect file sixteen.txt 16
+key End
+key F2
+settle
+type nin
+wheel 600 400 -40
+settle
+expect name hidden
+type ety
+settle
+expect name shown
+key Enter
+settle
+expect file ninety.txt 11
+# A click in the name moves the caret, and typing after scrolling away goes in there.
+key 1 co
+settle
+key Home
+settle
+key F2
+settle
+down 259 105
+up 259 105
+settle
+wheel 600 400 5000
+settle
+type a
+settle
+expect name shown
+key Enter
+settle
+expect file af17.txt 17
+# An arrow key shows the name first, so the caret never moves unseen.
+key End
+key F2
+settle
+type name
+wheel 600 400 -40
+settle
+expect name hidden
+key Left
+settle
+expect name shown
+type x
+settle
+key Enter
+settle
+expect file namex.txt 12
+# A click that does nothing doesn't make typing replace the name, wherever the list was scrolled to.
+key Home
+key F2
+settle
+wheel 600 400 5000
+settle
+down 600 708
+up 600 708
+settle
+type 2
+settle
+key Enter
+settle
+expect file af172.txt 17
+# In Grid the name is in view when the top of its picture isn't, and the arrow works at once.
+key 2 co
+settle
+key Home
+key F2
+settle
+wheel 600 400 10
+settle
+expect name shown
+key Right
+type -v3
+settle
+key Enter
+settle
+expect file af172-v3.txt 17

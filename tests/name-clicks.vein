@@ -1,0 +1,314 @@
+# While a name is typed and scrolled away, a click never moves the list, so a double-click opens the file it is on.
+file f10.txt 10
+file f11.txt 11
+file f12.txt 12
+file f13.txt 13
+file f14.txt 14
+file f15.txt 15
+file f16.txt 16
+file f17.txt 17
+file f18.txt 18
+file f19.txt 19
+file f20.txt 20
+file f21.txt 21
+file f22.txt 22
+file f23.txt 23
+file f24.txt 24
+file f25.txt 25
+file f26.txt 26
+file f27.txt 27
+file f28.txt 28
+file f29.txt 29
+file f30.txt 30
+file f31.txt 31
+file f32.txt 32
+file f33.txt 33
+file f34.txt 34
+file f35.txt 35
+file f36.txt 36
+file f37.txt 37
+file f38.txt 38
+file f39.txt 39
+file f40.txt 40
+file f41.txt 41
+file f42.txt 42
+file f43.txt 43
+file f44.txt 44
+file f45.txt 45
+file f46.txt 46
+file f47.txt 47
+file f48.txt 48
+file f49.txt 49
+file f50.txt 50
+file f51.txt 51
+file f52.txt 52
+file f53.txt 53
+file f54.txt 54
+file f55.txt 55
+file f56.txt 56
+file f57.txt 57
+file f58.txt 58
+file f59.txt 59
+file f60.txt 60
+file f61.txt 61
+file f62.txt 62
+file f63.txt 63
+file f64.txt 64
+file f65.txt 65
+file f66.txt 66
+file f67.txt 67
+file f68.txt 68
+file f69.txt 69
+settle
+key Home
+key F2
+settle
+wheel 600 400 10
+settle
+expect scroll 10
+down 600 391
+up 600 391
+down 600 391
+up 600 391
+settle
+expect selected f21.txt
+expect scroll 10
+# From the end.
+key Home
+key F2
+settle
+wheel 600 400 5000
+settle
+down 600 391
+up 600 391
+down 600 391
+up 600 391
+settle
+expect selected f59.txt
+# One click selects the file and leaves the list alone.
+key Home
+key F2
+settle
+wheel 600 400 280
+settle
+expect scroll 280
+down 600 391
+up 600 391
+settle
+expect selected f30.txt
+expect scroll 280
+# So does a click on nothing. Typing goes on in the name, and shows it.
+key Home
+key F2
+settle
+wheel 600 400 280
+settle
+down 600 708
+up 600 708
+settle
+expect scroll 280
+type -b
+settle
+expect name shown
+key Esc
+settle
+# And in Grid.
+key 2 co
+settle
+key Home
+key F2
+settle
+wheel 600 400 300
+settle
+expect scroll 300
+down 300 391
+up 300 391
+down 300 391
+up 300 391
+settle
+expect scroll 300
+expect selected f34.txt
+key 1 co
+settle
+# Two clicks on nothing leave the keyboard with the name too.
+key Home
+key F2
+settle
+wheel 600 400 280
+settle
+down 600 708
+up 600 708
+settle
+down 600 708
+up 600 708
+settle
+expect scroll 280
+type -t
+settle
+expect name shown
+key Esc
+settle
+# Two clicks on nothing, then the scroll bar pressed and let go. Then each key does what it does in the box.
+key Home
+key F2
+settle
+wheel 600 400 280
+settle
+down 600 708
+up 600 708
+settle
+down 600 708
+up 600 708
+settle
+down 1114 500
+up 1114 500
+settle
+expect scroll 280
+type -c
+settle
+expect name shown
+type d
+settle
+key Enter
+settle
+expect file f10-cd.txt 10
+key Home
+key F2
+settle
+wheel 600 400 280
+settle
+down 600 708
+up 600 708
+settle
+key Back
+settle
+expect name shown
+key Back
+settle
+key Enter
+settle
+expect file f10-c.txt 10
+key Home
+key F2
+settle
+wheel 600 400 280
+settle
+down 600 708
+up 600 708
+settle
+key Space
+settle
+type e
+settle
+key Enter
+settle
+expect file f10-c%20e.txt 10
+# Shortcuts for files do nothing to them meanwhile.
+key Home
+key F2
+settle
+type f10-g
+wheel 600 400 280
+settle
+down 600 708
+up 600 708
+settle
+key c c
+settle
+key z c
+settle
+key d c
+settle
+key Back c
+settle
+type s
+settle
+key Enter
+settle
+expect file f10-gs.txt 10
+expect file f11.txt 11
+# Tab and Return save, Esc doesn't.
+key Home
+key F2
+settle
+type tab
+wheel 600 400 280
+settle
+down 600 708
+up 600 708
+settle
+key Tab
+settle
+expect file tab.txt 10
+key Home
+key F2
+settle
+type return
+wheel 600 400 280
+settle
+down 600 708
+up 600 708
+settle
+key Enter
+settle
+expect file return.txt 11
+key Home
+key F2
+settle
+type wrong
+wheel 600 400 280
+settle
+down 600 708
+up 600 708
+settle
+key Esc
+settle
+expect file f12.txt 12
+# Scrolled back by hand, the box has the keyboard again by itself.
+key Home
+key F2
+settle
+wheel 600 400 280
+settle
+down 600 708
+up 600 708
+settle
+wheel 600 400 -280
+settle
+expect name shown
+type -f
+settle
+key Enter
+settle
+expect file f12-f.txt 12
+# In Split View.
+key \ c
+settle
+key Home
+key F2
+settle
+wheel 400 400 280
+settle
+expect scroll 280
+down 400 391
+up 400 391
+down 400 391
+up 400 391
+settle
+expect scroll 280
+key \ c
+settle
+# Command-Up goes to the folder around and saves the name.
+key Home
+key F2
+settle
+type up
+wheel 600 400 280
+settle
+down 600 708
+up 600 708
+settle
+key Up c
+settle
+expect selected Work
+expect file up.txt 12

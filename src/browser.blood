@@ -175,6 +175,8 @@ priv struct State {
     search: ui.TextField = ui.TextField {}
     /// Set until the name field has the keyboard.
     edit_focus: bool = false
+    // The list has the keyboard for a name that is out of view.
+    edit_held: bool = false
     /// Whether Search had the keyboard last, rather than the list.
     in_search: bool = false
     /// A new folder that should open for naming once it is listed.
@@ -363,7 +365,7 @@ priv struct State {
 priv enum Msg {
     Split, CancelOther, RetryOther, OtherPrivacy, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, Apart(u64), OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32, at: u64 = 0 }
     EditPermissions, FocusPermission { serial: u64, waiting: bool }, TogglePermission(u64), ApplyPermissions
-    Preferences, Option { key: str, value: str }, Tags, Tag(str), Duplicates, ShowDuplicates, MapDuplicates(u64), ScanAgain, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Search(ui.FieldChange), Views, Sort(str), Rail, Hidden
+    Preferences, Option { key: str, value: str }, Tags, Tag(str), Duplicates, ShowDuplicates, MapDuplicates(u64), ScanAgain, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Search(ui.FieldChange), Views, NameLeft, NameShown, NameText(str), Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, toggle: bool, range: bool, menu: bool, at: u64 = 0 }
     Drag { x: f32, y: f32 }, Release, Cancel
@@ -416,9 +418,9 @@ priv fn keep_editing(mut s: State) {
     if row == UNKNOWN { s.renaming = false; s.refocus = true; return }
     s.cursor = row
     if row == s.edit_row { return }
-    // It is drawn in another row now, so it needs the keyboard again.
+    // Its box goes with it and keeps the keyboard, unless it was gone until now.
+    if s.edit_row == UNKNOWN { s.edit_focus = true }
     s.edit_row = row
-    s.edit_focus = true
     show_row(mut s, row)
 }
 
@@ -530,6 +532,11 @@ priv fn top_showing(s: State, row: u64, wide: f32, page: f32) -> f32 {
     let h = line_h(s.view)
     let y = (row / lanes(s.view, wide)).to_f32() * h
     if y < s.top { y } else if y + h + 8.0 > s.top + page { y + h + 8.0 - page } else { s.top }
+}
+/// Whether the name being typed is out of view, or cut off, and could be shown. In Grid it is under the picture.
+priv fn name_hidden(s: State) -> bool {
+    let y = (s.edit_row / lanes(s.view, s.wide)).to_f32() * line_h(s.view) + (if s.view == "Grid" { 86.0 } else { 3.0 })
+    (y < s.top || y + 22.0 > s.top + s.page) && std.num.clamp(top_showing(s, s.edit_row, s.wide, s.page), 0.0, limit(s)) != s.top
 }
 priv fn limit(s: State) -> f32 { std.num.max(tall(s, s.wide) - s.page, 0.0) }
 priv fn scroll(mut s: State, top: f32) { measure(mut s); if top == top { s.top = std.num.clamp(top, 0.0, limit(s)) } }
@@ -1527,7 +1534,7 @@ priv fn privacy_job(home: str, path: str, why: Unread) -> Job {
 
 /// What comes by itself or many times a second, and leaves a menu open.
 priv fn keeps_menu(msg: Msg) -> bool {
-    msg is .Cancel || msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_) || msg is .InSearch(_)
+    msg is .Cancel || msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_) || msg is .NameLeft || msg is .NameShown || msg is .InSearch(_)
 }
 
 priv fn change(mut s: State, move msg: Msg) {
@@ -1825,7 +1832,8 @@ priv fn change(mut s: State, move msg: Msg) {
             if !mapped(s.view) { s.peek = false }
             begin_edit(mut s, chosen(s))
         }
-        .Edit(change) => { if s.renaming { let _ = s.edit.apply_change(change) } }
+        // It may have been scrolled partly or just out of sight. What is typed is always shown.
+        .Edit(change) => { if s.renaming { let _ = s.edit.apply_change(change); show_row(mut s, s.edit_row) } }
         .CommitEdit => commit_edit(mut s)
         .Many => { s.finder = false; s.many = s.picks > 1; s.many_items = []
             for i in s.rows { if s.picked[i] { s.many_items.push(s.items[i].clone()) } }
@@ -1990,6 +1998,13 @@ priv fn change(mut s: State, move msg: Msg) {
             s.menu_rows = []
             for c in commands(s) { if c.msg is .View(_) { s.menu_rows.push(c.clone()) } }
         }
+        // The name box has lost the keyboard to a click on something. Whatever that does comes next, and saves the name if
+        // it should. If it does nothing, typing goes on in the box, which may have been scrolled away. The list stays where it
+        // is, or the second click of two would land on another file. Typing shows the name.
+        .NameLeft => if s.renaming { s.refocus = true }
+        .NameShown => show_row(mut s, s.edit_row)
+        // Typed while the list has the keyboard for it.
+        .NameText(text) => if s.renaming { show_row(mut s, s.edit_row); let _ = s.edit.commit(text, 0) }
         .TabNew => {
             let path = s.path.clone()
             stash_tab(mut s)

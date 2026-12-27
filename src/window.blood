@@ -6,10 +6,8 @@ priv fn search_id() -> ui.Id { browser_id().child("tools").child("search").child
 priv fn ask_id() -> ui.Id { ui.key("vein").child("finder").child("frame").child("card").child("top").child("ask") }
 priv fn many_id(s: State) -> ui.Id { ui.key("vein").child("many").child("frame").child("card").child(if s.many_number { "to" } else { "find" }).child("field") }
 priv fn rename_id(s: State) -> ui.Id {
-    let row = for r in 0..s.rows.len() { if is_edited(s, r) { break r } } else { s.cursor }
-    let rows = list_id().child("rows")
-    if s.view == "Grid" { return rows.index(EDIT_LINE).index(row).child("cell").child("edit") }
-    rows.index(row).child("cell").child("edit")
+    let line = list_id().child("rows").index(EDIT_LINE)
+    (if s.view == "Grid" { line.index(EDIT_LINE) } else { line }).child("cell").child("edit")
 }
 
 priv fn place_row(s: State, mut v: ui.View<Msg>, i: u64, p: Place, last: bool) {
@@ -272,6 +270,25 @@ priv fn heading(s: State, mut v: ui.View<Msg>, key: str, w: ui.Sizing, right: bo
     }
 }
 
+priv fn moves_caret(key: ui.KeyIn, m: ui.Mods) -> bool { key is .Left || key is .Right || key is .Home || key is .End || (!m.cmd && (key is .Up || key is .Down)) }
+
+/// The name being typed stays in the window while its line is scrolled away, without a height, so that its caret and
+/// selection last and typing still reaches it.
+priv fn name_away(s: State, first: u64, end: u64) -> bool { s.renaming && is_edited(s, s.edit_row) && (s.edit_row < first || s.edit_row >= end) }
+priv fn unseen(mut v: ui.View<Msg>) -> ui.Box { ui.Box { h: .Fixed(0.0), style: v.style(ui.Style { clip_children: true }) } }
+
+/// The name being typed. Tab saves it, as in Finder. A click elsewhere takes the keyboard from it only for a moment.
+priv fn name_box(s: State, mut v: ui.View<Msg>) {
+    v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c))
+    v.on_input() { move e =>
+        if e.kind is .Blur { .Send(.NameLeft) }
+        else if e.kind is .Key { key: .Tab, .. } && !e.mods.ctrl && !e.mods.cmd && !e.mods.opt { .Send(.CommitEdit) }
+        // The caret never moves where it can't be seen. The first press only shows the name.
+        else if e.kind is .Key { key, .. } && moves_caret(key, e.mods) && name_hidden(s) { .Send(.NameShown) }
+        else { .Pass }
+    }
+}
+
 priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Columns, looks: [ui.StyleId], date: ui.StyleId, name_st: ui.StyleId, name_on: ui.StyleId, date_on: ui.StyleId, glow: f32) {
     let i = s.rows[r]
     let e = s.items[i]
@@ -282,12 +299,12 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
     let new = on && s.fresh.len() > 0 && s.fresh.contains(e.name)
     let warm: f32 = if new { glow } else { 0.0 }
     let look = if new { looks[7] } else if on { looks[2 + (if above { 1 } else { 0 }) + (if below { 2 } else { 0 })] } else if s.hover == r { looks[if s.dropping && e.folder { 6 } else { 1 }] } else { looks[0] }
-    v.row_ix(r, ui.Box { h: .Fixed(ROW), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+    v.row_ix(if is_edited(s, r) { EDIT_LINE } else { r }, ui.Box { h: .Fixed(ROW), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
         v.row("cell", ui.Box { h: .Fixed(ROW), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
             v.system_symbol("icon", icon_of(e.kind), 20.0, 14.0, 1, .Color { color: on_glow(if dim { FILE_CUT } else if e.folder { RED } else if on { 0xd9cccd } else { FILE }, warm) })
             let second = if warm > 0.0 { v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(on_glow(0xdcc6c9, warm)) }) } else if on { date_on } else { date }
             if s.renaming && is_edited(s, r) {
-                v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c))
+                name_box(s, mut v)
             } else {
                 let title = if e.found { leaf(e.name) } else { e.name.clone() }
                 let used: f32 = 16.0 + 16.0 + 28.0 + 8.0 + (if cols.date { DATE_W + 8.0 } else { 0.0 }) + (if cols.size { SIZE_W + 8.0 } else { 0.0 }) + (if cols.kind { KIND_W + 16.0 } else { 0.0 })
@@ -374,10 +391,16 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
         // comes when only the screen has changed, and then the pointer is still where it was.
         .Leave => if s.dropping { .Send(.Outside) } else if just_clicked(s, e.time_ns) && !(beside(s, e.rect.x + e.x, e.rect.y + e.y) && e.x >= 0.0 && e.y >= 0.0 && e.x < w && e.y < h) { .Send(.Apart(UNKNOWN)) } else if s.hover == UNKNOWN { .Pass } else { .Send(.Hover(UNKNOWN)) }
         .Wheel { dy, .. } => .Send(.Wheel(dy))
+        .Blur => if s.renaming && s.edit_held { .Send(.NameLeft) } else { .Pass }
         .Focus => if s.in_search { .Send(.InSearch(false)) } else { .Pass }
-        .Text { text } => if s.renaming { .Pass } else { .Send(.Type { text: text.clone(), at: e.time_ns }) }
+        .Text { text } => if s.renaming { .Send(.NameText(text.clone())) } else { .Send(.Type { text: text.clone(), at: e.time_ns }) }
         .Key { key, repeat } => {
-            if s.renaming { return .Pass }
+            if s.renaming {
+                // A name out of view, which any key for it shows.
+                if key is .Space { return .Send(.NameText(" ")) }
+                if key is .Tab && !m.cmd && !m.ctrl && !m.opt { return .Send(.CommitEdit) }
+                return if moves_caret(key, m) || key is .Backspace || key is .Delete || (m.cmd && (key is .Char('v') || key is .Char('a'))) { .Send(.NameShown) } else { .Pass }
+            }
             if split(s) && !m.cmd && !m.ctrl && !m.opt && !m.shift && !s.peek {
                 if key is .Tab { return if repeat { .Take } else { .Send(.SwitchPane) } }
                 if key is .F { n } && (n == 5 || n == 6) { return if repeat { .Take } else { .Send(.Across(n == 5)) } }
@@ -534,6 +557,7 @@ priv fn rows(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32, col
     let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * ROW - top, sticky: .None, count: n }
     v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
         for r in first..end { file_row(s, mut v, r, width, cols, looks.view_of(), date, name_st, name_on, date_on, glow) }
+        if name_away(s, first, end) { v.row_ix(EDIT_LINE, unseen(mut v)) { mut v => v.row("cell", ui.Box {}) { mut v => name_box(s, mut v) } } }
     }
 }
 

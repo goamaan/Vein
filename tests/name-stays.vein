@@ -1,0 +1,63 @@
+# A click on something that does nothing leaves a name being typed as it is, and typing goes on in it.
+file report.pdf a
+file zebra.txt z
+dir Work
+settle
+key Home
+key End
+key Up
+settle
+expect selected report.pdf
+key F2
+settle
+type new
+# An empty part of the toolbar.
+down 640 26
+up 640 26
+settle
+type er
+expect file report.pdf a
+# The status bar.
+down 600 708
+up 600 708
+settle
+type -a
+# An empty part of the sidebar.
+down 100 600
+up 100 600
+settle
+type b
+# A button that can't be used, and the folder's name.
+down 266 26
+up 266 26
+settle
+type c
+# A press on Search that is let go elsewhere.
+down 1050 26
+up 640 26
+settle
+type d
+key Enter
+settle
+expect file newer-abcd.pdf a
+expect selected newer-abcd.pdf
+# With nothing typed yet, what comes next goes before the extension, never over the name or after it.
+key F2
+settle
+down 640 26
+up 640 26
+settle
+type 2
+key Enter
+settle
+expect file newer-abcd2.pdf a
+# Tab saves, and the list has the keyboard again.
+key F2
+settle
+type tab
+key Tab
+settle
+expect file tab.pdf a
+key Down
+settle
+expect selected zebra.txt

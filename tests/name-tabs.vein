@@ -1,0 +1,25 @@
+# Control-Tab still goes to the next tab while a name is typed, and saves it on the way.
+dir Dest
+file a.txt a
+file b.txt b
+settle
+key t c
+settle
+key Home
+key Enter
+settle
+expect path Dest
+key 1 c
+settle
+expect path .
+key End
+key F2
+settle
+type bee
+key Tab t
+settle
+expect path Dest
+expect file bee.txt b
+key Tab ts
+settle
+expect path .

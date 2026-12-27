@@ -130,7 +130,8 @@ priv fn answer_choice(mut s: State, code: u64, seen: i64) -> Option<Msg> {
     s.menu = false
     let .Some(item) = item_of(s, code) else { return .None }
     // Checked before whether it is still on offer: what was selected may be gone, and that is worth saying.
-    // Closing Peek is the same whatever is in it.
+    // Closing Peek is the same whatever is in it, and when it has just closed because its file went away.
+    if item.msg is .Peek && !s.peek && seen == s.peek_aim && seen != target(s) { return .None }
     if !(item.msg is .Peek && s.peek) && moved_on(mut s, item.msg, seen) { return .None }
     if !item.on || !item.shown { return .None }
     // The name being typed keeps the keyboard, as with ⌘I.

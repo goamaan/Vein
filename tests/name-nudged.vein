@@ -131,6 +131,52 @@ settle
 expect name shown
 key Enter
 settle
+expect file ten-b.txt 10
+# Nor from far away, or after coming back by hand.
+type f11
+settle
+expect selected f11.txt
+key F2
+settle
+key Right
+wheel 600 400 5000
+settle
+expect name hidden
+type -v2
+settle
+expect name shown
+key Enter
+settle
+expect file f11-v2.txt 11
+key F2
+settle
+key Left
+wheel 600 400 5000
+settle
+wheel 600 400 -5000
+settle
+type a-
+settle
+key Enter
+settle
+expect file a-f11-v2.txt 11
+# Out of view, Command-A still selects the name and Backspace still deletes one letter.
+key F2
+settle
+key End
+wheel 600 400 5000
+settle
+key a c
+type all.txtt
+settle
+wheel 600 400 5000
+settle
+key Back
+settle
+expect name shown
+key Enter
+settle
+expect file all.txt 11
 # Grid as well.
 key 2 co
 settle

@@ -249,7 +249,9 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
                 "name" => {
                     // Whether the whole name being typed is in sight, not only drawn.
                     let .Some(list) = scene.rect_of(list_id()) else { assert false; return }
-                    let whole = if scene.rect_of(rename_id(s)) is .Some(r) { r.y >= list.y && r.y + r.h <= list.y + list.h } else { false }
+                    // Out of view it is still there, on a line without a height.
+                    let line = (s.edit_row / lanes(s.view, s.wide)).to_f32() * line_h(s.view)
+                    let whole = if scene.rect_of(rename_id(s)) is .Some(r) { line < s.top + s.page && line + line_h(s.view) > s.top && r.y >= list.y && r.y + r.h <= list.y + list.h } else { false }
                     assert whole == (p[2] == "shown")
                 }
                 "other-opening" => assert split(s) && s.other.slow && s.other.loading

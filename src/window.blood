@@ -273,6 +273,11 @@ priv fn heading(s: State, mut v: ui.View<Msg>, key: str, w: ui.Sizing, right: bo
 }
 
 /// The name being typed. Tab saves it, as in Finder. A click elsewhere takes the keyboard from it only for a moment.
+/// The name being typed stays in the window while its line is scrolled away, without a height, so that its caret and
+/// selection last and typing still reaches it.
+priv fn name_away(s: State, first: u64, end: u64) -> bool { s.renaming && is_edited(s, s.edit_row) && (s.edit_row < first || s.edit_row >= end) }
+priv fn unseen(mut v: ui.View<Msg>) -> ui.Box { ui.Box { h: .Fixed(0.0), style: v.style(ui.Style { clip_children: true }) } }
+
 priv fn name_box(s: State, mut v: ui.View<Msg>) {
     v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c))
     v.on_input() { move e =>
@@ -366,14 +371,9 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
         }
         .Leave => if s.dropping { .Send(.Outside) } else if s.hover == UNKNOWN { .Pass } else { .Send(.Hover(UNKNOWN)) }
         .Wheel { dy, .. } => .Send(.Wheel(dy))
-        .Blur => if s.edit_away { .Send(.NameLeft) } else { .Pass }
         .Focus => if s.in_search { .Send(.InSearch(false)) } else { .Pass }
-        .Text { text } => if s.edit_away { .Send(.NameText(text.clone())) } else if s.renaming { .Pass } else { .Send(.Type { text: text.clone(), at: e.time_ns }) }
+        .Text { text } => if s.renaming { .Pass } else { .Send(.Type { text: text.clone(), at: e.time_ns }) }
         .Key { key, repeat } => {
-            // Any other key that would change or move about in the name shows it first.
-            if s.edit_away && key is .Space { return .Send(.NameText(" ")) }
-            if s.edit_away && (key is .Backspace || key is .Delete || key is .Left || key is .Right || key is .Home || key is .End || (m.cmd && (key is .Char('v') || key is .Char('a')))) { return .Send(.NameLeft) }
-            if s.edit_away && key is .Tab && !m.cmd && !m.ctrl && !m.opt { return .Send(.CommitEdit) }
             if s.renaming { return .Pass }
             if split(s) && !m.cmd && !m.ctrl && !m.opt && !m.shift && !s.peek {
                 if key is .Tab { return if repeat { .Take } else { .Send(.SwitchPane) } }
@@ -531,6 +531,7 @@ priv fn rows(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32, col
     let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * ROW - top, sticky: .None, count: n }
     v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
         for r in first..end { file_row(s, mut v, r, width, cols, looks.view_of(), date, name_st, name_on, date_on, glow) }
+        if name_away(s, first, end) { v.row_ix(s.edit_row, unseen(mut v)) { mut v => v.row("cell", ui.Box {}) { mut v => name_box(s, mut v) } } }
     }
 }
 

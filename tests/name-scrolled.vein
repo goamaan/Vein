@@ -90,7 +90,7 @@ type st
 key Enter
 settle
 expect file zagainst.txt 11
-# Backspace shows it first, so nothing is deleted unseen.
+# Backspace deletes one letter and shows the name.
 key Home
 key F2
 settle
@@ -100,7 +100,6 @@ settle
 key Back
 settle
 expect shows f13.txt
-key Back
 key Enter
 settle
 expect file twelv.txt 12
@@ -179,3 +178,21 @@ expect name shown
 key Enter
 settle
 expect file ninety.txt 11
+# A click in the name moves the caret, and typing after scrolling away goes in there.
+key 1 co
+settle
+key Home
+settle
+key F2
+settle
+down 259 105
+up 259 105
+settle
+wheel 600 400 5000
+settle
+type a
+settle
+expect name shown
+key Enter
+settle
+expect file af17.txt 17

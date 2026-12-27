@@ -88,6 +88,9 @@ priv fn grid(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32) {
                 }
             }
         }
+        if name_away(s, first * across, end * across) {
+            v.row_ix(EDIT_LINE, unseen(mut v)) { mut v => v.col_ix(s.edit_row, ui.Box {}) { mut v => v.col("cell", ui.Box {}) { mut v => name_box(s, mut v) } } }
+        }
     }
 }
 

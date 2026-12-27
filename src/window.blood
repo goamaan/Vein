@@ -538,8 +538,7 @@ priv fn on_glow(color: u32, glow: f32) -> ui.Color { if glow > 0.0 { ui.Color.mi
 
 priv fn rows(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32, cols: Columns) {
     let n = s.rows.len()
-    let first = std.num.min((top / ROW).to_u64(), n)
-    let end = std.num.min(first + (page / ROW).to_u64() + 2, n)
+    let (first, end) = drawn_lines("List", top, page, n)
     let base = ui.Style { bg: .Some(rgb(PICKED)) }
     let glow = arrival(s, mut v)
     // Neighbouring selected rows join into one block, rounded only at its ends.

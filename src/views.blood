@@ -48,8 +48,7 @@ priv fn grid(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32) {
     let across = lanes("Grid", width)
     let n = s.rows.len()
     let count = lines(n, across)
-    let first = std.num.min((top / CELL_H).to_u64(), count)
-    let end = std.num.min(first + (page / CELL_H).to_u64() + 2, count)
+    let (first, end) = drawn_lines("Grid", top, page, count)
     let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * CELL_H - top, sticky: .None, count }
     let plain = v.style(ui.Style { radius: 9.0 })
     let warm = v.style(ui.Style { radius: 9.0, bg: .Some(rgb(HOVER)) })

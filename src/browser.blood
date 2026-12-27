@@ -175,7 +175,7 @@ priv struct State {
     search: ui.TextField = ui.TextField {}
     /// Set until the name field has the keyboard.
     edit_focus: bool = false
-    // The list has the keyboard for a name that is out of view.
+    /// The list has the keyboard for a name whose line is out of view.
     edit_held: bool = false
     /// Whether Search had the keyboard last, rather than the list.
     in_search: bool = false
@@ -537,6 +537,17 @@ priv fn top_showing(s: State, row: u64, wide: f32, page: f32) -> f32 {
 priv fn name_hidden(s: State) -> bool {
     let y = (s.edit_row / lanes(s.view, s.wide)).to_f32() * line_h(s.view) + (if s.view == "Grid" { 86.0 } else { 3.0 })
     (y < s.top || y + 22.0 > s.top + s.page) && std.num.clamp(top_showing(s, s.edit_row, s.wide, s.page), 0.0, limit(s)) != s.top
+}
+/// The first and the last line, not counting that one, which are in view at least in part.
+priv fn drawn_lines(view: str, top: f32, page: f32, count: u64) -> (u64, u64) {
+    let first = std.num.min((top / line_h(view)).to_u64(), count)
+    (first, std.num.min(first + (page / line_h(view)).to_u64() + 2, count))
+}
+/// Whether not even a part of its line is drawn. Its box has no height then, and can't have the keyboard.
+priv fn name_gone(s: State) -> bool {
+    let (first, end) = drawn_lines(s.view, s.top, s.page, s.rows.len())
+    let line = s.edit_row / lanes(s.view, s.wide)
+    line < first || line >= end
 }
 priv fn limit(s: State) -> f32 { std.num.max(tall(s, s.wide) - s.page, 0.0) }
 priv fn scroll(mut s: State, top: f32) { measure(mut s); if top == top { s.top = std.num.clamp(top, 0.0, limit(s)) } }

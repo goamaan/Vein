@@ -253,8 +253,20 @@ priv fn acted(mut s: State) -> bool {
     then is .Ok(n) && n == s.hands
 }
 
+/// Whether something may not be what was double-clicked any more. A file is looked for again by name and identity, so it can
+/// be opened after the same folder has been read again. An item inside a branch of Veins is only a path, which may lead elsewhere.
+priv fn unsettles(s: State, reply: Reply) -> bool {
+    match reply {
+        .Listed { path, ok, other, .. } => !other && (!ok || path != s.path || s.open_name.starts_with("/"))
+        .Acted { .. } | .Tangled { .. } => true
+        _ => false
+    }
+}
+
 priv fn hear(mut s: State, move reply: Reply) {
     s.ask_list = .None
+    // A slower second click that is still held down opens nothing then.
+    if s.opens && unsettles(s, reply) { s.opens = false }
     match move reply {
         .AccessReady { serial, result } => {
             if s.permissions.waiting && serial == s.permissions.serial {

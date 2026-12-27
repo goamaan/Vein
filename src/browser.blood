@@ -737,7 +737,8 @@ priv fn tap(mut s: State, x: f32, y: f32, at: u64) -> bool {
     let quick = recent && at - s.held_at <= 400_000_000
     // Two clicks are done with, so a slower third one is the first of the next two. Whatever they opened, a folder too, can be
     // double-clicked right after. Until it has opened, more clicks change nothing.
-    let more = s.taps < 2 || quick || s.next is .Some(.Open)
+    // One that was on no file, or in a folder that has since been left, isn't the first of two either.
+    let more = (s.taps < 2 && !s.held_name.is_empty()) || quick || s.next is .Some(.Open)
     s.taps = if recent && more && beside(s, x, y) { s.taps + 1 } else { 1 }
     s.tap_x = x
     s.tap_y = y
@@ -1111,7 +1112,7 @@ priv fn arrive(mut s: State, path: str, move items: Vec<Entry>, stamp: i64) {
     s.stamp = stamp
     s.loading = false
     // The button was pressed over another folder.
-    if !same { s.held = false; s.held_name = ""; s.opens = false; s.band = false; s.narrow = false }
+    if !same { s.held = false; s.held_name = ""; s.band = false; s.narrow = false }
     let names = std.mem.replace(mut s.want, [])
     choose_names(mut s, names)
     if s.keep_top { scroll(mut s, s.want_top) }
@@ -1528,7 +1529,7 @@ priv fn privacy_job(home: str, path: str, why: Unread) -> Job {
 
 /// What comes by itself or many times a second, and leaves a menu open.
 priv fn keeps_menu(msg: Msg) -> bool {
-    msg is .Cancel || msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_) || msg is .InSearch(_)
+    msg is .Cancel || msg is .Apart(_) || msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_) || msg is .InSearch(_)
 }
 
 priv fn change(mut s: State, move msg: Msg) {
@@ -1666,10 +1667,10 @@ priv fn change(mut s: State, move msg: Msg) {
             let twice = s.taps == 2 && !menu && !toggle && !range && !s.held_name.is_empty() && !s.held_name.starts_with("/")
             if menu { s.taps = 0 }
             let row = if twice && quick { pressed_row(s) } else { under }
-            // Until it is let go or dragged, a slower second click is a click like any other, on what is there now.
-            if twice { s.opens = !quick; s.open_name = s.held_name.clone(); s.open_id = s.held_id.clone() }
-            s.held_name = ""
+            let first = std.mem.replace(mut s.held_name, "")
             if s.menu { s.menu = false; if !menu { return } }
+            // Until it is let go or dragged, a slower second click is a click like any other, on what is there now.
+            if twice { s.opens = !quick; s.open_name = move first; s.open_id = s.held_id.clone() }
             // Clicking away from a name being edited keeps the new name.
             if s.renaming { commit_edit(mut s) }
             // Opening a menu over the current selection during a visit

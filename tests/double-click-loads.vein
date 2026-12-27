@@ -57,3 +57,80 @@ up 600 128
 settle
 expect path Archive
 expect opened Notes.txt
+# One click on the old list while a folder is opening isn't the first of the two that follow in the new one.
+frames 200
+key Up c
+settle
+double-click-time 2000
+stall Archive
+key Home
+key Enter
+frames 6
+down 600 128
+up 600 128
+frames 20
+release Archive
+frames 30
+expect path Archive
+down 600 128
+up 600 128
+frames 10
+down 600 128
+up 600 128
+settle
+expect opened Notes.txt Notes.txt
+double-click-time 500
+# Nor is a file opened when a change to files is finished meanwhile. It may have been that one.
+frames 200
+key End
+key d c
+stall-work
+settle
+key End
+key d c
+frames 6
+down 600 128
+up 600 128
+frames 25
+down 600 128
+release-work
+frames 10
+up 600 128
+settle
+expect opened Notes.txt Notes.txt
+expect path Archive
+# In Veins, reading the same folder again is enough, as what is inside a branch can't be told apart from what took its place.
+key Up c
+settle
+key 4 co
+settle
+frames 60
+stall .
+key r c
+frames 6
+down 814 567
+up 814 567
+frames 25
+down 814 567
+release .
+frames 10
+up 814 567
+settle
+expect path .
+expect opened Notes.txt Notes.txt
+# So it is when the folder can't be read any more, and that stays on screen.
+stall .
+key r c
+frames 6
+down 814 567
+up 814 567
+frames 25
+down 814 567
+refuse .
+release .
+frames 10
+up 814 567
+settle
+expect refused
+expect path .
+expect opened Notes.txt Notes.txt

@@ -399,9 +399,9 @@ priv fn keep_editing(mut s: State) {
     if row == UNKNOWN { s.renaming = false; s.refocus = true; return }
     s.cursor = row
     if row == s.edit_row { return }
-    // It is drawn in another row now, so it needs the keyboard again.
+    // Its box goes with it and keeps the keyboard, unless it was gone until now.
+    if s.edit_row == UNKNOWN { s.edit_focus = true }
     s.edit_row = row
-    s.edit_focus = true
     show_row(mut s, row)
 }
 

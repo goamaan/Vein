@@ -6,10 +6,8 @@ priv fn search_id() -> ui.Id { browser_id().child("tools").child("search").child
 priv fn ask_id() -> ui.Id { ui.key("vein").child("finder").child("frame").child("card").child("top").child("ask") }
 priv fn many_id(s: State) -> ui.Id { ui.key("vein").child("many").child("frame").child("card").child(if s.many_number { "to" } else { "find" }).child("field") }
 priv fn rename_id(s: State) -> ui.Id {
-    let row = for r in 0..s.rows.len() { if is_edited(s, r) { break r } } else { s.cursor }
-    let rows = list_id().child("rows")
-    if s.view == "Grid" { return rows.index(EDIT_LINE).index(row).child("cell").child("edit") }
-    rows.index(row).child("cell").child("edit")
+    let line = list_id().child("rows").index(EDIT_LINE)
+    (if s.view == "Grid" { line.index(EDIT_LINE) } else { line }).child("cell").child("edit")
 }
 
 priv fn place_row(s: State, mut v: ui.View<Msg>, i: u64, p: Place, last: bool) {
@@ -296,7 +294,7 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
     let new = on && s.fresh.len() > 0 && s.fresh.contains(e.name)
     let warm: f32 = if new { glow } else { 0.0 }
     let look = if new { looks[7] } else if on { looks[2 + (if above { 1 } else { 0 }) + (if below { 2 } else { 0 })] } else if s.hover == r { looks[if s.dropping && e.folder { 6 } else { 1 }] } else { looks[0] }
-    v.row_ix(r, ui.Box { h: .Fixed(ROW), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+    v.row_ix(if is_edited(s, r) { EDIT_LINE } else { r }, ui.Box { h: .Fixed(ROW), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
         v.row("cell", ui.Box { h: .Fixed(ROW), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
             v.system_symbol("icon", icon_of(e.kind), 20.0, 14.0, 1, .Color { color: on_glow(if dim { FILE_CUT } else if e.folder { RED } else if on { 0xd9cccd } else { FILE }, warm) })
             let second = if warm > 0.0 { v.style(ui.Style { font: ui.Font.sized(DETAIL, ui.FACE_REGULAR), color: .Some(on_glow(0xdcc6c9, warm)) }) } else if on { date_on } else { date }
@@ -531,7 +529,7 @@ priv fn rows(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32, col
     let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * ROW - top, sticky: .None, count: n }
     v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
         for r in first..end { file_row(s, mut v, r, width, cols, looks.view_of(), date, name_st, name_on, date_on, glow) }
-        if name_away(s, first, end) { v.row_ix(s.edit_row, unseen(mut v)) { mut v => v.row("cell", ui.Box {}) { mut v => name_box(s, mut v) } } }
+        if name_away(s, first, end) { v.row_ix(EDIT_LINE, unseen(mut v)) { mut v => v.row("cell", ui.Box {}) { mut v => name_box(s, mut v) } } }
     }
 }
 

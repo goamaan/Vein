@@ -1,0 +1,59 @@
+# A folder that opens while the second click is held down takes what was clicked away. Letting go opens nothing then, and least of all the last file that was double-clicked.
+dir Archive
+dir Archive/Old
+file Archive/Old/deep.txt ddddddddddddddddddddddddddddd
+file Archive/Plan.txt pppppppppppppppppppppppppppppppp
+file Archive/Notes.txt nnnnnnnnnnnnnnnnnnnnnnnnnnn
+file alpha.txt aaaaaaaaaaaaaaaaaa
+file beta.txt bbbbbbbbbbb
+settle
+key Home
+key Enter
+settle
+expect path Archive
+down 600 128
+up 600 128
+frames 6
+down 600 128
+up 600 128
+settle
+expect opened Notes.txt
+key Up c
+settle
+expect path .
+key 4 co
+settle
+frames 60
+stall Archive
+key Home
+key Enter
+frames 6
+down 814 567
+up 814 567
+frames 25
+down 814 567
+release Archive
+frames 10
+up 814 567
+settle
+expect path Archive
+expect opened Notes.txt
+# The same in the list.
+key 1 co
+settle
+key Up c
+settle
+stall Archive
+key Home
+key Enter
+frames 6
+down 600 128
+up 600 128
+frames 25
+down 600 128
+release Archive
+frames 10
+up 600 128
+settle
+expect path Archive
+expect opened Notes.txt

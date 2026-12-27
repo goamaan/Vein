@@ -267,6 +267,7 @@ priv struct State {
     /// Set while a slower second click is held down. It opens its file when let go, so it can still become a drag.
     opens: bool = false
     /// The file a double-click opens. After a refresh it may not be the one under the pointer, which is what a drag takes.
+    /// Inside a branch of Veins this is the whole path, and the folder to go to.
     open_name: str = ""
     open_id: str = ""
     /// A click on one of several selected items narrows the selection only if it wasn't a drag.
@@ -1110,7 +1111,7 @@ priv fn arrive(mut s: State, path: str, move items: Vec<Entry>, stamp: i64) {
     s.stamp = stamp
     s.loading = false
     // The button was pressed over another folder.
-    if !same { s.held = false; s.held_name = ""; s.band = false; s.narrow = false }
+    if !same { s.held = false; s.held_name = ""; s.opens = false; s.band = false; s.narrow = false }
     let names = std.mem.replace(mut s.want, [])
     choose_names(mut s, names)
     if s.keep_top { scroll(mut s, s.want_top) }
@@ -1716,7 +1717,7 @@ priv fn change(mut s: State, move msg: Msg) {
             s.narrow = false
             if std.mem.replace(mut s.opens, false) {
                 let row = row_for(s, s.open_name, s.open_id)
-                if s.held_name.starts_with("/") { change(mut s, .Go(s.held_id.clone())) } else if row != UNKNOWN { open_row(mut s, row) }
+                if s.open_name.starts_with("/") { change(mut s, .Go(s.open_id.clone())) } else if row != UNKNOWN { open_row(mut s, row) }
             }
         }
         // The button was taken away rather than let go, or let go somewhere else.
@@ -1737,7 +1738,7 @@ priv fn change(mut s: State, move msg: Msg) {
             // A folder deeper down opens straight away.
             s.held_id = if folder { path.clone() } else { folder_of(path) }
             if twice && quick { change(mut s, .Go(s.held_id.clone())); return }
-            s.opens = twice
+            if twice { s.opens = true; s.open_name = path.clone(); s.open_id = s.held_id.clone() }
             s.held_name = path.clone()
             if s.renaming { commit_edit(mut s) }
             by_hand(mut s)

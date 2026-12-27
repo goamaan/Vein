@@ -13,8 +13,9 @@ app:
 	cp Info.plist dist/Vein.app/Contents/
 	blood build $(RELEASE_FLAGS) -o dist/Vein-bin
 	install -m 755 dist/Vein-bin dist/Vein.app/Contents/MacOS/Vein
-	codesign --force --sign "$(SIGN)" dist/Vein.app
+	codesign --force --pagesize 16384 --digest-algorithm=sha256 --sign "$(SIGN)" dist/Vein.app
 	codesign --verify --strict dist/Vein.app
+	bash scripts/check-signed-app.sh dist/Vein.app
 
 check: ci-language e2e budgets host-check
 

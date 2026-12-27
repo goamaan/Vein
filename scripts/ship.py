@@ -96,7 +96,7 @@ class GitHub:
         # Use the verifier and Info.plist from the exact reviewed tree.
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["git", "archive", "-o", f"{tmp}/source.tar", commit,
-                            "Info.plist", "scripts"], check=True)
+                            "Info.plist", "scripts", "tests/budgets.conf"], check=True)
             run("tar", "-xf", "source.tar", cwd=tmp)
             subprocess.run(["bash", "scripts/verify-download.sh", str(path), sha], cwd=tmp, check=True)
 

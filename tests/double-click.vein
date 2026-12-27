@@ -204,3 +204,15 @@ down 1106 380
 up 1106 380
 settle
 expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt f15.txt
+# Not even when the three are next to each other, at the edge of the scroll bar.
+frames 30
+down 1105 112
+up 1105 112
+frames 3
+down 1109 115
+up 1109 115
+frames 3
+down 1106 115
+up 1106 115
+settle
+expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt f15.txt

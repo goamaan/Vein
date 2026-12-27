@@ -393,9 +393,13 @@ priv fn hear(mut s: State, move reply: Reply) {
         .Acted { out } => {
             invalidate_duplicates(mut s)
             s.pending_duplicate = .None
+            if s.saving == 1 {
+                if !s.given_path.is_empty() && !out.problem && out.select.len() > 0 { take_name(mut s, out.select[0]) }
+                s.given_path = ""
+            }
             let alone = acted(mut s)
             // Stay open to show what went wrong.
-            if out.problem { s.closing = false; s.next = .None }
+            if out.problem { s.closing = false; if !(s.next is .Some(.Open)) { s.next = .None } }
             else if s.next.is_some() && out.select.len() > 0 { s.next_path = out.select[0].clone() }
             refresh_other(mut s)
             s.undo = out.undo.clone()
@@ -691,7 +695,11 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     // The list on screen never shows more than its end, so what is done here starts from there too.
     keep_fitted(mut s)
     // What waits for a name to be saved ends with whatever is done next. Moving the pointer isn't doing anything, and ⌘K's timer runs on by itself.
-    if msg is .Press { .. } || !(quiet || msg is .Outside || msg is .AskReady(_) || keeps_menu(msg)) { s.next = .None }
+    // A third quick click is still the same double-click.
+    let done = !(quiet || msg is .Press { .. } || msg is .Outside || msg is .AskReady(_) || keeps_menu(msg))
+    if done || (msg is .Press { clicks, .. } && clicks < 3) { s.next = .None }
+    // Nor is a click after that the second of two.
+    if done { s.held_at = 0 }
     match move msg {
         .Start => {
             clock(mut s)

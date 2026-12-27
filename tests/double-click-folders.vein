@@ -1,0 +1,44 @@
+# A double-click on a folder opens that folder, also when saving a name has moved it. A third quick click opens nothing in it.
+dir aa
+dir bb
+dir bb/deep
+file bb/one.txt 1
+dir cc
+file cc/two.txt 2
+file note.txt n
+settle
+key Home
+key F2
+settle
+type zz
+down 600 128
+up 600 128
+frames 6
+expect selected bb
+down 600 128
+up 600 128
+frames 6
+down 600 128
+up 600 128
+settle
+expect path bb
+expect selected one.txt
+expect opened
+key Up c
+settle
+# The folder being named opens under its new name.
+key Home
+key F2
+settle
+type yy
+stall-work
+down 234 100
+up 234 100
+frames 3
+down 234 100
+up 234 100
+frames 6
+expect path .
+release-work
+settle
+expect path yy

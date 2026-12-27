@@ -1,0 +1,27 @@
+# A search right after a rename goes by the new name and the kind it makes, also while the folder is still being read again.
+file alpha.pdf 1
+file bravo.pdf 2
+file apple.txt 3
+settle
+key Home
+key F2
+settle
+key a c
+type zulu.txt
+stall .
+key Enter
+frames 10
+expect file zulu.txt 1
+key f c
+type kind:pdf
+frames 4
+expect rows 1
+key Enter
+frames 6
+expect opened bravo.pdf
+key f c
+type a
+frames 4
+expect rows 2
+release .
+settle

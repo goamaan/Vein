@@ -1722,3 +1722,190 @@ test "what was clicked in Details while typing a search result's name opens for 
         } }
     }
 }
+
+priv fn press_first(clicks: u32) -> Msg { .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 0, clicks, toggle: false, range: false, menu: false } }
+
+test "a double-click on a search result being named opens it once the search finds it again, and never by its old name" {
+    provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
+        // Between which steps the second click comes.
+        for late in 0..4u64 {
+            let on = new_lines()
+            defer release_lines(move on)
+            let s = sample(1)
+            let items = s.items.clone()
+            let opened: Vec<str> = []
+            change(mut s, .Query("report"))
+            hear(mut s, .Found { gen: s.seek, items: [found("Archive/report.txt")] })
+            hear(mut s, .Sought { gen: s.seek })
+            pick(mut s, 0, false, false)
+            change(mut s, .Rename)
+            s.edit.set("report2.txt")
+            let _ = run_update(mut s, press_first(1), on)
+            for step in 0..4u64 {
+                if step == late { let _ = run_update(mut s, press_first(2), on) }
+                if step == 0 { hear(mut s, .Acted { out: Outcome { did: true, select: ["/demo/Work/Archive/report2.txt"] } }) }
+                if step == 1 { answer_with(mut s, "/demo/Work", items, .None) }
+                if step == 2 {
+                    let file = found("Archive/report2.txt")
+                    file.identity = "1:Archive/report.txt"
+                    hear(mut s, .Found { gen: s.seek, items: [found("Archive/report1.txt"), move file] })
+                }
+                if step == 3 { hear(mut s, .Sought { gen: s.seek }) }
+                let _ = run_update(mut s, .Poll, on)
+                while on.help.try_recv() is .Ok(job) { if job is .Launch { paths, .. } { for p in paths { opened.push(p.clone()) } } }
+            }
+            assert "$late ${std.text.join(opened, " ")}" == "$late /demo/Work/Archive/report2.txt"
+            assert s.next.is_none() && s.given_path.is_empty()
+        }
+    }
+}
+
+test "a click is in the name being typed just where its box is drawn" {
+    for view_name in ["List", "Grid"] { for wide in 48..130u64 {
+        let s = sample(300)
+        s.view = view_name.clone()
+        let w = wide.to_f32() * 10.0
+        s.window_w = w
+        s.window_h = 700.0
+        pick(mut s, 7, false, false)
+        change(mut s, .Rename)
+        let scene = drawn(s, w, 700.0)
+        let .Some(list) = scene.rect_of(list_id()) else { assert false; return }
+        let .Some(box) = scene.rect_of(rename_id(s)) else { assert false; return }
+        let (x, y) = (box.x - list.x, box.y - list.y)
+        assert in_name(s, x + 1.0, y + 1.0, list.w) && in_name(s, x + box.w - 1.0, y + box.h - 1.0, list.w)
+        let spots: Vec<(f32, f32)> = [(-1.0, 5.0), (box.w + 1.0, 5.0), (5.0, -1.0), (5.0, box.h + 1.0)]
+        for (dx, dy) in spots { assert !in_name(s, x + dx, y + dy, list.w) }
+    } }
+}
+
+test "a double-click never takes another name of the same file for the one that was clicked" {
+    // Hard links: every file here is the same one. The first is being named when it is clicked.
+    for done in ["saved", "refused", "gone", "other"] {
+        let s = sample(4)
+        s.window_w = 1120.0
+        s.window_h = 720.0
+        for e in mut s.items { e.identity = "7:7" }
+        let was = s.items[s.rows[1]].name.clone()
+        let next = s.items[s.rows[2]].name.clone()
+        pick(mut s, 1, false, false)
+        change(mut s, .Rename)
+        s.edit.set("new.txt")
+        let press = Msg.Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: if done == "other" { 2u64 } else { 1u64 }, clicks: 1, toggle: false, range: false, menu: false }
+        change(mut s, press.clone())
+        assert !s.renaming && s.acting == 1 && s.outbox.len() == 1
+        s.acting = 0
+        s.saving = 0
+        // A search goes by the new name from then on as well.
+        if done == "saved" { take_name(mut s, "/demo/Work/new.txt"); for e in s.items { assert e.search == std.text.lower(e.name) } }
+        s.given_path = ""
+        if done == "gone" { for e in mut s.items { if e.name == was { e.name = "third.txt" } } }
+        s.outbox = []
+        change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks: 2, toggle: false, range: false, menu: false })
+        if done == "gone" { assert s.outbox.is_empty() && s.picks == 0; continue }
+        let .Ok(job) = try s.outbox.pop() else { assert false; return }
+        let name = if done == "saved" { "new.txt" } else if done == "other" { move next } else { move was }
+        assert job is .Launch { paths, .. } && paths.len() == 1 && leaf(paths[0]) == name && s.outbox.is_empty()
+    }
+}
+
+test "a double-click never opens another name of the same file for one that was typed and given up" {
+    // The two are hard links of one file. The first is clicked, and has gone by the second click.
+    let s = sample(3)
+    for e in mut s.items { e.identity = "7:7" }
+    let mine = s.items[s.rows[0]].name.clone()
+    let other = s.items[s.rows[1]].name.clone()
+    pick(mut s, 0, false, false)
+    change(mut s, .Rename)
+    s.edit.set(other)
+    change(mut s, .Escape)
+    assert !s.renaming && s.acting == 0
+    change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 0, clicks: 1, toggle: false, range: false, menu: false })
+    for e in mut s.items { if e.name == mine { e.name = "elsewhere.txt" } }
+    change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: UNKNOWN, clicks: 2, toggle: false, range: false, menu: false })
+    assert s.outbox.is_empty() && s.picks == 0
+}
+
+test "a double-click on a file being named waits for the name, but never behind a long copy" {
+    for copying in [0u64, 1] {
+        let s = sample(3)
+        s.acting = copying
+        pick(mut s, 1, false, false)
+        change(mut s, .Rename)
+        s.edit.set("new.txt")
+        for clicks in [1u32, 2] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 1, clicks, toggle: false, range: false, menu: false }) }
+        let opened = try s.outbox.pop()
+        assert (opened is .Ok(.Launch { .. })) == (copying == 1) && s.next.is_some() == (copying == 0)
+    }
+}
+
+test "a name saved before others is answered after they are asked for, and no file gets the name of another" {
+    for then in ["one more", "several"] {
+        let s = sample(4)
+        pick(mut s, 1, false, false)
+        change(mut s, .Rename)
+        s.edit.set("first.txt")
+        change(mut s, .CommitEdit)
+        assert s.saving == 1 && s.given_path == "/demo/Work/file 0.txt"
+        pick(mut s, 2, false, false)
+        if then == "several" { pick(mut s, 3, false, true) }
+        change(mut s, .Rename)
+        if then == "several" {
+            change(mut s, .ManyFind("file"))
+            change(mut s, .ManyTo("trip"))
+            change(mut s, .ManyGo)
+        } else {
+            s.edit.set("trip 1.txt")
+            change(mut s, .CommitEdit)
+        }
+        assert s.saving == 2
+        hear(mut s, .Acted { out: Outcome { did: true, select: ["/demo/Work/first.txt"] } })
+        hear(mut s, .Acted { out: Outcome { did: true, select: ["/demo/Work/trip 1.txt", "/demo/Work/trip 2.txt"] } })
+        assert s.saving == 0 && s.given_path.is_empty()
+        // Until the folder is read again, the first file keeps the name it had.
+        assert s.items[s.rows[1]].name == "file 0.txt" && s.items[s.rows[1]].identity == "1:2"
+        assert s.items[s.rows[2]].name == (if then == "several" { "file 1.txt" } else { "trip 1.txt" }) && s.items[s.rows[2]].identity == "1:3"
+        s.outbox = []
+        for clicks in [1u32, 2] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 1, clicks, toggle: false, range: false, menu: false }) }
+        assert s.outbox[0] is .Launch { paths, .. } && paths == ["/demo/Work/file 0.txt"]
+    }
+}
+
+test "a double-click needs both clicks, and ⌘ and ⇧ only select" {
+    let s = sample(9)
+    s.window_w = 1120.0
+    s.window_h = 720.0
+    // The second click alone, as after a click on the scroll bar or one that only closed a menu, however long ago another was.
+    for at in [0u64, 500_000_000] {
+        if at > 0 { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 6, clicks: 1, toggle: false, range: false, menu: false }) }
+        change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks: 2, toggle: false, range: false, menu: false, at })
+        assert s.outbox.is_empty() && s.picks == 1 && s.picked[s.rows[3]]
+    }
+    // Nor is one that follows a click inside a branch of Veins, one on the scroll bar, one in another place or a scroll. A finger
+    // resting on the mouse isn't a scroll.
+    for (n, between) in [(1u64, "a branch"), (2, "the bar"), (3, "another place"), (4, "a scroll"), (5, "a finger")] {
+        let at = n * 1_000_000_000
+        s.window_h = if between == "a scroll" || between == "a finger" { 200.0 } else { 720.0 }
+        change(mut s, .Press { x: 100.0, y: 5.0, wx: 5.0, wy: 5.0, row: 6, clicks: 1, toggle: false, range: false, menu: false, at })
+        if between == "a branch" { change(mut s, .TwigPress { path: "/demo/Work/Archive/x", folder: false, keep: false, right: false, x: 100.0, y: 5.0 }) }
+        if between == "the bar" { change(mut s, .Grab(0.0)) }
+        if between == "a scroll" { for _ in 0..3u64 { change(mut s, .Wheel(2.0)) } }
+        if between == "a finger" { for _ in 0..3u64 { change(mut s, .Wheel(-2.0)); change(mut s, .Wheel(2.0)) } }
+        change(mut s, .Press { x: if between == "another place" { 105.0 } else { 100.0 }, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks: 2, toggle: false, range: false, menu: false, at: at + 200_000_000 })
+        let opens = between == "a finger"
+        assert "$between ${s.outbox.len()} ${s.picks} ${s.picked[s.rows[if opens { 6u64 } else { 3u64 }]]}" == "$between ${if opens { 1u64 } else { 0u64 }} 1 true"
+        s.outbox = []
+    }
+    s.window_h = 720.0
+    for (toggle, range) in [(true, false), (false, true)] {
+        pick(mut s, 1, false, false)
+        for clicks in [1u32, 2] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks, toggle, range, menu: false }) }
+        assert s.outbox.is_empty() && s.picks == (if toggle { 1u64 } else { 3u64 }) && s.picked[s.rows[1]]
+    }
+    // Nor is one that only closes the menu of the file under it.
+    for menu in [true, false] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks: if menu { 1u32 } else { 2u32 }, toggle: false, range: false, menu }) }
+    assert s.outbox.is_empty() && !s.menu
+    // Both on one file open it.
+    for clicks in [1u32, 2] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks, toggle: false, range: false, menu: false }) }
+    assert s.outbox.len() == 1
+}

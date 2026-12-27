@@ -18,7 +18,7 @@ The separate Blood driver replaces the native entry point in a disposable build 
 - `button NAME` answers a question about a name that is taken. `hold NAME` presses the same button with the mouse, and `let-go` lets go of it, so a script can do something in between. See `held.vein`.
 - `stall-work` holds queued file changes until `release-work` while folder reads continue. `expect scroll 56` checks the list’s scroll offset in points.
 - Use `stall PATH`, `release PATH`, and `refuse PATH` for slow and inaccessible folders. `expect opening`, `expect refused` (`expect refused again` after a retry), `expect says TEXT` and `expect quit` check what Vein does about them. The examples exercise the assertions. Encode spaces in file assertion paths as %20.
-- In a local replay, `shot NAME` saves a Metal PNG and `dump NAME` saves JSON with node count and row names. The external requests go to helpers.log.
+- In a local replay, `shot NAME` saves a Metal PNG and `dump NAME` saves JSON with node count and row names. The external requests go to helpers.log. `expect opened a.txt b.txt` checks every file opened since the script began, in order. See `double-click.vein`.
 
 ## Parallel CI
 

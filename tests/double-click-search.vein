@@ -1,0 +1,60 @@
+# Saving a name with a click, in Split View and in search results.
+file a.txt 1
+file b.txt 2
+dir Zed
+file Zed/in.txt 3
+settle
+# One click beside a name saves it in Split View, and the file stays selected.
+key \ c
+settle
+down 300 156
+up 300 156
+settle
+expect selected a.txt
+key F2
+settle
+type yard
+down 234 156
+up 234 156
+settle
+expect file yard.txt 1
+expect selected yard.txt
+key \ c
+settle
+# A search result opens once the search finds it under its new name.
+key f c
+type in
+settle
+key Down
+key F2
+settle
+type inner
+stall-work
+down 234 100
+up 234 100
+frames 6
+down 234 100
+up 234 100
+frames 20
+expect opened
+release-work
+settle
+expect file Zed/inner.txt 3
+expect opened inner.txt
+expect selected Zed/inner.txt
+# One click or Return saves its name and leaves it selected too.
+frames 30
+key F2
+settle
+type inmost
+down 234 100
+up 234 100
+settle
+expect selected Zed/inmost.txt
+key F2
+settle
+type indeed
+key Enter
+settle
+expect selected Zed/indeed.txt
+expect opened inner.txt

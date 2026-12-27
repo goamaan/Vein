@@ -96,6 +96,14 @@ priv fn file_kind(name: str, kind: std.sys.FileKind) -> str {
     "File"
 }
 
+/// Gives an item another name, and with it everything that is worked out from the name.
+priv fn renamed(mut e: Entry, move name: str) {
+    e.kind = file_kind(leaf(name), if e.kind == "Link" { .Symlink } else if e.folder || e.kind == "App" { .Dir } else { .File })
+    e.folder = e.kind == "Folder"
+    e.search = std.text.lower(leaf(name))
+    e.name = move name
+}
+
 /// Device and inode. Empty files on USB sticks have no lasting inode, only a huge made-up one.
 priv fn identity(dev: str, inode: u64) -> str { if inode >= 0x8000_0000_0000_0000 { "$dev:empty" } else { "$dev:$inode" } }
 

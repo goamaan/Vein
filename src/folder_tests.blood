@@ -125,3 +125,30 @@ test "interrupted, deleted and incomplete folders leave the next bulk listing in
         assert fresh.len() == 1 && fresh[0].name == "keep" && fresh[0].bytes == 4
     }
 }
+
+priv fn drawn_as(e: Entry) -> str { "${e.name}|${e.search}|${e.kind}|${e.folder}|${e.bytes == UNKNOWN}|${e.identity}" }
+
+test "a file given another name in the list is just what reading the folder again makes of it" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-renamed")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let names = ["a.pdf", "B.TXT", "c", "d.png", "e.csv", ".f.md", "g.app", "旅行.Zip"]
+        std.sys.Fs.create_dir("$root/away")?
+        let n = 0u64
+        for what in ["file", "folder", "link"] { for was in names { for now in names {
+            n += 1
+            let dir = "$root/$n"
+            std.sys.Fs.create_dir(dir)?
+            let path = "$dir/$was"
+            if what == "file" { std.sys.write_text(path, "x")? } else if what == "folder" { std.sys.Fs.create_dir(path)? } else { std.sys.Fs.symlink("$root/away", path)? }
+            let before = scan_fast(dir, true)?
+            assert before.len() == 1
+            renamed(mut before[0], now.clone())
+            std.sys.Fs.rename(path, "$dir/$now")?
+            let after = scan_fast(dir, true)?
+            assert after.len() == 1
+            assert drawn_as(before[0]) == drawn_as(after[0])
+        } } }
+    }
+}

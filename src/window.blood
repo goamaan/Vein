@@ -318,6 +318,20 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
     }
 }
 
+/// Whether a point in the list, on the line of the name being typed, is in its box.
+priv fn in_name(s: State, x: f32, y: f32, w: f32) -> bool {
+    let at = y + s.top
+    if s.view == "Grid" {
+        let left = EDGE + (s.edit_row % lanes("Grid", w)).to_f32() * cell_w(w) + 12.0
+        let down = at - (at / CELL_H).floor() * CELL_H
+        return x >= left && x < left + cell_w(w) - 24.0 && down >= 86.0 && down < 108.0
+    }
+    let cols = columns(w)
+    let right = w - 16.0 - (if cols.date { DATE_W + 8.0 } else { 0.0 }) - (if cols.size { SIZE_W + 8.0 } else { 0.0 }) - (if cols.kind { KIND_W + 16.0 } else { 0.0 })
+    let down = at - (at / ROW).floor() * ROW
+    x >= 44.0 && x < right && down >= 3.0 && down < 25.0
+}
+
 priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
     let h = e.rect.h
     let w = e.rect.w
@@ -336,10 +350,11 @@ priv fn list_input(s: State, move e: ui.InputEvent) -> ui.Reply<Msg> {
                 }
             }
             let row = row_at(s, e.x, e.y, w, h)
-            if is_edited(s, row) && !menu { return .Pass }
-            // The scroll bar handles its own drags.
-            if e.x > w - 12.0 && tall(s, w) > h { return .Pass }
-            .Send(.Press { x: e.x, y: e.y, wx: e.rect.x + e.x, wy: e.rect.y + e.y, row, clicks, toggle: m.cmd, range: m.shift, menu })
+            // The name being typed takes its own clicks. One beside it saves the name.
+            if !menu && is_edited(s, row) && in_name(s, e.x, e.y, w) { return .Pass }
+            // The scroll bar handles its own drags. A click on it right after one on a file is not the first of two on the next.
+            if e.x > w - 12.0 && tall(s, w) > h { return if e.time_ns - s.held_at <= 400_000_000 { .Send(.Grab(0.0)) } else { .Pass } }
+            .Send(.Press { x: e.x, y: e.y, wx: e.rect.x + e.x, wy: e.rect.y + e.y, row, clicks, toggle: m.cmd, range: m.shift, menu, at: e.time_ns })
         }
         .Up { .. } => .Send(.Release)
         .Cancel => .Send(.Release)

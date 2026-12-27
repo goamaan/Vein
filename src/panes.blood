@@ -198,6 +198,7 @@ priv fn switch_pane(mut s: State) -> bool {
     s.stale = s.unread is .None && std.text.lower(s.query.trim()).len() > 1
     s.hover = UNKNOWN
     s.held = false
+    s.held_name = ""
     s.narrow = false
     s.typed = ""
     s.fresh = Set.new()

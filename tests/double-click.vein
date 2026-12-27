@@ -231,3 +231,19 @@ down 841 380
 up 841 380
 settle
 expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt f15.txt
+# Nor when the scroll bar itself was clicked in between, right beside the first click.
+key i c
+settle
+frames 30
+down 840 112
+up 840 112
+frames 2
+down 844 115
+up 844 115
+frames 2
+key i c
+frames 3
+down 841 115
+up 841 115
+settle
+expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt f15.txt

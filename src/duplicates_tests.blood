@@ -18,6 +18,7 @@ test "duplicate finder verifies bytes between matching samples and skips links" 
         defer std.sync.Channel.release(move jobs)
         let matches = duplicate_files(dir, dir, false, jobs, replies, 1)
         assert matches.paths.len() == 2 && matches.paths.contains("$dir/one") && matches.paths.contains("$dir/deep/two")
+        assert matches.groups[0].group == 1 && matches.groups[1].group == 1
         assert matches.groups[0].label == matches.groups[1].label
         jobs.close()
         assert duplicate_files(dir, dir, false, jobs, replies, 1).paths.is_empty()
@@ -129,7 +130,7 @@ test "duplicate scans require a readable folder and cannot restore an invalidate
 }
 
 priv fn example_copy(path: str) -> DuplicateRow {
-    DuplicateRow { label: "Set 1 · 9 B", file: Candidate { path: path.clone(), id: "1:2", length: 9, modified: 10 } }
+    DuplicateRow { group: 1, label: "Set 1 · 9 B", file: Candidate { path: path.clone(), id: "1:2", length: 9, modified: 10 } }
 }
 
 test "duplicate selection requires a fresh matching entry in this folder or another" {
@@ -202,4 +203,17 @@ test "changing hidden file visibility drops the saved duplicate scan" {
     assert !s.hidden && s.previous_scan.paths.is_empty()
     change(mut s, .ShowDuplicates)
     assert !s.finder && !s.toast_bad
+}
+
+test "duplicate sets of equal length stay distinct even when their labels coincide" {
+    let s = sample(1)
+    start_duplicates(mut s)
+    let results = Indexed {}
+    for i in 0..4u64 {
+        add_duplicate(mut results, example_copy("/demo/Work/file-$i").file, 1 + i / 2)
+        results.groups[i].label = "Same label"
+    }
+    hear(mut s, .Indexed { serial: s.indexed.serial, paths: move results.paths, groups: move results.groups, note: "" })
+    let text = words(drawn(s, 700.0, 600.0))
+    assert text.contains("Copy 1 of 2") && text.contains("Copy 2 of 2") && !text.contains("of 4")
 }

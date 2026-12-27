@@ -13,11 +13,11 @@ priv struct Candidate {
 
 /// A label is for display only. Selection always uses the file verified
 /// during comparison, including when the last scan is reopened.
-priv struct DuplicateRow { label: str, file: Candidate }
+priv struct DuplicateRow { group: u64, label: str, file: Candidate }
 
 priv fn add_duplicate(mut result: Indexed, item: Candidate, group: u64) {
     result.paths.push(item.path.clone())
-    result.groups.push(DuplicateRow { label: "Set $group · ${size_text(item.length)}", file: item.clone() })
+    result.groups.push(DuplicateRow { group, label: "Set $group · ${size_text(item.length)}", file: item.clone() })
 }
 
 priv fn unchanged(fd: std.os.Fd, item: Candidate) -> bool needs { std.sys.Fs } {
@@ -226,6 +226,10 @@ priv fn reveal_duplicate(mut s: State, move file: Candidate) {
     reveal(mut s, path, .Some(move file))
 }
 
+priv fn matches_copy(e: Entry, file: Candidate) -> bool {
+    !e.folder && e.kind != "Link" && e.identity == file.id && e.bytes == file.length && e.modified == file.modified
+}
+
 /// Never pass a bare filename to the selection code until the fresh
 /// directory entry matches the scan. Missing or unreadable also fails closed.
 priv fn check_duplicate(mut s: State, path: str, items: Vec<Entry>, ok: bool) -> bool {
@@ -234,8 +238,7 @@ priv fn check_duplicate(mut s: State, path: str, items: Vec<Entry>, ok: bool) ->
     if ok && path == folder_of(file.path) {
         let name = leaf(file.path)
         for e in items {
-            if e.name == name && !e.folder && e.kind != "Link" && e.identity == file.id &&
-                e.bytes == file.length && e.modified == file.modified {
+            if e.name == name && matches_copy(e, file) {
                 s.want = [name.clone()]
                 return true
             }

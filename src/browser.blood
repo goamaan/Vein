@@ -168,6 +168,8 @@ priv struct State {
     edit_path: str = ""
     edit_id: str = ""
     edit_row: u64 = 0
+    /// The path a file still has while a new name for it is being saved. Empty otherwise.
+    given_path: str = ""
     edit: ui.TextField = ui.TextField {}
     /// The search field. What is searched for is `query`.
     search: ui.TextField = ui.TextField {}
@@ -678,11 +680,20 @@ priv fn filter(mut s: State) {
 priv fn pressed_row(s: State) -> u64 {
     if s.held_name.is_empty() { return UNKNOWN }
     for r in 0..s.rows.len() { let e = s.items[s.rows[r]]; if e.name == s.held_name && e.identity == s.held_id { return r } }
-    // The press may have saved a new name for it. Two names can lead to one file, so only that one will do.
-    if s.held_id != s.edit_id || std.path.join(s.path, s.held_name) != s.edit_path { return UNKNOWN }
-    let name = std.path.relative(s.path, std.path.join(folder_of(s.edit_path), s.edit.value))
-    for r in 0..s.rows.len() { let e = s.items[s.rows[r]]; if e.name == name && e.identity == s.held_id { return r } }
     UNKNOWN
+}
+
+/// The file has its new name on disk, so it has it here too. The list is read again right after, and sorts it.
+priv fn take_name(mut s: State, path: str) {
+    let was = std.path.relative(s.path, s.given_path)
+    let now = std.path.relative(s.path, path)
+    if s.held_name == was { s.held_name = now.clone() }
+    let i = for i in 0..s.items.len() { if s.items[i].name == was { break i } } else { return }
+    // The selection knows its files by name.
+    let on = s.picked[i]
+    mark(mut s, i, false)
+    s.items[i].name = move now
+    mark(mut s, i, on)
 }
 
 priv fn picked_names(s: State) -> Vec<str> {
@@ -1250,7 +1261,11 @@ priv fn commit_edit(mut s: State) {
     let path = s.edit_path.clone()
     let id = s.edit_id.clone()
     let name = s.edit.value.clone()
-    if name != leaf(path) { act(mut s, .Rename { path: move path, id: move id, name: move name }); s.saving = s.acting }
+    if name != leaf(path) {
+        s.given_path = path.clone()
+        act(mut s, .Rename { path: move path, id: move id, name: move name })
+        s.saving = s.acting
+    }
 }
 
 /// Tags or Edit Permissions clicked while a name is typed. The name is saved first, and they need the file to have it.
@@ -1573,9 +1588,14 @@ priv fn change(mut s: State, move msg: Msg) {
         .Area { w, h } => { s.wide = w; s.page = h; let top = s.top; scroll(mut s, top) }
         .Press { x, y, wx, wy, row: under, clicks, toggle, range, menu, at } => {
             s.refocus = true
+            // A third quick click adds nothing to a double-click that waits for a name to be saved.
+            if clicks > 2 && s.next is .Some(.Open) { return }
             // The second click is for the file the first one was on, which may be in another place by now. If the first one
-            // was on no file, this is a click like any other.
-            let twice = clicks == 2 && !menu && !toggle && !range && !s.held_name.is_empty() && at - s.held_at <= 400_000_000
+            // was on no file, this is a click like any other. The toolkit counts clicks by the same time and distance, its
+            // INPUT_CLICK_WINDOW_NS and INPUT_CLICK_RADIUS_SQ, but also those that never get here, such as on the scroll bar.
+            let dx = x - s.held_x
+            let dy = y - s.held_y
+            let twice = clicks == 2 && !menu && !toggle && !range && !s.held_name.is_empty() && at - s.held_at <= 400_000_000 && dx * dx + dy * dy <= 16.0
             let row = if twice { pressed_row(s) } else { under }
             s.held_name = ""
             if s.menu { s.menu = false; if !menu { return } }
@@ -1601,8 +1621,8 @@ priv fn change(mut s: State, move msg: Msg) {
             } else if twice {
                 pick(mut s, row, false, false)
                 s.held = false
-                // A name that is just being saved is about to lead nowhere. Behind a long copy it is good for now.
-                if (s.saving == 1 || (s.saving == 0 && s.loading && !visiting(s))) && full(s, s.rows[row]) == s.edit_path && s.edit.value != leaf(s.edit_path) { s.next = .Some(.Open) } else { open_picked(mut s) }
+                // It is about to get a new name. Behind a long copy the one it has is good for now.
+                if s.saving == 1 && !visiting(s) && full(s, s.rows[row]) == s.given_path { s.next = .Some(.Open) } else { open_picked(mut s) }
             }
             else if !toggle && !range && s.picks > 1 && s.picked[s.rows[row]] { s.narrow = true; s.cursor = row }
             else { pick(mut s, row, toggle, range) }

@@ -373,7 +373,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             })
             let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
             if settle {
-                if !scene.wants_frame_now() && !s.loading && !s.polling && !s.seeking && !s.sizing && s.acting == 0 && on.replies.len() == 0 { break }
+                if !scene.wants_frame_now() && !s.loading && !s.polling && !s.seeking && !s.sizing && s.acting == 0 && on.replies.len() == 0 && on.help.len() == 0 { break }
                 assert n + 1 < frames
             }
         }

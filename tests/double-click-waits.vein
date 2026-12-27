@@ -1,0 +1,80 @@
+# What a double-click opens while the list is about to change.
+file a.txt 1
+file b.txt 2
+settle
+# A third click doesn't open another file, even when it is far enough down to be on the next row.
+key Home
+key F2
+settle
+type zebra
+stall-work
+down 234 112
+up 234 112
+frames 3
+down 234 112
+up 234 112
+frames 3
+down 234 115
+up 234 115
+frames 10
+expect opened
+release-work
+settle
+expect file zebra.txt 1
+expect opened zebra.txt
+# A name that was typed and given up holds nothing back.
+frames 30
+key Home
+key F2
+settle
+type cancelled
+key Esc
+settle
+stall .
+key r c
+frames 4
+down 234 100
+up 234 100
+frames 6
+down 234 100
+up 234 100
+frames 6
+expect opened zebra.txt b.txt
+release .
+settle
+expect opened zebra.txt b.txt
+# Nor does one that was saved and undone.
+frames 30
+key Home
+key F2
+settle
+type apple
+key Enter
+settle
+key z c
+settle
+expect file b.txt 2
+stall .
+key r c
+frames 4
+down 234 100
+up 234 100
+frames 6
+down 234 100
+up 234 100
+frames 6
+expect opened zebra.txt b.txt b.txt
+release .
+settle
+# One click beside the name saves it and leaves the file selected under its new name.
+frames 30
+key Home
+key F2
+settle
+type yellow
+down 900 100
+up 900 100
+settle
+expect file yellow.txt 2
+expect selected yellow.txt
+expect opened zebra.txt b.txt b.txt

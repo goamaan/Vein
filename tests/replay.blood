@@ -51,7 +51,8 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, stall_wor
     }
     while on.watch.len() > 0 { let _ = on.watch.try_recv() }
     while on.looks.len() > 0 {
-        if (on.looks.try_recv()) is .Ok(path) { log.push("qlmanage ${leaf(path)}") }
+        let .Ok(.QuickLook(path)) = try on.looks.try_recv() else { assert false; break }
+        log.push("qlmanage ${leaf(path)}")
     }
     while on.help.len() > 0 {
         let .Ok(job) = on.help.try_recv() else { break }

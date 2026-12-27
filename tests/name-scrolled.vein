@@ -85,7 +85,7 @@ settle
 down 600 708
 up 600 708
 settle
-expect shows f12.txt
+expect name hidden
 type st
 key Enter
 settle

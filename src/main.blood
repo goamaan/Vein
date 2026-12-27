@@ -841,8 +841,12 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     if s.refocus && s.renaming && !s.edit_focus {
         let end = s.edit.selection.end()
         s.edit.select(end, end)
-        s.edit_focus = true
+        // Out of view it can't have the keyboard, so the list keeps it for the name until that is typed in or scrolled back.
+        s.edit_held = !overlay_open(s) && is_edited(s, s.edit_row) && name_hidden(s)
+        s.edit_focus = !s.edit_held
+        if s.edit_held { cmds.focus(list_id()) }
     }
+    if s.edit_held && !name_hidden(s) { s.edit_held = false; s.edit_focus = true }
     // A late folder listing can start a rename under an open sheet.
     // Keep the request pending until the overlay gives the keyboard back.
     if resume_rename(s) {

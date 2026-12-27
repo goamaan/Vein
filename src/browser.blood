@@ -173,6 +173,8 @@ priv struct State {
     search: ui.TextField = ui.TextField {}
     /// Set until the name field has the keyboard.
     edit_focus: bool = false
+    // The list has the keyboard for a name that is out of view.
+    edit_held: bool = false
     /// Whether Search had the keyboard last, rather than the list.
     in_search: bool = false
     /// A new folder that should open for naming once it is listed.
@@ -346,7 +348,7 @@ priv struct State {
 priv enum Msg {
     Split, CancelOther, RetryOther, OtherPrivacy, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32 }
     EditPermissions, FocusPermission { serial: u64, waiting: bool }, TogglePermission(u64), ApplyPermissions
-    Preferences, Option { key: str, value: str }, Tags, Tag(str), Duplicates, ShowDuplicates, MapDuplicates(u64), ScanAgain, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Search(ui.FieldChange), Views, NameLeft, NameShown, Sort(str), Rail, Hidden
+    Preferences, Option { key: str, value: str }, Tags, Tag(str), Duplicates, ShowDuplicates, MapDuplicates(u64), ScanAgain, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Search(ui.FieldChange), Views, NameLeft, NameShown, NameText(str), Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, clicks: u32, toggle: bool, range: bool, menu: bool }
     Drag { x: f32, y: f32 }, Release
@@ -1870,9 +1872,12 @@ priv fn change(mut s: State, move msg: Msg) {
             for c in commands(s) { if c.msg is .View(_) { s.menu_rows.push(c.clone()) } }
         }
         // The name box has lost the keyboard to a click on something. Whatever that does comes next, and saves the name if
-        // it should. If it does nothing, typing goes on in the box, which may have been scrolled away.
-        .NameLeft => if s.renaming { s.refocus = true; show_row(mut s, s.edit_row) }
+        // it should. If it does nothing, typing goes on in the box, which may have been scrolled away. The list stays where it
+        // is, or the second click of two would land on another file. Typing shows the name.
+        .NameLeft => if s.renaming { s.refocus = true }
         .NameShown => show_row(mut s, s.edit_row)
+        // Typed while the list has the keyboard for it.
+        .NameText(text) => if s.renaming { show_row(mut s, s.edit_row); let _ = s.edit.commit(text, 0) }
         .TabNew => {
             let path = s.path.clone()
             stash_tab(mut s)

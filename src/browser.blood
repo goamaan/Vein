@@ -266,7 +266,7 @@ priv struct State {
     pace: u64 = 500_000_000
     /// Set while a slower second click is held down. It opens its file when let go, so it can still become a drag.
     opens: bool = false
-    /// Which file that is. After a refresh it may not be the one under the pointer, which is what a drag takes.
+    /// The file a double-click opens. After a refresh it may not be the one under the pointer, which is what a drag takes.
     open_name: str = ""
     open_id: str = ""
     /// A click on one of several selected items narrows the selection only if it wasn't a drag.
@@ -1342,7 +1342,7 @@ priv fn open_next(mut s: State) {
     if visiting(s) { s.next = .None; return }
     if s.acting > 0 || s.loading { return }
     let name = std.path.relative(s.path, s.next_path)
-    let row = if s.next is .Some(.Open) { pressed_row(s) } else { for r in 0..s.rows.len() { let e = s.items[s.rows[r]]; if e.name == name && e.identity == s.edit_id { break r } } else { UNKNOWN } }
+    let row = if s.next is .Some(.Open) { row_for(s, s.open_name, s.open_id) } else { for r in 0..s.rows.len() { let e = s.items[s.rows[r]]; if e.name == name && e.identity == s.edit_id { break r } } else { UNKNOWN } }
     // Search results come back one by one.
     if row == UNKNOWN && s.seeking { return }
     if std.mem.replace(mut s.next, .None) is .Some(msg) && row != UNKNOWN {
@@ -1666,7 +1666,7 @@ priv fn change(mut s: State, move msg: Msg) {
             if menu { s.taps = 0 }
             let row = if twice && quick { pressed_row(s) } else { under }
             // Until it is let go or dragged, a slower second click is a click like any other, on what is there now.
-            if twice && !quick { s.opens = true; s.open_name = s.held_name.clone(); s.open_id = s.held_id.clone() }
+            if twice { s.opens = !quick; s.open_name = s.held_name.clone(); s.open_id = s.held_id.clone() }
             s.held_name = ""
             if s.menu { s.menu = false; if !menu { return } }
             // Clicking away from a name being edited keeps the new name.

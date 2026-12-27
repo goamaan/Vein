@@ -17,6 +17,7 @@ priv struct Pic { image: u32, w: f32, h: f32 }
 priv struct Tile { row: u64, x: f32, y: f32, w: f32, h: f32 }
 
 priv enum Job {
+    QuickLook(str)
     List { path: str, gen: u64, hidden: bool, sort: str, down: bool, other: bool = false }
     Size { gen: u64, dir: str, names: Vec<str> }
     Act { op: Op }

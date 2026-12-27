@@ -248,6 +248,7 @@ test "extra copies cannot bypass the checks with Move Here in another folder or 
 }
 
 test "extra copies preserve the Finder recovery notice on a partial external move" {
+    assert trash_result(1, 1, 1, 0, 0).notice == "Moved 1 item to the Trash. Use Finder to restore 1 item on other disks."
     for skipped in [0u64, 1] {
         let out = trash_result(2, 1, 1, 0, skipped)
         assert out.problem && out.notice.contains("Finder to restore 1 item") && out.notice.contains("Moved 1")

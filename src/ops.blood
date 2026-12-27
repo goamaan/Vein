@@ -327,7 +327,11 @@ priv fn trash_result(total: u64, gone: u64, far: u64, there: u64, skipped: u64) 
         out.notice = if skipped + gone == total { "Moved $gone to the Trash. Left $skipped because a copy changed." }
             else { "Moved $gone of $total to the Trash. The rest changed or couldn’t be moved." }
     } else { out.notice = "Moved ${count_of(gone)} to the Trash" }
-    if far > 0 { out.notice.push(" Use Finder to restore ${count_of(far)} on other disks.") }
+    if far > 0 {
+        if out.problem { out.notice = "Moved $gone of $total to the Trash." }
+        else { out.notice.push(".") }
+        out.notice.push(" Use Finder to restore ${count_of(far)} on other disks.")
+    }
     move out
 }
 

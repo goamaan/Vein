@@ -1,0 +1,95 @@
+# What is inside a branch of Veins is only known by its path, which may lead to something else once the folder has been read again. Two clicks on it count only if nothing was read between them, or while the second is held down.
+dir Archive
+dir Archive/Old
+file Archive/Old/deep.txt ddddddddddddddddddddddddddddd
+file Archive/Plan.txt pppppppppppppppppppppppppppppppp
+file Archive/Notes.txt nnnnnnnnnnnnnnnnnnnnnnnnnnn
+file alpha.txt aaaaaaaaaaaaaaaaaa
+file beta.txt bbbbbbbbbbb
+settle
+key 4 co
+settle
+frames 60
+# While the second is held down.
+frames 200
+stall .
+key r c
+frames 6
+down 814 567
+up 814 567
+frames 25
+down 814 567
+release .
+frames 10
+up 814 567
+settle
+expect path .
+# Between them, slow or quick.
+frames 200
+stall .
+key r c
+frames 6
+down 814 567
+up 814 567
+release .
+frames 25
+down 814 567
+up 814 567
+settle
+expect path .
+frames 200
+stall .
+key r c
+frames 6
+down 814 567
+up 814 567
+release .
+frames 6
+down 814 567
+up 814 567
+settle
+expect path .
+# With nothing read, both speeds go to the folder.
+frames 200
+down 814 567
+up 814 567
+frames 25
+down 814 567
+up 814 567
+settle
+expect path Archive/Old
+key Up c
+settle
+key Up c
+settle
+expect path .
+frames 200
+down 814 567
+up 814 567
+frames 6
+down 814 567
+up 814 567
+settle
+expect path Archive/Old
+key Up c
+settle
+key Up c
+settle
+expect path .
+frames 200
+# The folder can't be read any more, and that stays on screen.
+frames 200
+stall .
+key r c
+frames 6
+down 814 567
+up 814 567
+frames 25
+down 814 567
+refuse .
+release .
+frames 10
+up 814 567
+settle
+expect refused
+expect path .

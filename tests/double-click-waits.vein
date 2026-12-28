@@ -78,3 +78,24 @@ settle
 expect file yellow.txt 2
 expect selected yellow.txt
 expect opened zebra.txt b.txt b.txt
+# A slower third click doesn't take back what is waiting to open.
+settle
+frames 40
+key Home
+key F2
+settle
+type zebrc
+stall-work
+down 234 112
+up 234 112
+frames 3
+down 234 112
+up 234 112
+frames 26
+down 234 112
+up 234 112
+frames 10
+release-work
+settle
+expect file zebrc.txt 2
+expect opened zebra.txt b.txt b.txt zebrc.txt

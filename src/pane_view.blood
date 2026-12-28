@@ -116,7 +116,7 @@ priv fn inactive(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
                 .Down { button, .. } => {
                     if s.other.failed || opening_other(s) { return .Pass }
                     let row = ((e.y + top) / ROW).to_u64()
-                    .Send(.OtherPress { row, toggle: e.mods.cmd, range: e.mods.shift, menu: button is .Right || e.mods.ctrl, x: e.x + e.rect.x, y: e.y + e.rect.y })
+                    .Send(.OtherPress { row, toggle: e.mods.cmd, range: e.mods.shift, menu: button is .Right || e.mods.ctrl, x: e.x + e.rect.x, y: e.y + e.rect.y, at: e.time_ns })
                 }
                 .Move => if s.dropping && !s.other.loading && !s.other.failed && !target { .Send(.Over(s.other.path.clone())) } else { .Pass }
                 .Leave => if target { .Send(.Outside) } else { .Pass }

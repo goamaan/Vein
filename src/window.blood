@@ -276,6 +276,7 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
     let i = s.rows[r]
     let e = s.items[i]
     let on = s.picked[i]
+    let kept = protected_selection(s) && !on
     let dim = s.cut && s.cut_ids.contains(e.identity)
     let above = on && r > 0 && s.picked[s.rows[r - 1]]
     let below = on && r + 1 < s.rows.len() && s.picked[s.rows[r + 1]]
@@ -297,11 +298,12 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
                 let named_as = if dim { v.style(ui.Style { font: ui.Font.sized(BODY, ui.FACE_REGULAR), color: .Some(on_glow(if on { 0xdcc6c9 } else { FAINT }, warm)) }) } else if on { name_on } else { name_st }
                 if e.found {
                     // A result says where it is, or shows the words that matched.
-                    let name = fit(mut v, display_name(title), room * 0.6, font)
+                    let name = fit(mut v, display_name(title), (room - (if kept { 40.0 } else { 0.0 })) * 0.6, font)
                     let named = v.measure_text(name, font) + 2.0
                     v.row("found", ui.Box { h: .Fixed(18.0), align: .Center, gap: 10.0 }) { mut v =>
                         v.text_box("name", name, .Fixed(named), .Fixed(17.0), named_as)
-                        v.text_box("where", fit(mut v, display_name(if e.note.is_empty() { folder_of(e.name) } else { e.note }), std.num.max(room - named - 12.0, 0.0), ui.Font.sized(DETAIL, ui.FACE_REGULAR)), .Fill, .Fixed(16.0), if on { second } else { ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR) })
+                        if kept { v.text("keep", "Keep", ink(mut v, SOFT, DETAIL, ui.FACE_MEDIUM)) }
+                        v.text_box("where", fit(mut v, display_name(if e.note.is_empty() { folder_of(e.name) } else { e.note }), std.num.max(room - named - (if kept { 52.0 } else { 12.0 }), 0.0), ui.Font.sized(DETAIL, ui.FACE_REGULAR)), .Fill, .Fixed(16.0), if on { second } else { ink(mut v, FAINT, DETAIL, ui.FACE_REGULAR) })
                     }
                 } else { v.text_box("name", fit(mut v, display_name(title), room, font), .Fill, .Fixed(17.0), named_as) }
             }
@@ -314,7 +316,7 @@ priv fn file_row(s: State, mut v: ui.View<Msg>, r: u64, width: f32, cols: Column
                 v.text_box("kind", e.kind, .Fixed(KIND_W), .Fixed(16.0), second)
             }
         }
-        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), e.name)
+        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), if kept { "${display_name(e.name)}, Keep" } else { e.name })
     }
 }
 
@@ -454,7 +456,7 @@ priv fn table(s: State, mut v: ui.View<Msg>, width: f32, page: f32) {
     // Both draw only the largest, and say so, since Select All takes the rest too.
     let areas: Vec<Tile> = if s.view == "Sizes" { tiles(s, width, page) } else { [] }
     let branches: Vec<Limb> = if s.view == "Veins" { limbs(s) } else { [] }
-    if s.view != "List" {
+    if s.view != "List" || s.duplicate_map.here {
         v.row("headings", ui.Box { h: .Fixed(HEAD), align: .Center, gap: if s.duplicate_map.here { 6.0 } else { 16.0 }, pad: ui.Insets.xy(if s.duplicate_map.here { EDGE + 1.5 } else { 20.0 }, 0.0) }) { mut v =>
             if s.duplicate_map.here { duplicate_heading(s, mut v, areas, width) }
             else if mapped(s.view) { about_map(s, mut v, areas.len() + branches.len(), width - 40.0) }
@@ -783,8 +785,10 @@ priv fn finder_rows(s: State, mut v: ui.View<Msg>, list: Vec<Choice>) {
                 v.key(.Up, ui.Mods {}, .AskMove(-1))
                 v.key(.Enter, ui.Mods {}, if tagging && !s.tag_highlight { Msg.Escape } else { Msg.AskPick("") })
                 let mapping = s.indexed.duplicates && !s.indexed.paths.is_empty() && !s.indexed.invalidated
+                let rescan = s.indexed.duplicates && !s.indexed.waiting && s.indexed.note != DUPLICATE_NOTE && s.indexed.note != "No duplicates found"
+                if mapping && can_select_extras(s) { v.key(.Char('e'), ui.Mods { opt: true, cmd: true }, .SelectExtras(s.previous_scan.serial)) }
                 if mapping { v.key(.Char('3'), ui.Mods { cmd: true, opt: true }, .MapDuplicates(s.indexed.serial)) }
-                if s.indexed.invalidated { v.key(.F { n: 5 }, ui.Mods {}, .ScanAgain) }
+                if rescan { v.key(.F { n: 5 }, ui.Mods {}, .ScanAgain) }
                 if indexed || tagging {
                     let scope = if s.indexed.duplicates { "Duplicates in “${display_name(title_of(s, s.indexed.folder))}”" } else if tagging { "Tags for ${display_name(leaf(s.tag_path))}" } else if s.indexed.folder.is_empty() { "Search This Mac by name" } else { "Search inside documents in “${display_name(title_of(s, s.indexed.folder))}”" }
                     v.row("scope", ui.Box { h: .Fixed(32.0), align: .End, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
@@ -801,6 +805,12 @@ priv fn finder_rows(s: State, mut v: ui.View<Msg>, list: Vec<Choice>) {
                     if s.indexed.duplicates {
                         if s.indexed.invalidated {
                             v.text("stale", index_message(s), ink(mut v, SOFT, BODY, ui.FACE_REGULAR))
+                            return
+                        }
+                        if !s.indexed.waiting {
+                            if rescan { button(mut v, "again", "Scan Again   F5", false, true, .ScanAgain) }
+                            else { button(mut v, "extras", "Select Extra Copies   ⌥⌘E", false, can_select_extras(s), .SelectExtras(s.previous_scan.serial)) }
+                            v.text("how", "Keeps the oldest, by date modified", ink(mut v, SOFT, DETAIL, ui.FACE_REGULAR))
                             return
                         }
                         v.col("info", ui.Box { h: .Hug, gap: 2.0 }) { mut v =>

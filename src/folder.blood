@@ -2,6 +2,11 @@ namespace vein
 
 // Direct macOS calls, all safe to use from any thread. Listing in bulk avoids one metadata
 priv shareable extern service Darwin {
+    @objc_class("NSWorkspace") fn workspace_class() -> Obj
+    @objc("sharedWorkspace") fn workspace(c: Obj) -> Obj
+    @objc("isFilePackageAtPath:") fn is_package(w: Obj, path: Obj) -> u8
+    fn pool_push() -> Obj = "objc_autoreleasePoolPush"
+    fn pool_pop(p: Obj) = "objc_autoreleasePoolPop"
     fn set_mode(fd: i32, mode: u16) -> i32 fails { std.os.Errno } = "fchmod"
     fn real_user() -> u32 = "getuid"
     fn effective_user() -> u32 = "geteuid"

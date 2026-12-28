@@ -1,0 +1,289 @@
+namespace vein
+
+priv fn frozen_file(path: str) -> Candidate needs { std.sys.Fs } fails { std.sys.IoError } {
+    let st = std.sys.Fs.lstat(path)?
+    Candidate { path: path.clone(), id: identity_of(path), modified: st.modified.ns, length: st.len }
+}
+
+priv fn four_copies(dir: str) -> Indexed needs { std.sys.Fs } fails { std.sys.IoError } {
+    let scan = Indexed {}
+    for name in ["a","b","c","d"] {
+        let path = "$dir/$name"
+        std.sys.write_text(path, if name == "a" || name == "b" { "first" } else { "second" })?
+        std.sys.Fs.set_times(path, .Omit, .At(std.time.Timestamp { ns: 1_700_000_000_000_000_000 }))?
+        add_duplicate(mut scan, frozen_file(path)?, if scan.groups.len() < 2 { 1 } else { 2 })
+    }
+    move scan
+}
+
+test "extra copies skip the changed set and undo only the successfully moved files" {
+    provide { std.sys.Host, Darwin } {
+        for name in ["a", "b"] {
+            for how in ["gone", "edited", "replaced", "timestamp"] {
+                let tmp = std.r#test.TempDir.with_prefix("vein-extra")?
+                defer tmp.close_quiet()
+                let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+                let dir = "${b.root}/A"
+                let scan = four_copies(dir)?
+                assert copy_visible(dir, scan.groups[0].file, true)
+                assert copy_visible(scan.groups[0].file.path, scan.groups[0].file, false)
+                assert current_copy(scan.groups[0].file, dir)
+                let (checks, skipped) = checked_sets(scan.groups, dir)
+                assert skipped == 0 && checks.len() == 4
+                let path = "$dir/$name"
+                if how == "gone" { std.sys.Fs.remove(path)? }
+                if how == "edited" { append_to(path, "!")? }
+                if how == "timestamp" { std.sys.Fs.set_times(path, .Omit, .At(std.time.Timestamp { ns: 1_700_000_000_000_000_001 }))? }
+                if how == "replaced" {
+                    std.sys.Fs.write_atomic(path, "other")?
+                    std.sys.Fs.set_times(path, .Omit, .At(std.time.Timestamp { ns: 1_700_000_000_000_000_000 }))?
+                }
+                let (remaining, lost) = checked_sets(scan.groups, dir)
+                assert lost == 1 && remaining.len() == 2
+                let h = History {}
+                let out = perform(.Trash { paths: ["$dir/b", "$dir/d"], ids: [checks[1].file.id.clone(), checks[3].file.id.clone()], checks: move checks, root: dir.clone() }, mut h, b.root, b.store)
+                assert out.did && out.problem && out.notice.contains("Left 1")
+                assert std.sys.Fs.exists("$dir/c")? && !std.sys.Fs.exists("$dir/d")?
+                assert !std.sys.Fs.exists("${b.root}/.Trash/b")?
+                assert h.done.len() == 1 && h.done[0].steps.len() == 1
+                assert !perform(.Undo, mut h, b.root, b.store).problem
+                assert std.sys.Fs.read_text("$dir/d")? == "second"
+            }
+        }
+    }
+}
+
+test "extra copies never count two hard links as separate files or pick a hidden or packaged copy" {
+    provide { std.sys.Host, Darwin, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-extra-filter")?
+        defer tmp.close_quiet()
+        let dir = std.sys.Fs.resolve(tmp.path())?
+        std.sys.write_text("$dir/a", "same")?
+        std.os.link("$dir/a", "$dir/b")?
+        let scan = Indexed {}
+        for name in ["a", "b"] { add_duplicate(mut scan, frozen_file("$dir/$name")?, 1) }
+        let (links, dropped) = checked_sets(scan.groups, dir)
+        assert links.is_empty() && dropped == 1
+        for folder in [".Trash/Archive", ".hidden", "Demo.app", "Edit.fcpbundle", "Tune.logicx", "Disk.sparsebundle"] {
+            std.sys.Fs.make_dir_all("$dir/$folder")?
+            std.sys.write_text("$dir/$folder/one", "same")?
+            assert !current_copy(frozen_file("$dir/$folder/one")?, dir)
+        }
+    }
+}
+
+priv fn sample_review() -> State {
+    let s = sample(4)
+    let scan = Indexed {}
+    for i in 0..5u64 {
+        let item = Candidate { path: "/demo/Work/copy-$i", id: "1:${i+7}", length: 5, modified: 4 }
+        add_duplicate(mut scan, item, if i < 3 { 1 } else { 2 })
+    }
+    start_duplicates(mut s)
+    hear(mut s, .Indexed { serial: s.indexed.serial, paths: scan.paths.clone(), groups: scan.groups.clone(), note: DUPLICATE_NOTE })
+    select_extras(mut s, s.previous_scan.serial)
+    hear(mut s, .CopiesReady { serial: s.indexed.serial, rows: move scan.groups, hands: s.hands, skipped: 0 })
+    s.outbox = []
+    move s
+}
+
+test "extra copies leave one per set and keep checking after swapping the keeper" {
+    let s = sample_review()
+    assert s.picks == 3 && !s.picked[0] && !s.picked[3] && protected_selection(s)
+    pick(mut s, 1, true, false)
+    assert s.picks == 2 && protected_selection(s)
+    change(mut s, .Trash)
+    assert s.outbox[0] is .Act { op: .Trash { paths, checks, .. } } && paths.len() == 2 && checks.len() == 5
+    let t = sample_review()
+    pick(mut t, 1, true, false)
+    pick(mut t, 0, true, false)
+    assert protected_selection(t) && !t.picked[1] && t.picked[0]
+    assert words(drawn(t, 700.0, 400.0)).contains("Keep")
+    change(mut t, .Trash)
+    assert t.outbox[0] is .Act { op: .Trash { paths, checks, .. } } && paths.contains("/demo/Work/copy-0") && !paths.contains("/demo/Work/copy-1") && checks.len() == 5
+}
+
+test "extra copies refuse the entire Trash command after Select All, shift or command click" {
+    for method in ["all", "shift", "command"] {
+        let s = sample_review()
+        if method == "all" { change(mut s, .SelectAll) }
+        else {
+            s.anchor = 2
+            change(mut s, .Press { x: 10.0, y: 10.0, wx: 10.0, wy: 10.0, row: 0, toggle: method == "command", range: method == "shift", menu: false })
+            change(mut s, .Release)
+        }
+        change(mut s, .Trash)
+        assert s.outbox.is_empty() && s.acting == 0 && s.toast_bad
+        assert s.toast.contains(if method == "all" { "2 sets" } else { "1 set." })
+        if method == "all" {
+            assert s.picks == 5
+            pick(mut s, 1, true, false)
+            pick(mut s, 4, true, false)
+            assert words(drawn(s, 1120.0, 720.0)).contains("Keep")
+            change(mut s, .Trash)
+            assert s.outbox[0] is .Act { op: .Trash { paths, checks, .. } } && paths.len() == 3 && checks.len() == 5
+        }
+    }
+}
+
+test "extra copies block Cut, outgoing drag and moving the copied list into Trash" {
+    let s = sample_review()
+    change(mut s, .Cut)
+    assert s.clip.is_empty() && !s.cut && s.toast == "You can only move these copies to the Trash here."
+    s.held = true
+    s.held_name = s.items[1].name.clone()
+    s.held_id = s.items[1].identity.clone()
+    change(mut s, .Drag { x: 20.0, y: 20.0 })
+    assert !s.lifting && s.lift.is_empty() && !s.held
+    change(mut s, .Copy)
+    assert s.checked_clip
+    change(mut s, .Escape)
+    assert s.picks == 0 && s.finder && !protected_selection(s)
+    change(mut s, .Escape)
+    s.path = trash_dir(s.home)
+    change(mut s, .Paste(true))
+    assert s.outbox.is_empty() && s.toast == "You can only move these copies to the Trash here."
+}
+
+test "extra copies reject partial scans, abandoned replies, filters and replacement selections" {
+    let s = sample_review()
+    change(mut s, .Escape)
+    let serial = s.previous_scan.serial
+    s.previous_scan.note = "Stopped at the limit. There may be more."
+    select_extras(mut s, serial)
+    assert !s.indexed.waiting && s.picks == 0
+    s.previous_scan.note = DUPLICATE_NOTE
+    select_extras(mut s, serial)
+    let check = s.indexed.serial
+    change(mut s, .Escape)
+    hear(mut s, .CopiesReady { serial: check, hands: s.hands, rows: s.previous_scan.groups.clone(), skipped: 0 })
+    assert !protected_selection(s) && s.picks == 0
+    change(mut s, .Query("file"))
+    assert !can_select_extras(s)
+    let t = sample_review()
+    change(mut t, .Refresh)
+    assert !protected_selection(t) && t.picks == 0 && t.want.is_empty()
+}
+
+test "extra copies choose oldest then shortest path then natural name order" {
+    let a = example_copy("/demo/Work/A/part10").file.clone()
+    let b = example_copy("/demo/Work/part02").file.clone()
+    a.modified -= 1
+    assert prefer_copy(a, b)
+    a.modified = b.modified
+    assert prefer_copy(b, a)
+    a.path = "/demo/Work/part10"
+    assert prefer_copy(b, a) && !prefer_copy(a, b)
+}
+
+test "extra copies recheck the keeper again before the second move in a set" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-extra-between")?
+        defer tmp.close_quiet()
+        let dir = std.sys.Fs.resolve(tmp.path())?
+        let scan = Indexed {}
+        for leaf in ["a", "b", "c"] {
+            std.sys.write_text("$dir/$leaf", "same")?
+            add_duplicate(mut scan, frozen_file("$dir/$leaf")?, 1)
+        }
+        let group: u64 = 0
+        let valid = false
+        let rows = scan.groups
+        let paths: Vec<str> = ["$dir/b", "$dir/c"]
+        assert !allow_extra(rows, ["$dir/a", "$dir/b", "$dir/c"], dir, "$dir/a", rows[0].file.id, mut group, mut valid)
+        assert allow_extra(rows, paths, dir, "$dir/b", rows[1].file.id, mut group, mut valid)
+        std.sys.Fs.remove("$dir/b")?
+        append_to("$dir/a", "x")?
+        assert !allow_extra(rows, paths, dir, "$dir/c", rows[2].file.id, mut group, mut valid)
+    }
+}
+
+test "extra copies never reuse a selection after a watcher reload or navigation" {
+    let s = sample_review()
+    hear(mut s, .Checked { path: s.path.clone(), stamp: 123, places: [] })
+    assert s.picks == 0 && !protected_selection(s) && s.previous_scan.invalidated
+    answer_with(mut s, "/demo/Work", one_file("copy-1"), .None)
+    assert s.picks == 0
+    change(mut s, .Escape)
+    assert s.finder && s.indexed.invalidated && s.indexed.paths.is_empty()
+    for msg in [Msg.View("Grid"), Msg.Query("file"), Msg.Sort("Size"), Msg.Split, Msg.Go("/demo/Work/Archive")] {
+        let t = sample_review()
+        change(mut t, msg.clone())
+        assert !protected_selection(t)
+        for e in t.items { assert !e.found }
+    }
+}
+
+
+test "extra copies verify the new keeper after a manual swap" {
+    provide { std.sys.Host, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-swap-keeper")?
+        defer tmp.close_quiet()
+        let b = bed(std.sys.Fs.resolve(tmp.path())?)?
+        let dir = "${b.root}/A"
+        let scan = four_copies(dir)?
+        let h = History {}
+        append_to("$dir/b", "edited")?
+        let out = perform(.Trash { paths: ["$dir/a", "$dir/c"], ids: [scan.groups[0].file.id.clone(), scan.groups[2].file.id.clone()], checks: scan.groups.clone(), root: dir.clone() }, mut h, b.root, b.store)
+        assert out.did && out.problem && out.notice.contains("Left 1")
+        assert std.sys.Fs.exists("$dir/a")? && std.sys.Fs.exists("$dir/b")?
+        assert !std.sys.Fs.exists("$dir/c")? && std.sys.Fs.exists("$dir/d")?
+        assert !perform(.Undo, mut h, b.root, b.store).problem
+    }
+}
+
+test "extra copies cannot bypass the checks with Move Here in another folder or below Trash" {
+    let s = sample_review()
+    change(mut s, .SelectAll)
+    change(mut s, .Copy)
+    change(mut s, .Escape)
+    change(mut s, .Escape)
+    for dir in ["/demo/.Trash/Old", "/demo/Elsewhere"] {
+        s.path = dir.clone()
+        change(mut s, .Paste(true))
+        assert s.outbox.is_empty() && s.checked_clip && s.clip.len() == 5
+    }
+    change(mut s, .Paste(false))
+    assert s.outbox.len() == 1 && s.outbox[0] is .Act { op: .Transfer { copy: true, .. } }
+}
+
+test "extra copies preserve the Finder recovery notice on a partial external move" {
+    assert trash_result(1, 1, 1, 0, 0).notice == "Moved 1 item to the Trash. Use Finder to restore 1 item on other disks."
+    for skipped in [0u64, 1] {
+        let out = trash_result(2, 1, 1, 0, skipped)
+        assert out.problem && out.notice.contains("Finder to restore 1 item") && out.notice.contains("Moved 1")
+    }
+    let local = trash_result(2, 1, 0, 0, 1)
+    assert local.problem && !local.notice.contains("Finder")
+}
+
+test "extra copies offer Scan Again even when no files from an incomplete scan could be compared" {
+    let s = sample(1)
+    start_duplicates(mut s)
+    hear(mut s, .Indexed { serial: s.indexed.serial, paths: [], note: "1 item couldn’t be checked" })
+    assert !can_select_extras(s)
+    assert words(drawn(s, 480.0, 320.0)).contains("Scan Again")
+    change(mut s, .ScanAgain)
+    assert s.indexed.waiting && s.indexed.folder == s.path
+}
+
+test "extra copies keep rows paired with checks through preferences and late replies" {
+    let s = sample_review()
+    s.gen = 2
+    s.sort = "Size"
+    s.down = true
+    s.sizing = true
+    change(mut s, .Preferences)
+    change(mut s, .Option { key: "Motion", value: "Reduced" })
+    assert s.options.motion == "reduced"
+    change(mut s, .Escape)
+    hear(mut s, .Listed { gen: s.gen - 1, path: s.path.clone(), items: one_file("other"), ok: true, stamp: 2, locked: false, took: 1 })
+    hear(mut s, .Counted { gen: s.gen })
+    assert !s.sizing && s.rows.len() == 5 && s.picks == 3
+    for i in 0..5u64 {
+        assert s.rows[i] == i && s.items[i].identity == s.review.checks[i].file.id
+        assert full(s, i) == s.review.checks[i].file.path
+    }
+    change(mut s, .Hidden)
+    assert s.loading && !protected_selection(s) && s.picks == 0 && s.want.is_empty()
+}

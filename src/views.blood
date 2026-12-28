@@ -340,8 +340,13 @@ priv fn copy_badge(mut v: ui.View<Msg>, s: State, mark: u64, small: bool, w: f32
 }
 
 priv fn duplicate_heading(s: State, mut v: ui.View<Msg>, areas: Vec<Tile>, width: f32) {
-    if width < 285.0 && s.previous_scan.invalidated { tool(mut v, "Back to duplicate results", "chevron.left", true, .ShowDuplicates) }
+    if width < 330.0 && (s.previous_scan.invalidated || !s.review.checks.is_empty()) { tool(mut v, "Back to duplicate results", "chevron.left", true, .ShowDuplicates) }
     else { sized_button(mut v, "results", "‹  Results", false, true, .ShowDuplicates, 24.0) }
+    if !s.review.checks.is_empty() {
+        let text = if width < 433.0 { "Not compared since the last scan." } else { "Contents matched in the last scan, not compared since." }
+        v.text_box("about", text, .Fill, .Fixed(if width < 235.0 { 28.0 } else { 16.0 }), ink(mut v, SOFT, CAPTION, ui.FACE_MEDIUM))
+        return
+    }
     if s.previous_scan.invalidated {
         v.text_box("stale", if width < 435.0 { "Out of date" } else { "Files changed since this scan." }, .Fill, .Fixed(16.0), ink(mut v, SOFT, CAPTION, ui.FACE_MEDIUM))
         sized_button(mut v, "again", "Scan Again", false, true, .ScanAgain, 24.0)

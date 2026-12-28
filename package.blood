@@ -19,7 +19,7 @@ Package {
             "QLThumbnailImageCreate", "UTF8String", "URLsForApplicationsToOpenURL:", "URLForApplicationToOpenURL:", "path", "addObject:", "alloc", "array", "autorelease",
             "beginDraggingSessionWithItems:event:source:", "blood_ui_post_event", "changeCount", "class_addMethod",
             "clearContents", "contentView", "convertPoint:fromView:", "count", "currentEvent", "draggingLocation",
-            "draggingSource", "draggingSourceOperationMask", "fileURLWithPath:", "iconForFile:", "CGImageForProposedRect:context:hints:",
+            "draggingSource", "draggingSourceOperationMask", "fileURLWithPath:", "isFilePackageAtPath:", "iconForFile:", "CGImageForProposedRect:context:hints:",
             "bounds", "initWithPasteboardWriter:", "isKindOfClass:", "locationInWindow", "objc_autoreleasePoolPop",
             "objc_autoreleasePoolPush", "objc_getClass", "objectAtIndex:", "pasteboardWithName:",
             "propertyListForType:", "registerForDraggedTypes:", "sel_registerName", "setDraggingFrame:contents:",

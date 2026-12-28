@@ -12,8 +12,9 @@ blood --version
 shasum -a 256 "$(command -v blood)" | cut -d ' ' -f1
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-for sha in caf6791b48c9390331c3a560a072462581007128 f1089fedd4d94dfd10b697db975e0be15ed36138 1b4f9c346fdb18a8f4ab666aa8f697792d744d19; do
+for sha in dda99e76421133636e532ca977f4681aef39773a 6686239c6b1941a386e92d0b780c3b50be9ca463; do
     echo "MEASURE $sha"
+    git rev-parse "$sha^{tree}"
     mkdir "$work/$sha"
     git archive "$sha" | tar -xf - -C "$work/$sha"
     (

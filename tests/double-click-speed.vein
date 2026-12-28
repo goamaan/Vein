@@ -1,0 +1,220 @@
+# How quick a double-click has to be is set in System Settings, and that time counts here, both when it is longer and when it is shorter than the usual one.
+dir away
+file away/inside.txt 1
+file f1.txt 1
+file f2.txt 2
+file f3.txt 3
+file f4.txt 4
+file f5.txt 5
+settle
+# The usual time. One frame more is two clicks.
+double-click-time 500
+down 600 156
+up 600 156
+frames 27
+down 600 156
+up 600 156
+frames 3
+expect opened f2.txt
+settle
+expect selected f2.txt
+frames 200
+down 600 184
+up 600 184
+frames 28
+down 600 184
+up 600 184
+frames 3
+expect opened f2.txt
+settle
+expect selected f3.txt
+frames 200
+# A short one. One frame more is two clicks.
+double-click-time 200
+down 600 156
+up 600 156
+frames 9
+down 600 156
+up 600 156
+frames 3
+expect opened f2.txt f2.txt
+settle
+expect selected f2.txt
+frames 200
+down 600 184
+up 600 184
+frames 10
+down 600 184
+up 600 184
+frames 3
+expect opened f2.txt f2.txt
+settle
+expect selected f3.txt
+frames 200
+# A long one. One frame more is two clicks.
+double-click-time 2000
+down 600 156
+up 600 156
+frames 117
+down 600 156
+up 600 156
+frames 3
+expect opened f2.txt f2.txt f2.txt
+settle
+expect selected f2.txt
+frames 200
+down 600 184
+up 600 184
+frames 118
+down 600 184
+up 600 184
+frames 3
+expect opened f2.txt f2.txt f2.txt
+settle
+expect selected f3.txt
+frames 200
+# A second click quicker than the usual time opens as the button goes down. A slower one waits until it is let go, as it can still be a drag.
+down 600 212
+up 600 212
+frames 9
+down 600 212
+frames 1
+expect opened f2.txt f2.txt f2.txt f4.txt
+up 600 212
+frames 3
+expect opened f2.txt f2.txt f2.txt f4.txt
+settle
+expect selected f4.txt
+frames 200
+down 600 128
+up 600 128
+frames 60
+down 600 128
+frames 3
+expect opened f2.txt f2.txt f2.txt f4.txt
+up 600 128
+frames 3
+expect opened f2.txt f2.txt f2.txt f4.txt f1.txt
+settle
+expect selected f1.txt
+frames 200
+# Dragged instead, it is a drag. Nothing opens.
+down 600 156
+up 600 156
+frames 60
+down 600 156
+frames 2
+move 600 170
+move 600 300
+frames 30
+up 600 300
+frames 60
+expect opened f2.txt f2.txt f2.txt f4.txt f1.txt
+settle
+# Moving a hair isn't a drag.
+down 600 184
+up 600 184
+frames 60
+down 600 184
+move 602 185
+up 602 185
+settle
+expect opened f2.txt f2.txt f2.txt f4.txt f1.txt f3.txt
+# A command given while the button is still down takes its place.
+frames 200
+down 600 128
+up 600 128
+frames 60
+down 600 128
+frames 2
+key Down
+frames 2
+up 600 128
+settle
+expect opened f2.txt f2.txt f2.txt f4.txt f1.txt f3.txt
+# Dragged away and back as the folder is read again, or let go on another file: nothing opens either.
+frames 200
+stall .
+key r c
+frames 6
+down 600 128
+up 600 128
+frames 26
+down 600 128
+release .
+frames 10
+move 600 170
+move 600 300
+move 600 128
+up 600 128
+settle
+expect opened f2.txt f2.txt f2.txt f4.txt f1.txt f3.txt
+frames 200
+down 600 128
+up 600 128
+frames 26
+down 600 128
+up 600 156
+settle
+expect opened f2.txt f2.txt f2.txt f4.txt f1.txt f3.txt
+# Read again without moving, it still opens.
+frames 200
+stall .
+key r c
+frames 6
+down 600 128
+up 600 128
+frames 26
+down 600 128
+release .
+frames 10
+up 600 128
+settle
+expect opened f2.txt f2.txt f2.txt f4.txt f1.txt f3.txt f1.txt
+# Two clicks are done with once they have opened something, however much time is left for a double-click.
+frames 200
+down 600 156
+up 600 156
+frames 10
+down 600 156
+up 600 156
+frames 50
+down 600 156
+up 600 156
+frames 10
+down 600 156
+up 600 156
+settle
+expect opened f2.txt f2.txt f2.txt f4.txt f1.txt f3.txt f1.txt f2.txt f2.txt
+# A third quick click still adds nothing.
+frames 200
+down 600 156
+up 600 156
+frames 6
+down 600 156
+up 600 156
+frames 6
+down 600 156
+up 600 156
+frames 6
+down 600 156
+up 600 156
+settle
+expect opened f2.txt f2.txt f2.txt f4.txt f1.txt f3.txt f1.txt f2.txt f2.txt f2.txt
+# So one double-click after another goes through folders, in the same place.
+frames 200
+down 600 100
+up 600 100
+frames 10
+down 600 100
+up 600 100
+settle
+expect path away
+frames 50
+down 600 100
+up 600 100
+frames 10
+down 600 100
+up 600 100
+settle
+expect opened f2.txt f2.txt f2.txt f4.txt f1.txt f3.txt f1.txt f2.txt f2.txt f2.txt inside.txt

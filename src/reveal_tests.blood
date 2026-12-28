@@ -149,7 +149,7 @@ test "what is selected by hand while the chosen item is still on its way stays s
                     let want: Vec<str> = if by == "Escape" || then == "moved to the Trash" { [] } else { ["/demo/Work/file 4.txt"] }
                     if by == "Escape" { change(mut s, .Escape) }
                     else if by == "a key" { pick(mut s, 5, false, false) }
-                    else { change(mut s, .Press { x: 100.0, y: 150.0, wx: 0.0, wy: 0.0, row: 5, clicks: 1, toggle: false, range: false, menu: false }) }
+                    else { change(mut s, .Press { x: 100.0, y: 150.0, wx: 0.0, wy: 0.0, row: 5, toggle: false, range: false, menu: false }) }
                     if then == "refreshed" { reload(mut s) }
                     if then == "moved to the Trash" {
                         change(mut s, .Trash)
@@ -232,7 +232,7 @@ test "a search still looking never selects a late result over what was chosen si
                 if slow { change(mut s, .Go("/demo/Slow")); let gen = s.gen; change(mut s, .Slow(gen)) }
                 change(mut s, .Query("zebra"))
                 let seek = s.seek
-                if by == "empty space" { change(mut s, .Press { x: 100.0, y: 500.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false }) }
+                if by == "empty space" { change(mut s, .Press { x: 100.0, y: 500.0, wx: 0.0, wy: 0.0, row: UNKNOWN, toggle: false, range: false, menu: false }) }
                 else if by != "nothing" && !choose(mut s, by, path) { continue }
                 tried += 1
                 hear(mut s, .Found { gen: seek, items: [found("Deep/zebra.txt")] })

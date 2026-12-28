@@ -297,3 +297,32 @@ up 600 100
 settle
 expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt f15.txt
 expect scroll 56
+# Nor does a slower second click open what is scrolled away before the button is let go.
+frames 40
+down 600 212
+up 600 212
+frames 26
+down 600 212
+wheel 600 212 -56
+frames 2
+up 600 212
+settle
+expect scroll 0
+expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt f15.txt
+# A pointer that leaves at the edge of the list, a few points from the first click, and comes back makes them two single clicks.
+key Home
+settle
+frames 40
+move 500 685
+down 500 685
+up 500 685
+frames 1
+move 500 688
+move 500 702
+down 500 702
+up 500 702
+move 500 685
+down 500 685
+up 500 685
+settle
+expect opened f20.txt f21.txt f61.txt zebrd.txt zebre.txt f15.txt f15.txt

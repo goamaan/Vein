@@ -1,5 +1,12 @@
 namespace vein
 
+/// Use only when a closed return channel needs no further action.
+/// A full channel still waits, exactly as it does in Channel.send.
+@inline(never)
+priv fn send_reply(replies: std.sync.Channel<Reply>, move reply: Reply) {
+    let _ = replies.send(move reply)
+}
+
 /// Reads folders, or counts their sizes, away from the window's thread. A newer request wins.
 priv fn reader(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, home: str, store: str, drain: bool) needs { Darwin, std.sys.Fs, std.sys.Clock } {
     while !drain || jobs.len() > 0 {
@@ -22,7 +29,7 @@ priv fn reader(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, ho
                 if locked { items = binned_items(store) }
                 set_zones(mut items)
                 items.sort_by(|a, b| compare(a, b, sort, down))
-                let _ = replies.send(.Listed { gen, other, directory: identity_of(real), path: if ok || locked { move real } else { path.clone() }, items: move items, ok: ok || locked, stamp, locked, took: std.sys.Clock.now() - start, why })
+                send_reply(replies, .Listed { gen, other, directory: identity_of(real), path: if ok || locked { move real } else { path.clone() }, items: move items, ok: ok || locked, stamp, locked, took: std.sys.Clock.now() - start, why })
             }
             .Size { gen, dir, names } => {
                 for name in names {
@@ -31,9 +38,9 @@ priv fn reader(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, ho
                     if replies.send(.Sized { gen, name: name.clone(), bytes }).is_err() { break }
                 }
                 // No names only means the last count should stop.
-                if !names.is_empty() { let _ = replies.send(.Counted { gen }) }
+                if !names.is_empty() { send_reply(replies, .Counted { gen }) }
             }
-            .Read { key, path } => { let _ = replies.send(.Page { key: key.clone(), lines: first_lines(path) }) }
+            .Read { key, path } => { send_reply(replies, .Page { key: key.clone(), lines: first_lines(path) }) }
             _ => {}
         }
     }
@@ -103,15 +110,15 @@ priv fn mover(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, hom
         match move job {
             .Act { op } => {
                 for slot in [GAUGE_DONE, GAUGE_LIVE, GAUGE_ITEMS, GAUGE_TOTAL, GAUGE_STOP] { gauge_set(meter, slot, 0) }
-                let _ = replies.send(.Began { title: doing_name(op) })
+                send_reply(replies, .Began { title: doing_name(op) })
                 let again = op.clone()
                 let out = perform_with(move op, mut history, home, store, meter)
-                if out.clashes.is_empty() { let _ = replies.send(.Acted { out: move out }) } else {
+                if out.clashes.is_empty() { send_reply(replies, .Acted { out: move out }) } else {
                     for c in mut out.clashes {
                         c.zone = std.sys.Clock.zone_offset(std.time.Timestamp { ns: c.modified }) ?? 0
                         c.there_zone = std.sys.Clock.zone_offset(std.time.Timestamp { ns: c.there_modified }) ?? 0
                     }
-                    let _ = replies.send(.Tangled { op: move again, list: out.clashes.clone() })
+                    send_reply(replies, .Tangled { op: move again, list: out.clashes.clone() })
                 }
             }
             _ => {}
@@ -124,14 +131,14 @@ priv fn helper(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, st
     loop {
         let .Ok(job) = try jobs.recv() else { break }
         match move job {
-            .Handlers { serial, paths } => { let _ = replies.send(.Handlers { serial, apps: apps_for(paths) }) }
+            .Handlers { serial, paths } => { send_reply(replies, .Handlers { serial, apps: apps_for(paths) }) }
             .Launch { paths, app, ids } => {
                 if app == TERMINAL && (paths.len() != 1 || !is_directory(paths[0])) {
-                    let _ = replies.send(.Note { text: "Couldn’t open that folder in Terminal." })
+                    send_reply(replies, .Note { text: "Couldn’t open that folder in Terminal." })
                     continue
                 }
                 if !ids.is_empty() && !still_there(paths, ids) {
-                    let _ = replies.send(.Note { text: "Couldn’t open the selection. A file changed or moved." })
+                    send_reply(replies, .Note { text: "Couldn’t open the selection. A file changed or moved." })
                     continue
                 }
                 let cmd = std.sys.command("/usr/bin/open")
@@ -140,7 +147,7 @@ priv fn helper(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, st
                 cmd.timeout_ns = 20_000_000_000
                 let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
                 let fine = if done is .Some(o) { o.status is .Code { code: 0 } } else { false }
-                let _ = replies.send(.Note { text: if fine { "" } else { "Couldn’t open that." } })
+                send_reply(replies, .Note { text: if fine { "" } else { "Couldn’t open that." } })
             }
             .Eject { path } => {
                 let cmd = std.sys.command("/usr/sbin/diskutil")
@@ -148,19 +155,19 @@ priv fn helper(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, st
                 cmd.timeout_ns = 60_000_000_000
                 let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
                 let fine = if done is .Some(o) { o.status is .Code { code: 0 } } else { false }
-                let _ = replies.send(.Note { text: if fine { "Ejected ${leaf(path)}" } else { "Couldn’t eject ${leaf(path)}. A file on it may be in use." } })
+                send_reply(replies, .Note { text: if fine { "Ejected ${leaf(path)}" } else { "Couldn’t eject ${leaf(path)}. A file on it may be in use." } })
             }
             .CopyText { text } => {
                 let cmd = std.sys.command("/usr/bin/pbcopy")
                 cmd.env = .Some(["LANG=en_US.UTF-8"])
                 let sent = try { let done = feed(cmd, text)?; done.status is .Code { code: 0 } } catch { std.sys.IoError { .. } | std.os.Errno { .. } => false }
-                let _ = replies.send(.Note { text: if sent { "" } else { "Couldn’t reach the clipboard." } })
+                send_reply(replies, .Note { text: if sent { "" } else { "Couldn’t reach the clipboard." } })
             }
             .SaveOptions(text) => {
-                if !save_options(store, text) { let _ = replies.send(.Note { text: "Couldn’t save settings. Changes will last until you quit." }) }
+                if !save_options(store, text) { send_reply(replies, .Note { text: "Couldn’t save settings. Changes will last until you quit." }) }
             }
             .Save { text } => {
-                if !write_preferences(store, text) { let _ = replies.send(.Note { text: "Couldn’t save preferences. Changes will last until you quit." }) }
+                if !write_preferences(store, text) { send_reply(replies, .Note { text: "Couldn’t save preferences. Changes will last until you quit." }) }
             }
             _ => {}
         }
@@ -197,7 +204,7 @@ priv fn seeker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, ho
                 set_zones(mut items)
                 jobs.len() == 0 && replies.send(.Found { gen, items: move items }).is_ok()
             })
-            let _ = replies.send(.Sought { gen })
+            send_reply(replies, .Sought { gen })
         }
     }
 }
@@ -455,7 +462,7 @@ priv struct Lines {
     enlarge: std.sync.Channel<Job>
     info: std.sync.Channel<Job>
     grow: std.sync.Channel<Job>
-    looks: std.sync.Channel<str>
+    looks: std.sync.Channel<Job>
     replies: std.sync.Channel<Reply>
 }
 
@@ -463,7 +470,7 @@ priv struct Lines {
 priv fn new_lines() -> Lines {
     Lines {
         read: std.sync.Channel.new<Job>(0), work: std.sync.Channel.new<Job>(0), find: std.sync.Channel.new<Job>(0), index: std.sync.Channel.new<Job>(0)
-        paint: std.sync.Channel.new<Job>(0), enlarge: std.sync.Channel.new<Job>(0), info: std.sync.Channel.new<Job>(0), grow: std.sync.Channel.new<Job>(0), help: std.sync.Channel.new<Job>(0), count: std.sync.Channel.new<Job>(0), watch: std.sync.Channel.new<Job>(0), looks: std.sync.Channel.new<str>(1), replies: std.sync.Channel.new<Reply>(0)
+        paint: std.sync.Channel.new<Job>(0), enlarge: std.sync.Channel.new<Job>(0), info: std.sync.Channel.new<Job>(0), grow: std.sync.Channel.new<Job>(0), help: std.sync.Channel.new<Job>(0), count: std.sync.Channel.new<Job>(0), watch: std.sync.Channel.new<Job>(0), looks: std.sync.Channel.new<Job>(1), replies: std.sync.Channel.new<Reply>(0)
     }
 }
 
@@ -734,7 +741,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
         .Preview => {
             if s.picks > 0 {
                 let path = full(s, s.rows[chosen(s)])
-                let _ = on.looks.try_send(move path)
+                let _ = on.looks.try_send(.QuickLook(move path))
             }
         }
         .Find => { s.peek = false; commit_edit(mut s); s.search.select_all() }
@@ -963,15 +970,23 @@ priv fn clock(mut s: State) needs { std.sys.Clock } {
 }
 
 // Quick Look has a dedicated worker. Closing its preview window reaps the child.
-priv fn previews(paths: std.sync.Channel<str>) needs { std.sys.Process } {
+priv fn preview_finished(paths: std.sync.Channel<Job>) -> bool {
+    paths.is_closed() || paths.len() > 0 || std.tasks.scope_cancelled()
+}
+
+priv fn previews(paths: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) needs { std.sys.Process } {
     loop {
-        let .Ok(path) = try paths.recv() else { break }
+        let .Ok(job) = try paths.recv() else { break }
+        let .QuickLook(path) = move job else {
+            send_reply(replies, .Note { text: "Unexpected request in Quick Look." })
+            continue
+        }
         let cmd = std.sys.command("/usr/bin/qlmanage")
         cmd.args = ["-p", path.clone()]
         let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
         let .Ok(child) = try std.sys.spawn_io(cmd, opts) else { continue }
         loop {
-            if paths.is_closed() || paths.len() > 0 || std.tasks.scope_cancelled() { child.abort(); break }
+            if preview_finished(paths) { child.abort(); break }
             match try child.wait_within(100_000_000) {
                 .Ok(.None) => {}
                 .Ok(.Some(_)) => { if (try child.close_exit()).is_err() { break }; break }
@@ -1022,7 +1037,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
     provide { ui.WindowHost, std.tasks.PoolTasks } {
         let on = new_lines()
         let code: u8 = scope {
-            let viewer = fork { provide { std.sys.SystemProcess } { previews(on.looks) } }
+            let viewer = fork { provide { std.sys.SystemProcess } { previews(on.looks, on.replies) } }
             let one = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.read, on.replies, home, store, false) } }
             // Spare readers, so servers that stop answering don't stop other folders from opening.
             let spare = fork { provide { std.sys.SystemFs, std.sys.Clock.Live, Darwin } { reader(on.read, on.replies, home, store, false) } }

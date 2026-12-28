@@ -40,16 +40,15 @@ priv fn two_lines(mut v: ui.View<Msg>, text: str, room: f32, font: ui.Font) -> (
     (text[0..cut].clone(), fit(mut v, text[cut..text.len()].trim(), room, font))
 }
 
-/// The line a name is being typed in goes by this instead of its number, which changes with the width of the window. The
-/// name box would otherwise become another one and lose the keyboard.
+/// The line a name is being typed in goes by this instead of its number, which changes with the width of the window and
+/// with the files around it. The name box would otherwise become another one and lose the keyboard and the caret.
 priv const EDIT_LINE: u64 = 0xffff_ffff
 
 priv fn grid(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32) {
     let across = lanes("Grid", width)
     let n = s.rows.len()
     let count = lines(n, across)
-    let first = std.num.min((top / CELL_H).to_u64(), count)
-    let end = std.num.min(first + (page / CELL_H).to_u64() + 2, count)
+    let (first, end) = drawn_lines("Grid", top, page, count)
     let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * CELL_H - top, sticky: .None, count }
     let plain = v.style(ui.Style { radius: 9.0 })
     let warm = v.style(ui.Style { radius: 9.0, bg: .Some(rgb(HOVER)) })
@@ -71,10 +70,10 @@ priv fn grid(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32) {
                     let dim = s.cut && s.cut_ids.contains(e.identity)
                     let warm_at: f32 = if on && glow > 0.0 && s.fresh.contains(e.name) { glow } else { 0.0 }
                     let look = if on && s.fresh.contains(e.name) { bright } else if on { picked } else if s.hover == r { if s.dropping && e.folder { target } else { warm } } else { plain }
-                    v.col_ix(r, ui.Box { w: .Fixed(cell_w(width)), h: .Fixed(CELL_H), align: .Center, pad: ui.Insets.all(4.0) }) { mut v =>
+                    v.col_ix(if is_edited(s, r) { EDIT_LINE } else { r }, ui.Box { w: .Fixed(cell_w(width)), h: .Fixed(CELL_H), align: .Center, pad: ui.Insets.all(4.0) }) { mut v =>
                         v.col("cell", ui.Box { h: .Fixed(CELL_H - 8.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 8.0), style: look }) { mut v =>
                             picture(s, mut v, e, 108.0, 72.0, false, if e.folder { 46.0 } else { 38.0 }, on, dim, warm_at)
-                            if s.renaming && is_edited(s, r) { v.text_field("edit", "New name", s.edit, ui.FieldSpec { h: .Fixed(22.0), style: edit_box(mut v) }, |move c| .Edit(move c)) }
+                            if s.renaming && is_edited(s, r) { name_box(s, mut v) }
                             else {
                                 let (one, two) = two_lines(mut v, display_name(leaf(e.name)), cell_w(width) - 26.0, name_font)
                                 let look = centred(mut v, if dim { if on { 0xdcc6c9 } else { FAINT } } else if on { 0xffffff } else { INK }, DETAIL, warm_at)
@@ -87,6 +86,9 @@ priv fn grid(s: State, mut v: ui.View<Msg>, width: f32, page: f32, top: f32) {
                     }
                 }
             }
+        }
+        if name_away(s, first * across, end * across) {
+            v.row_ix(EDIT_LINE, unseen(mut v)) { mut v => v.col_ix(EDIT_LINE, ui.Box {}) { mut v => v.col("cell", ui.Box {}) { mut v => name_box(s, mut v) } } }
         }
     }
 }

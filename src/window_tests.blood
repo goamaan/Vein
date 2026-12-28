@@ -483,10 +483,29 @@ test "a drop never slides onto another place when a disk goes away" {
 test "a name being typed keeps the keyboard when its row moves" {
     let s = sample(4)
     pick(mut s, 2, false, false)
+    let before = s.cursor
     change(mut s, .Rename)
     s.edit_focus = false
-    change(mut s, .Sort("Name"))
-    assert s.renaming && s.edit_focus && is_edited(s, s.cursor) && s.cursor == 3
+    for view_name in ["List", "Grid"] {
+        s.view = view_name.clone()
+        let scene = drawn(s, 1120.0, 720.0)
+        let .Some(box) = scene.rect_of(rename_id(s)) else { assert false; return }
+        for press in [true, false] {
+            let (x, y) = (box.x + 9.0, box.y + 9.0)
+            scene.input_with(mut s, if press { ui.Input.Down { x, y } } else { ui.Input.Up { x, y } }, draw, |mut state, move msg, move cmds| {
+                change(mut state, move msg)
+                move cmds
+            })
+        }
+        assert scene.focused() == rename_id(s)
+        let shell = ui.FakeShell {}
+        let at = s.cursor
+        change(mut s, .Sort("Name"))
+        assert s.renaming && is_edited(s, s.cursor) && s.cursor != at
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert scene.focused() == rename_id(s) && scene.rect_of(rename_id(s)) is .Some(_)
+    }
+    assert s.cursor == before
 }
 
 test "the scroll bar works when the list only just overflows" {
@@ -1333,6 +1352,55 @@ test "a size change while the item being named is still to be found again leaves
     assert top_in(s, 640.0, 400.0) > 300.0
 }
 
+test "a name counts as hidden just when its box isn't wholly in the list" {
+    for view_name in ["List", "Grid"] {
+        let s = sample(300)
+        s.view = view_name.clone()
+        change(mut s, .Area { w: 911.0, h: 601.0 })
+        pick(mut s, 150, false, false)
+        change(mut s, .Rename)
+        show_row(mut s, s.edit_row)
+        let from = s.top - 650.0
+        let hidden: u64 = 0
+        for step in 0..260u64 {
+            scroll(mut s, from + step.to_f32() * 5.0)
+            let scene = drawn(s, 1120.0, 720.0)
+            let .Some(list) = scene.rect_of(list_id()) else { assert false; return }
+            assert list.h == s.page && list.w == s.wide
+            let .Some(box) = scene.rect_of(rename_id(s)) else { assert false; return }
+            let whole = box.y >= list.y && box.y + box.h <= list.y + list.h
+            assert name_hidden(s) == !whole
+            if !whole { hidden += 1 }
+        }
+        assert hidden > 40 && hidden < 220
+    }
+}
+
+test "a name being typed out of view can't be clicked and isn't in what VoiceOver reads" {
+    for view_name in ["List", "Grid"] { for end in [false, true] {
+        let s = sample(300)
+        s.view = view_name.clone()
+        pick(mut s, if end { 299 } else { 0 }, false, false)
+        show_row(mut s, s.cursor)
+        change(mut s, .Rename)
+        let box = rename_id(s)
+        let most = limit(s)
+        scroll(mut s, if end { 0.0 } else { most })
+        let scene = drawn(s, 1120.0, 720.0)
+        // The box is still there, for the keyboard.
+        assert s.renaming && scene.rect_of(box) is .Some(_)
+        let y: f32 = 80.0
+        while y < 720.0 {
+            for x in [260.0f32, 300.0, 500.0, 900.0] { if scene.pick(.Control, x, y) is .Some(hit) { assert hit.target.owner.key != box.bits } }
+            y += 3.0
+        }
+        // VoiceOver has as many things to read as without the box.
+        s.edit_id = "another"
+        let bare = drawn(s, 1120.0, 720.0)
+        assert bare.rect_of(box) is .None && bare.a11y_count() > 20 && bare.a11y_count() == scene.a11y_count()
+    } }
+}
+
 test "a delayed rename waits for every sheet and the tag picker to close" {
     provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
         for overlay in ["Tags", "Palette", "Rename", "Settings", "Permissions", "Conflict", "Delete"] {
@@ -1362,14 +1430,17 @@ test "a delayed rename waits for every sheet and the tag picker to close" {
             assert s.renaming && s.edit_focus
             if overlay == "Tags" {
                 let scene = drawn(s, 1120.0, 720.0)
-                assert scene.rect_of(rename_id(s)).is_none()
+                // Its line is kept, without a height.
+                let line = list_id().child("rows").index(EDIT_LINE)
+                assert scene.rect_of(line) is .Some(r) && r.h == 0.0
                 scene.input_with(mut s, .Key { key: .Escape }, draw, |mut state, move msg, move cmds| {
                     update(mut state, move msg, mut cmds, on)
                     move cmds
                 })
                 let shell = ui.FakeShell {}
                 let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-                assert scene.rect_of(rename_id(s)).is_some() && scene.focused() == rename_id(s)
+                assert scene.rect_of(line) is .Some(r) && r.h == ROW && scene.focused() == rename_id(s)
+                assert scene.rect_of(list_id()) is .Some(list) && scene.rect_of(rename_id(s)) is .Some(box) && box.y >= list.y && box.y + box.h <= list.y + list.h
             } else { let _ = run_update(mut s, .Escape, on) }
             assert s.renaming && !s.edit_focus && s.edit_path == "/demo/Work/New Folder"
             assert selected(s) == ["/demo/Work/New Folder"]

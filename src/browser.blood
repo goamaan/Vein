@@ -17,6 +17,7 @@ priv struct Pic { image: u32, w: f32, h: f32 }
 priv struct Tile { row: u64, x: f32, y: f32, w: f32, h: f32 }
 
 priv enum Job {
+    QuickLook(str)
     List { path: str, gen: u64, hidden: bool, sort: str, down: bool, other: bool = false }
     Size { gen: u64, dir: str, names: Vec<str> }
     Act { op: Op }
@@ -26,6 +27,7 @@ priv enum Job {
     Launch { paths: Vec<str>, app: str, ids: Vec<str> = [] }
     Eject { path: str }
     CopyText { text: str }
+    CheckCopies { serial: u64, root: str, rows: Vec<DuplicateRow>, hands: u64 }
     Duplicates { serial: u64, folder: str, home: str, hidden: bool }
     Index { serial: u64, folder: str, query: str, hidden: bool }
     Seek { gen: u64, dir: str, q: str, hidden: bool, today: i64 = 0 }
@@ -62,6 +64,7 @@ priv enum Reply {
     Inspected { serial: u64, mode: u64, tags: Tags = Tags {} }
     Handlers { serial: u64, apps: Applications }
     Note { text: str }
+    CopiesReady { serial: u64, hands: u64, rows: Vec<DuplicateRow>, skipped: u64 }
     ScanProgress { serial: u64, files: u64, bytes: u64 }
     Indexed { serial: u64, paths: Vec<str>, note: str, groups: Vec<DuplicateRow> = [] }
     Found { gen: u64, items: Vec<Entry> }
@@ -187,6 +190,7 @@ priv struct State {
     clip: Vec<str> = []
     /// Which files those were, when Vein put them there.
     clip_ids: Vec<str> = []
+    checked_clip: bool = false
     /// The same, for dimming them quickly while they wait to be moved.
     cut_ids: Set<str> = Set.new()
     /// How many times something was selected or cleared by hand, and how many when each change still being made was asked
@@ -196,6 +200,7 @@ priv struct State {
     cut: bool = false
     indexed: Indexed = Indexed {}
     pending_duplicate: Option<Candidate> = .None
+    review: CopyReview = CopyReview {}
     previous_scan: Indexed = Indexed {}
     duplicate_map: DuplicateMap = DuplicateMap {}
     picker: AppPicker = AppPicker {}
@@ -269,6 +274,7 @@ priv struct State {
     /// Set while a slower second click is held down. It opens its file when let go, so it can still become a drag.
     opens: bool = false
     /// The file a double-click opens. After a refresh it may not be the one under the pointer, which is what a drag takes.
+    /// Inside a branch of Veins this is the whole path, and the folder to go to.
     open_name: str = ""
     open_id: str = ""
     /// A click on one of several selected items narrows the selection only if it wasn't a drag.
@@ -365,7 +371,7 @@ priv struct State {
 priv enum Msg {
     Split, CancelOther, RetryOther, OtherPrivacy, OtherLoading(u64), SwitchPane, OtherSort(str), Across(bool), OtherWheel { dy: f32, height: f32 }, Apart(u64), OtherPress { row: u64, toggle: bool, range: bool, menu: bool, x: f32, y: f32, at: u64 = 0 }
     EditPermissions, FocusPermission { serial: u64, waiting: bool }, TogglePermission(u64), ApplyPermissions
-    Preferences, Option { key: str, value: str }, Tags, Tag(str), Duplicates, ShowDuplicates, MapDuplicates(u64), ScanAgain, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Search(ui.FieldChange), Views, NameLeft, NameShown, NameText(str), Sort(str), Rail, Hidden
+    Preferences, Option { key: str, value: str }, Tags, Tag(str), Duplicates, ShowDuplicates, SelectExtras(u64), MapDuplicates(u64), ScanAgain, SearchMac, SearchDocs, RunIndex, Locate(str), RememberSearch, Recall(SavedSearch), Forget(SavedSearch), Start, Poll, Tick, Go(str), GoTab(str), Back, Forward, Up, Refresh, Query(str), Find, Search(ui.FieldChange), Views, NameLeft, NameShown, NameText(str), Sort(str), Rail, Hidden
     Area { w: f32, h: f32 }
     Press { x: f32, y: f32, wx: f32, wy: f32, row: u64, toggle: bool, range: bool, menu: bool, at: u64 = 0 }
     Drag { x: f32, y: f32 }, Release, Cancel
@@ -754,7 +760,8 @@ priv fn tap(mut s: State, x: f32, y: f32, at: u64) -> bool {
     let quick = recent && at - s.held_at <= 400_000_000
     // Two clicks are done with, so a slower third one is the first of the next two. Whatever they opened, a folder too, can be
     // double-clicked right after. Until it has opened, more clicks change nothing.
-    let more = s.taps < 2 || quick || s.next is .Some(.Open)
+    // One that was on no file, or in a folder that has since been left, isn't the first of two either.
+    let more = (s.taps < 2 && !s.held_name.is_empty()) || quick || s.next is .Some(.Open)
     s.taps = if recent && more && beside(s, x, y) { s.taps + 1 } else { 1 }
     s.tap_x = x
     s.tap_y = y
@@ -858,7 +865,7 @@ priv fn choose_names(mut s: State, names: Vec<str>) {
 }
 
 priv fn spot(s: State) -> Spot {
-    let name = if s.cursor < s.rows.len() && s.picked[s.rows[s.cursor]] { s.items[s.rows[s.cursor]].name.clone() } else { "" }
+    let name = if s.review.checks.is_empty() && s.cursor < s.rows.len() && s.picked[s.rows[s.cursor]] { s.items[s.rows[s.cursor]].name.clone() } else { "" }
     Spot { path: s.path.clone(), query: s.query.clone(), top: s.top, name: move name }
 }
 
@@ -873,6 +880,7 @@ priv fn heading_for(s: State) -> Spot {
 
 /// Asks for a folder. The old one stays on screen until the new one is ready.
 priv fn request(mut s: State, at: Spot) {
+    close_review(mut s)
     // Going somewhere is a choice too. What an earlier change made no longer takes the selection when it is done.
     s.hands += 1
     s.pending_duplicate = .None
@@ -1405,6 +1413,7 @@ priv fn drop_files(mut s: State, files: Vec<str>, copy: bool) {
     }
     if paths.is_empty() { return }
     if dir == trash_dir(s.home) {
+        if !s.review.checks.is_empty() { refuse_cut(mut s); return }
         if copy { say(mut s, "Files can only be moved to the Trash, not copied there.", true, false) }
         else { act(mut s, .Trash { paths: move paths, ids: move ids, drag: true }) }
     } else { act(mut s, .Transfer { paths: move paths, ids: move ids, dir: move dir, destination, copy, cut: false, ask: true, plan: [] }) }
@@ -1545,7 +1554,7 @@ priv fn privacy_job(home: str, path: str, why: Unread) -> Job {
 
 /// What comes by itself or many times a second, and leaves a menu open.
 priv fn keeps_menu(msg: Msg) -> bool {
-    msg is .Cancel || msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_) || msg is .NameLeft || msg is .NameShown || msg is .InSearch(_)
+    msg is .Cancel || msg is .Apart(_) || msg is .OtherLoading(_) || msg is .Poll || msg is .Tick || msg is .Hover(_) || msg is .Press { .. } || msg is .Release || msg is .Drag { .. } || msg is .Area { .. } || msg is .Dismiss(_) || msg is .Edit(_) || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_) || msg is .Twig { .. } || msg is .Slow(_) || msg is .NameLeft || msg is .NameShown || msg is .InSearch(_)
 }
 
 priv fn change(mut s: State, move msg: Msg) {
@@ -1561,6 +1570,7 @@ priv fn change(mut s: State, move msg: Msg) {
     // Save the existing edit before deciding whether a new action may start.
     if s.renaming && (msg is .Tags || msg is .EditPermissions) { after_name(mut s, move msg); return }
     if refuse_visit(mut s, msg) { return }
+    if !s.review.checks.is_empty() && (msg is .Query(_) || msg is .View(_) || msg is .Sort(_) || msg is .Split || msg is .ClearSearch) { close_review(mut s) }
     match move msg {
         .Go(path) => { s.finder = false; go(mut s, path) }
         .GoTab(path) => {
@@ -1683,10 +1693,10 @@ priv fn change(mut s: State, move msg: Msg) {
             let twice = s.taps == 2 && !menu && !toggle && !range && !s.held_name.is_empty() && !s.held_name.starts_with("/")
             if menu { s.taps = 0 }
             let row = if twice && quick { pressed_row(s) } else { under }
-            // Until it is let go or dragged, a slower second click is a click like any other, on what is there now.
-            if twice { s.opens = !quick; s.open_name = s.held_name.clone(); s.open_id = s.held_id.clone() }
-            s.held_name = ""
+            let first = std.mem.replace(mut s.held_name, "")
             if s.menu { s.menu = false; if !menu { return } }
+            // Until it is let go or dragged, a slower second click is a click like any other, on what is there now.
+            if twice { s.opens = !quick; s.open_name = move first; s.open_id = s.held_id.clone() }
             // Clicking away from a name being edited keeps the new name.
             if s.renaming { commit_edit(mut s) }
             // Opening a menu over the current selection during a visit
@@ -1715,6 +1725,7 @@ priv fn change(mut s: State, move msg: Msg) {
             if far { s.opens = false }
             if s.band { band_to(mut s, x, y); by_hand(mut s) }
             else if s.held && !s.lifting && s.picks > 0 && !s.renaming && far && pressed_row(s) != UNKNOWN {
+                if !s.review.checks.is_empty() { s.held = false; s.narrow = false; refuse_cut(mut s); return }
                 s.lifting = true
                 // Let go of the pointer, so the folder or place underneath can light up and take the files.
                 s.held = false
@@ -1734,7 +1745,7 @@ priv fn change(mut s: State, move msg: Msg) {
             s.narrow = false
             if std.mem.replace(mut s.opens, false) {
                 let row = row_for(s, s.open_name, s.open_id)
-                if s.held_name.starts_with("/") { change(mut s, .Go(s.held_id.clone())) } else if row != UNKNOWN { open_row(mut s, row) }
+                if s.open_name.starts_with("/") { change(mut s, .Go(s.open_id.clone())) } else if row != UNKNOWN { open_row(mut s, row) }
             }
         }
         // The button was taken away rather than let go, or let go somewhere else.
@@ -1755,7 +1766,7 @@ priv fn change(mut s: State, move msg: Msg) {
             // A folder deeper down opens straight away.
             s.held_id = if folder { path.clone() } else { folder_of(path) }
             if twice && quick { change(mut s, .Go(s.held_id.clone())); return }
-            s.opens = twice
+            if twice { s.opens = true; s.open_name = path.clone(); s.open_id = s.held_id.clone() }
             s.held_name = path.clone()
             if s.renaming { commit_edit(mut s) }
             by_hand(mut s)
@@ -1894,9 +1905,16 @@ priv fn change(mut s: State, move msg: Msg) {
             let dir = s.path.clone()
             act(mut s, .MakeFolder { dir: move dir })
         }
-        .Trash => { if under_trash(s) { change(mut s, .Delete) } else if s.picks > 0 { let paths = selected(s); let ids = selected_ids(s); act(mut s, .Trash { paths: move paths, ids: move ids }) } }
-        .Copy => { if s.picks > 0 { s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = false; say(mut s, "Copied ${count_of(s.picks)}", false, false) } }
-        .Cut => { if s.picks > 0 { s.cut_ids = Set.new(); for id in selected_ids(s) { let _ = s.cut_ids.insert(id.clone()) }; s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = true; say(mut s, "Cut ${count_of(s.picks)}. Paste where you want ${if s.picks == 1 { "it" } else { "them" }}.", false, false) } }
+        .Trash => {
+            if under_trash(s) { change(mut s, .Delete) }
+            else if s.picks > 0 && !all_copies(mut s) {
+                let paths = selected(s)
+                let ids = selected_ids(s)
+                act(mut s, .Trash { paths: move paths, ids: move ids, checks: s.review.checks.clone(), root: s.path.clone() })
+            }
+        }
+        .Copy => { if s.picks > 0 { s.checked_clip = !s.review.checks.is_empty(); s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = false; say(mut s, "Copied ${count_of(s.picks)}", false, false) } }
+        .Cut => { if !s.review.checks.is_empty() { refuse_cut(mut s); return }; if s.picks > 0 { s.checked_clip = false; s.cut_ids = Set.new(); for id in selected_ids(s) { let _ = s.cut_ids.insert(id.clone()) }; s.clip = selected(s); s.clip_ids = selected_ids(s); s.cut = true; say(mut s, "Cut ${count_of(s.picks)}. Paste where you want ${if s.picks == 1 { "it" } else { "them" }}.", false, false) } }
         .CopyPath => copy_paths(mut s, .Absolute)
         .CopyAs(style) => copy_paths(mut s, style)
         .Duplicate => {
@@ -1911,6 +1929,7 @@ priv fn change(mut s: State, move msg: Msg) {
         .Paste(move_here) => {
             if s.clip.is_empty() { return }
             let copy = !(s.cut || move_here)
+            if !copy && s.checked_clip { refuse_cut(mut s); return }
             let paths = s.clip.clone()
             let dir = s.path.clone()
             if dir == trash_dir(s.home) {
@@ -1950,6 +1969,7 @@ priv fn change(mut s: State, move msg: Msg) {
         .Tags => show_tags(mut s)
         .Tag(value) => toggle_tag(mut s, value)
         .Duplicates => start_duplicates(mut s)
+        .SelectExtras(serial) => select_extras(mut s, serial)
         .ScanAgain => scan_again(mut s)
         .MapDuplicates(serial) => map_duplicates(mut s, serial)
         .ShowDuplicates => show_duplicates(mut s)
@@ -1995,6 +2015,7 @@ priv fn change(mut s: State, move msg: Msg) {
             else if s.arranging { s.arranging = false }
             else if !s.query.is_empty() { clear_search(mut s) }
             else if s.cut { s.cut = false; s.clip = []; if !s.toast_bad && !s.toast_undo { s.toast = "" } }
+            else if !s.review.checks.is_empty() { show_duplicates(mut s) }
             else if s.duplicate_map.here && s.picks == 0 { show_duplicates(mut s) }
             else { clear_picks(mut s); by_hand(mut s) }
         }
@@ -2047,72 +2068,76 @@ priv fn change(mut s: State, move msg: Msg) {
 
 priv struct Choice { title: str, note: str, icon: str, msg: Msg }
 
+@inline(never)
+priv fn append_command(mut list: Vec<Choice>, move c: Choice) { list.push(move c) }
+
 priv fn commands(s: State) -> Vec<Choice> {
     let any = s.picks > 0
     let list: Vec<Choice> = []
-    if can_make_folder(s) { list.push(Choice { title: "New Folder", note: "⇧⌘N", icon: "folder.badge.plus", msg: .NewFolder }) }
-    list.push(Choice { title: "New Tab", note: "⌘T", icon: "plus.square", msg: .TabNew })
-    list.push(Choice { title: "Search This Mac…", note: "Names", icon: "magnifyingglass", msg: .SearchMac })
-    if !s.path.is_empty() && !s.loading { list.push(Choice { title: "Search Document Contents…", note: "PDF & Office", icon: "doc.text", msg: .SearchDocs }) }
-    list.push(Choice { title: if split(s) { "Close Split View" } else { "Split View" }, note: "⌘\\", icon: "rectangle.split.2x1", msg: .Split })
+    if can_make_folder(s) { append_command(mut list, Choice { title: "New Folder", note: "⇧⌘N", icon: "folder.badge.plus", msg: .NewFolder }) }
+    append_command(mut list, Choice { title: "New Tab", note: "⌘T", icon: "plus.square", msg: .TabNew })
+    append_command(mut list, Choice { title: "Search This Mac…", note: "Names", icon: "magnifyingglass", msg: .SearchMac })
+    if !s.path.is_empty() && !s.loading { append_command(mut list, Choice { title: "Search Document Contents…", note: "PDF & Office", icon: "doc.text", msg: .SearchDocs }) }
+    append_command(mut list, Choice { title: if split(s) { "Close Split View" } else { "Split View" }, note: "⌘\\", icon: "rectangle.split.2x1", msg: .Split })
     if split(s) {
-        list.push(Choice { title: "Switch Pane", note: "Tab", icon: "arrow.left.arrow.right", msg: .SwitchPane })
+        append_command(mut list, Choice { title: "Switch Pane", note: "Tab", icon: "arrow.left.arrow.right", msg: .SwitchPane })
         // Offered while the other pane is busy too, and then it says so. Another command would answer to its name otherwise.
         if any && !in_trash(s) && s.other.path != trash_dir(s.home) {
             let destination = pane_title(s, s.other.path)
-            list.push(Choice { title: "Copy to $destination", note: "F5", icon: "doc.on.doc", msg: .Across(true) })
-            list.push(Choice { title: "Move to $destination", note: "F6", icon: "arrow.right", msg: .Across(false) })
+            append_command(mut list, Choice { title: "Copy to $destination", note: "F5", icon: "doc.on.doc", msg: .Across(true) })
+            append_command(mut list, Choice { title: "Move to $destination", note: "F6", icon: "arrow.right", msg: .Across(false) })
         }
     }
     if any {
-        list.push(Choice { title: "Open", note: if return_renames(s) { "⌘↓" } else { "Return" }, icon: "arrow.up.forward", msg: .Open })
-        if !s.renaming && can_edit_access(s) { list.push(Choice { title: "Edit Permissions…", icon: "lock", note: "", msg: .EditPermissions }) }
-        if !s.renaming && can_tag(s) { list.push(Choice { title: "Tags…", note: "", icon: "tag", msg: .Tags }) }
-        if can_choose_app(s) { list.push(Choice { title: "Open With…", note: "", icon: "app", msg: .OpenWith }) }
-        list.push(Choice { title: "Peek", note: "Space", icon: "eye", msg: .Peek })
-        list.push(Choice { title: "Quick Look", note: "⌥Space", icon: "play.rectangle", msg: .Preview })
+        append_command(mut list, Choice { title: "Open", note: if return_renames(s) { "⌘↓" } else { "Return" }, icon: "arrow.up.forward", msg: .Open })
+        if !s.renaming && can_edit_access(s) { append_command(mut list, Choice { title: "Edit Permissions…", icon: "lock", note: "", msg: .EditPermissions }) }
+        if !s.renaming && can_tag(s) { append_command(mut list, Choice { title: "Tags…", note: "", icon: "tag", msg: .Tags }) }
+        if can_choose_app(s) { append_command(mut list, Choice { title: "Open With…", note: "", icon: "app", msg: .OpenWith }) }
+        append_command(mut list, Choice { title: "Peek", note: "Space", icon: "eye", msg: .Peek })
+        append_command(mut list, Choice { title: "Quick Look", note: "⌥Space", icon: "play.rectangle", msg: .Preview })
         let one = s.items[s.rows[chosen(s)]].found
-        if one { list.push(Choice { title: "Show in Its Folder", note: "", icon: "folder", msg: .Enclose }) }
+        if one { append_command(mut list, Choice { title: "Show in Its Folder", note: "", icon: "folder", msg: .Enclose }) }
         let alive = !picked_trash(s)
-        if alive && can_rename(s) { list.push(Choice { title: if s.picks == 1 { "Rename" } else { "Rename ${count_of(s.picks)}…" }, note: if return_renames(s) { "Return" } else { "F2" }, icon: "pencil", msg: .Rename }) }
-        if alive { list.push(Choice { title: "Duplicate", note: "⌘D", icon: "plus.square.on.square", msg: .Duplicate }) }
-        list.push(Choice { title: "Copy", note: "⌘C", icon: "doc.on.doc", msg: .Copy })
-        list.push(Choice { title: "Cut", note: "⌘X", icon: "scissors", msg: .Cut })
-        if alive { list.push(Choice { title: "Compress", note: "", icon: "doc.zipper", msg: .Compress }) }
+        if alive && can_rename(s) { append_command(mut list, Choice { title: if s.picks == 1 { "Rename" } else { "Rename ${count_of(s.picks)}…" }, note: if return_renames(s) { "Return" } else { "F2" }, icon: "pencil", msg: .Rename }) }
+        if alive { append_command(mut list, Choice { title: "Duplicate", note: "⌘D", icon: "plus.square.on.square", msg: .Duplicate }) }
+        append_command(mut list, Choice { title: "Copy", note: "⌘C", icon: "doc.on.doc", msg: .Copy })
+        append_command(mut list, Choice { title: "Cut", note: "⌘X", icon: "scissors", msg: .Cut })
+        if alive { append_command(mut list, Choice { title: "Compress", note: "", icon: "doc.zipper", msg: .Compress }) }
         if can_settle(s) {
-            list.push(Choice { title: "Put Back", note: "", icon: "arrow.uturn.backward", msg: .PutBack })
-            list.push(Choice { title: "Delete Forever…", note: "⌘⌫", icon: "trash.slash", msg: .Delete })
-        } else if !under_trash(s) { list.push(Choice { title: "Move to Trash", note: "⌘⌫", icon: "trash", msg: .Trash }) }
+            append_command(mut list, Choice { title: "Put Back", note: "", icon: "arrow.uturn.backward", msg: .PutBack })
+            append_command(mut list, Choice { title: "Delete Forever…", note: "⌘⌫", icon: "trash.slash", msg: .Delete })
+        } else if !under_trash(s) { append_command(mut list, Choice { title: "Move to Trash", note: "⌘⌫", icon: "trash", msg: .Trash }) }
     }
-    if can_empty(s) { list.push(Choice { title: "Empty Trash…", note: "", icon: "trash.slash", msg: .EmptyTrash }) }
-    if !s.clip.is_empty() { list.push(Choice { title: "Paste ${count_of(s.clip.len())}", note: "⌘V", icon: "doc.on.clipboard", msg: .Paste(false) }) }
+    if can_empty(s) { append_command(mut list, Choice { title: "Empty Trash…", note: "", icon: "trash.slash", msg: .EmptyTrash }) }
+    if !s.clip.is_empty() { append_command(mut list, Choice { title: "Paste ${count_of(s.clip.len())}", note: "⌘V", icon: "doc.on.clipboard", msg: .Paste(false) }) }
     // While something is still being done, they would act on whatever is newest by the time their turn comes.
     let still = s.acting == 0
-    if still && !s.undo.is_empty() { list.push(Choice { title: "Undo ${s.undo}", note: "⌘Z", icon: "arrow.uturn.backward", msg: .Undo }) }
-    if still && !s.redo.is_empty() { list.push(Choice { title: "Redo ${s.redo}", note: "⇧⌘Z", icon: "arrow.uturn.forward", msg: .Redo }) }
-    list.push(Choice { title: "Copy Path", note: "⌥⌘C", icon: "link", msg: .CopyPath })
-    list.push(Choice { title: "Copy Name", note: "", icon: "doc", msg: .CopyAs(.Name) })
-    list.push(Choice { title: "Copy Shell-Quoted Path", note: "", icon: "terminal", msg: .CopyAs(.Shell) })
-    if any { list.push(Choice { title: "Copy Relative Path", note: "", icon: "link", msg: .CopyAs(.Relative) }) }
-    list.push(Choice { title: "Show in Finder", note: "", icon: "macwindow", msg: .Reveal })
-    if s.picks <= 1 { list.push(Choice { title: "Open in Terminal", note: "", icon: "terminal", msg: .Terminal }) }
-    list.push(Choice { title: if s.hidden { "Hide Hidden Files" } else { "Show Hidden Files" }, note: "⇧⌘.", icon: "eye.slash", msg: .Hidden })
-    list.push(Choice { title: if s.rail { "Hide Sidebar" } else { "Show Sidebar" }, note: "⌘B", icon: "sidebar.left", msg: .Rail })
-    list.push(Choice { title: if s.details { "Hide Details" } else { "Get Info" }, note: "⌘I", icon: "sidebar.right", msg: .Details })
-    list.push(Choice { title: "View as List", note: "⌥⌘1", icon: "list.bullet", msg: .View("List") })
-    list.push(Choice { title: "View as Grid", note: "⌥⌘2", icon: "square.grid.2x2", msg: .View("Grid") })
-    list.push(Choice { title: "View by Size", note: "⌥⌘3", icon: "square.split.2x2", msg: .View("Sizes") })
-    list.push(Choice { title: "View as Veins", note: "⌥⌘4", icon: "point.3.connected.trianglepath.dotted", msg: .View("Veins") })
-    if can_scan(s) { list.push(Choice { title: "Find Duplicates", note: "", icon: "doc.on.doc", msg: .Duplicates }) }
-    if !s.previous_scan.paths.is_empty() {
+    if still && !s.undo.is_empty() { append_command(mut list, Choice { title: "Undo ${s.undo}", note: "⌘Z", icon: "arrow.uturn.backward", msg: .Undo }) }
+    if still && !s.redo.is_empty() { append_command(mut list, Choice { title: "Redo ${s.redo}", note: "⇧⌘Z", icon: "arrow.uturn.forward", msg: .Redo }) }
+    append_command(mut list, Choice { title: "Copy Path", note: "⌥⌘C", icon: "link", msg: .CopyPath })
+    append_command(mut list, Choice { title: "Copy Name", note: "", icon: "doc", msg: .CopyAs(.Name) })
+    append_command(mut list, Choice { title: "Copy Shell-Quoted Path", note: "", icon: "terminal", msg: .CopyAs(.Shell) })
+    if any { append_command(mut list, Choice { title: "Copy Relative Path", note: "", icon: "link", msg: .CopyAs(.Relative) }) }
+    append_command(mut list, Choice { title: "Show in Finder", note: "", icon: "macwindow", msg: .Reveal })
+    if s.picks <= 1 { append_command(mut list, Choice { title: "Open in Terminal", note: "", icon: "terminal", msg: .Terminal }) }
+    append_command(mut list, Choice { title: if s.hidden { "Hide Hidden Files" } else { "Show Hidden Files" }, note: "⇧⌘.", icon: "eye.slash", msg: .Hidden })
+    append_command(mut list, Choice { title: if s.rail { "Hide Sidebar" } else { "Show Sidebar" }, note: "⌘B", icon: "sidebar.left", msg: .Rail })
+    append_command(mut list, Choice { title: if s.details { "Hide Details" } else { "Get Info" }, note: "⌘I", icon: "sidebar.right", msg: .Details })
+    append_command(mut list, Choice { title: "View as List", note: "⌥⌘1", icon: "list.bullet", msg: .View("List") })
+    append_command(mut list, Choice { title: "View as Grid", note: "⌥⌘2", icon: "square.grid.2x2", msg: .View("Grid") })
+    append_command(mut list, Choice { title: "View by Size", note: "⌥⌘3", icon: "square.split.2x2", msg: .View("Sizes") })
+    append_command(mut list, Choice { title: "View as Veins", note: "⌥⌘4", icon: "point.3.connected.trianglepath.dotted", msg: .View("Veins") })
+    if can_scan(s) { append_command(mut list, Choice { title: "Find Duplicates", note: "", icon: "doc.on.doc", msg: .Duplicates }) }
+    if can_select_extras(s) { append_command(mut list, Choice { title: "Select Extra Copies", note: "Last scan", icon: "doc.on.doc", msg: .SelectExtras(s.previous_scan.serial) }) }
+    if !s.previous_scan.paths.is_empty() || s.previous_scan.invalidated {
         let folder = display_name(title_of(s, s.previous_scan.folder))
-        list.push(Choice { title: "Show Duplicates in “$folder”", note: "Last scan", icon: "doc.on.doc", msg: .ShowDuplicates })
+        append_command(mut list, Choice { title: "Show Duplicates in “$folder”", note: if s.previous_scan.invalidated { "Out of date" } else { "Last scan" }, icon: "doc.on.doc", msg: .ShowDuplicates })
     }
     search_commands(s, mut list)
-    list.push(Choice { title: "Settings…", note: "⌘,", icon: "gearshape", msg: .Preferences })
+    append_command(mut list, Choice { title: "Settings…", note: "⌘,", icon: "gearshape", msg: .Preferences })
     favorite_commands(s, mut list)
     for key in ["Name", "Date Modified", "Size", "Kind"] {
-        list.push(Choice { title: "Sort by $key", note: "", icon: "arrow.up.arrow.down", msg: .Sort(key.clone()) })
+        append_command(mut list, Choice { title: "Sort by $key", note: "", icon: "arrow.up.arrow.down", msg: .Sort(key.clone()) })
     }
     list
 }

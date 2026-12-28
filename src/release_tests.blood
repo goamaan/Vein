@@ -1,5 +1,29 @@
 namespace vein
 
+test "signed app checks require SHA-256 alone, 16 KiB pages and both final sizes within budget" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vein-signed")?
+        defer tmp.close_quiet()
+        let root = std.sys.Fs.resolve(tmp.path())?
+        std.sys.write_text("$root/check.sh", std.sys.Fs.read_text("scripts/check-signed-app.sh")?)?
+        std.sys.Fs.make_dir_all("$root/Test.app/Contents/MacOS")?
+        std.sys.write_text("$root/Test.app/Contents/MacOS/Vein", "1234")?
+        std.sys.write_text("$root/Test.app/Contents/Info.plist", "ab")?
+        // Only stub the signing tool's display. Measure actual files with the production script.
+        let probe = r#"codesign() { cat signature; }; source check.sh Test.app limits"#
+        for (hash, page, binary, bundle, ok) in [
+            ("sha256", "16384", 4u64, 6u64, true), ("sha1,sha256", "16384", 4u64, 6u64, false),
+            ("sha256", "4096", 4u64, 6u64, false), ("sha256", "", 4u64, 6u64, false),
+            ("sha256", "16384", 3u64, 6u64, false), ("sha256", "16384", 4u64, 5u64, false)
+        ] {
+            std.sys.write_text("$root/signature", "Hash choices=$hash\nPage size=$page\n")?
+            std.sys.write_text("$root/limits", "binary.bytes 1 $binary\nbundle.bytes 2 $bundle\n")?
+            let result = std.sys.Process.run_status(ci_command(root, "/bin/bash", ["-c", probe.clone()]))?
+            assert (result.status is .Code { code: 0 }) == ok
+        }
+    }
+}
+
 // Drive the actual local CLI against a disposable Git repository and offline transports.
 // The successful path pins a merge, advances main, resumes staging and stops before publish.
 test "release rehearsal refuses changed bytes, wrong refs, skipped checks and missing approvals" {

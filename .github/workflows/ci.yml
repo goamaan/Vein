@@ -47,17 +47,64 @@ jobs:
           git diff --exit-code HEAD --
           echo "Tested $GITHUB_SHA tree $(git rev-parse HEAD^{tree})" >> "$GITHUB_STEP_SUMMARY"
 
+  version_size:
+    name: Measure version on macOS
+    needs: suite
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.head.repo.id == github.event.repository.id && startsWith(github.head_ref, 'release/v')
+    runs-on: macos-15
+    timeout-minutes: 30
+    outputs:
+      measured: ${{ steps.size.outputs.measured }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/blood
+      - name: Check the same tree against both shipped size limits
+        id: size
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          blood pkg fetch
+          git diff --exit-code -- package.lock
+          make app SIGN=-
+          git diff --exit-code HEAD --
+          {
+            echo "Hosted size for $GITHUB_SHA (tree $(git rev-parse HEAD^{tree}))"
+            echo '~~~'
+            xcodebuild -version
+            xcrun --show-sdk-version
+            xcrun ld -v 2>&1
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          bash scripts/check-signed-app.sh dist/Vein.app tests/budgets.conf | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          echo "measured=yes" >> "$GITHUB_OUTPUT"
+
   check:
     # Neither a skipped draft nor a manual run may report the protected name.
     name: ${{ github.event_name == 'workflow_dispatch' && 'release-check' || github.event.pull_request.draft && 'draft' || 'check' }}
-    needs: suite
+    needs: [suite, version_size]
     # A skipped required job can allow a merge. Run even on failure and
     # cancellation, and only accept a successful verification job.
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require the complete suite to pass
+      - name: Require the complete suite and any required size measurement
         env:
           RESULT: ${{ needs.suite.result }}
-        run: test "$RESULT" = success
+          VERSION_PR: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/v') }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
+          SIZE_RESULT: ${{ needs.version_size.result }}
+          MEASURED: ${{ needs.version_size.outputs.measured }}
+        run: |
+          test "$RESULT" = success
+          case "$VERSION_PR" in
+            true)
+              test "$SAME_REPO" = true
+              test "$SIZE_RESULT" = success
+              test "$MEASURED" = yes
+              ;;
+            false) ;;
+            *) exit 1 ;;
+          esac

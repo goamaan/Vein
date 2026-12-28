@@ -27,6 +27,10 @@ For PRs, the owner runs `make verify-pr PR=123` on a trusted Mac branch before p
 
 # Budgets
 
+The local `verify-pr` guard reads the `# verify-pr.text-end` directive in [budgets.conf](budgets.conf). It checks the largest section end relative to the Mach-O `__TEXT` segment start, including headers and alignment but excluding padding at the end of the segment. Missing or incomplete measurements fail verification. This early warning runs only on the review Mac. Ready same-repository `release/v*` PRs must also pass the actual executable and bundle limits on GitHub macOS.
+
+In [the matched signing run](https://github.com/goamaan/Vein/actions/runs/52109469942), the hosted binary used 113,872 bytes outside `__TEXT`. With 188 pages it measured 3,194,064 bytes. Another 16,384-byte page would exceed the 3,200,000-byte limit. The hosted section end was 5,264 bytes higher than local (3,069,876 vs 3,064,612), also true for [the three-helper build](https://github.com/goamaan/Vein/actions/runs/52107461663) (3,067,828 vs 3,062,564). The local guard reserves 6,144 bytes from 3,080,192. Re-measure after a toolchain change. Raising the guard requires new paired measurements in the PR.
+
 Run `blood pkg fetch` after cloning. `make budgets` builds the release app, then runs the release-mode Blood benchmark twice in separate processes. `make check smoke` runs the complete CI suite. Each process rejects missing or unknown metrics and proves that increasing any one reading to its limit plus one fails the corresponding check. The printed change is the signed difference from the baseline in budgets.conf. A change to a limit needs a measured reason and a council review.
 
 - Binary and bundle measurements count logical file bytes, including the ad hoc signature. Startup measures three complete launches of that bundle, from creating the synthetic home through listing, rendering an offscreen frame and exiting. It includes the shell and PNG write. Peak RSS is the benchmark process high-water mark in bytes.

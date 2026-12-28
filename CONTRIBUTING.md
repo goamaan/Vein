@@ -22,6 +22,8 @@ Only the owner runs the Mac suite for PRs. There is no self-hosted runner and no
 3. Run `make verify-pr PR=123` with the actual PR number. It takes the shared verification lock, sets the previous result to pending, checks out the exact local commit in a temporary repository, fetches locked packages and runs `make -j2 -f scripts/ci.mk ci-all`. It checks the working tree, branch and PR again before recording success.
 4. Push that exact commit, then mark the PR ready. For an already-ready PR, verify before pushing. GitHub checks the actual merge parents, ancestry, tree, stack manifest if present and exact local result on Linux. An absent, failed or stale result fails the required check.
 
+`verify-pr` also checks the [unrounded end of the executable’s text segment](tests/README.md#budgets) before recording a pass. Ready `release/v*` PRs from this repository need a second size measurement on GitHub macOS. Other PRs use only Linux on GitHub.
+
 The non-secret Actions variable `VEIN_MAC_PR_123` holds a version, pass marker, repository ID, PR number, base SHA, head SHA and tree ID. Treat it as public. The workflow token has only contents read access. This trusts maintainers who can write variables or change CI. GitHub does not independently repeat the Mac tests until release.
 
 Changing a variable alone does not start a workflow or revoke a finished check. After a failed verification, keep the PR in draft, fix the failure, verify again and trigger a new ready event. Do the same if CI started before the result was available. Once a PR closes, the owner can remove its record with `gh variable delete VEIN_MAC_PR_123 --repo goamaan/Vein`.

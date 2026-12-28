@@ -213,15 +213,15 @@ priv fn recall_search(mut s: State, saved: SavedSearch) {
 
 priv fn search_commands(s: State, mut list: Vec<Choice>) {
     if !s.query.trim().is_empty() && (!s.loading || s.again) && complete_query(s) {
-        list.push(Choice { title: if saved_index(s) == UNKNOWN { "Save Search" } else { "Remove Saved Search" }, note: "", icon: "bookmark", msg: .RememberSearch })
+        append_command(mut list, Choice { title: if saved_index(s) == UNKNOWN { "Save Search" } else { "Remove Saved Search" }, note: "", icon: "bookmark", msg: .RememberSearch })
     }
     for q in s.saved {
         let label = "${q.query} · ${short_path(s, q.path)}"
-        list.push(Choice { title: "Saved Search · $label", note: "", icon: "bookmark", msg: .Recall(q.clone()) })
-        list.push(Choice { title: "Remove Saved Search · $label", note: "", icon: "bookmark.slash", msg: .Forget(q.clone()) })
+        append_command(mut list, Choice { title: "Saved Search · $label", note: "", icon: "bookmark", msg: .Recall(q.clone()) })
+        append_command(mut list, Choice { title: "Remove Saved Search · $label", note: "", icon: "bookmark.slash", msg: .Forget(q.clone()) })
     }
     for (label, example) in [("Images", "kind:image"), ("PDFs", "kind:pdf"), ("Files Larger Than 100 MB", "size:>100mb"), ("Files Changed Today", "modified:today"), ("Files Changed This Week", "modified:week")] {
-        list.push(Choice { title: "Find $label", note: example.clone(), icon: "line.3.horizontal.decrease.circle", msg: .Query(example.clone()) })
+        append_command(mut list, Choice { title: "Find $label", note: example.clone(), icon: "line.3.horizontal.decrease.circle", msg: .Query(example.clone()) })
     }
 }
 

@@ -1,0 +1,58 @@
+dir saved
+file a.txt text
+file b.txt text
+file c.txt text
+file saved/c.txt text
+settle
+key k c
+type Find Duplicates
+key Enter
+settle
+key e co
+settle
+expect selection b.txt c.txt saved/c.txt
+# A drag on an extra is not a second way into the Trash.
+down 332 130
+move 408 134
+up 408 134
+settle
+expect no-drag
+expect says You can only move these copies to the Trash here.
+# Single click narrows to a subset. The kept file is still checked.
+down 340 160
+up 340 160
+settle
+expect selected c.txt
+replace a.txt edit
+choose Move to Trash
+settle
+expect file c.txt text
+expect file a.txt edit
+expect says Moved 0 to the Trash. Left 1 because a copy changed.
+expect shows Scan Again
+key F5
+settle
+expect shows Copy 1 of 3
+key e co
+settle
+expect selection c.txt saved/c.txt
+key Home
+settle
+expect selected b.txt
+expect shows Keep
+key a c
+key Back c
+settle
+expect says That’s every copy in 1 set. Leave one unselected.
+expect selection b.txt c.txt saved/c.txt
+expect file b.txt text
+expect file c.txt text
+expect file saved/c.txt text
+key Home
+settle
+expect selected b.txt
+key Back c
+settle
+key z c
+settle
+expect file b.txt text

@@ -18,9 +18,63 @@ priv extern service Probe {
     @objc("draggingSession:endedAtPoint:operation:") fn end(view: Obj, session: Option<Obj>, move at: Dot, op: u64)
     @objc("rightMouseDown:") fn down(view: Obj, event: Option<Obj>)
     @objc("rightMouseUp:") fn up(view: Obj, event: Option<Obj>)
+    @objc("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:")
+    fn mouse(cls: Obj, kind: u64, move at: Dot, mods: u64, time: f64, window: i64, context: Option<Obj>, number: i64, clicks: i64, pressure: f32) -> Option<Obj>
     @objc("draggingEntered:") fn entered(view: Obj, info: Option<Obj>) -> u64
     @objc("performDragOperation:") fn drop(view: Obj, info: Option<Obj>) -> u64
     @objc("draggingSession:sourceOperationMaskForDraggingContext:") fn mask(view: Obj, session: Option<Obj>, context: i64) -> u64
+}
+
+/// Right-clicks a file, and then nothing, in Vein's own window code. The events are AppKit's, made here and handed straight to
+/// a view that isn't on screen, so no pointer moves and no other app is involved. Returns what is still open afterwards.
+priv fn menu_after(home: str, x: f64, y: f64, row: u64) -> (bool, u64) needs { Mac, Probe, Darwin, ui.WindowHost, std.sys.Fs, std.sys.Clock } {
+    let window = ui.Window.open(880.0, 610.0, "Menu", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+    assert window.is_open()
+    defer window.close()
+    let .Some(cls) = Mac.find_class(c"UiMetalView") else { assert false; return (false, 0) }
+    let view = Probe.init(Mac.alloc(cls), Area { x: 0.0, y: 0.0, w: 880.0, h: 610.0 })
+    Probe.set_host(view, window.core.host_handle())
+    let on = new_lines()
+    defer release_lines(move on)
+    let s = State { home: home.clone(), tabs: [Tab { here: Spot { path: "$home/A" } }] }
+    s.places = find_places(home, false)
+    s.meter = Darwin.blank(8, 8)
+    defer Darwin.give_up(s.meter)
+    request(mut s, Spot { path: "$home/A" })
+    for job in std.mem.replace(mut s.outbox, []) { if job is .List { .. } { assert on.read.try_send(job.clone()).is_ok() } }
+    reader(on.read, on.replies, home, "", true)
+    let .Ok(listed) = on.replies.try_recv() else { assert false; return (false, 0) }
+    hear(mut s, move listed)
+    assert s.rows.len() == 2
+    let scene = ui.Scene.new<Msg>(880.0, 610.0)
+    let _ = scene.step_host_with(s, mut window, draw)
+    let empty = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
+    let inbox: Vec<ui.engine.HostEvent> = Vec.filled(16, empty)
+    let now: u64 = 0
+    // The pointer comes over the list, the right button goes down and up there, and half a second goes by.
+    for part in ["to", "over", "click"] {
+        // AppKit counts from the bottom of the window.
+        let at = Dot { x: if part == "to" { x - 20.0 } else { x }, y: 610.0 - y }
+        for kind in [6u64, 3, 4] {
+            if (part == "click") == (kind == 6) { continue }
+            let .Some(event) = Probe.mouse(Mac.event_class(), kind, Dot { x: at.x, y: at.y }, 0, 0.0, 0, .None, 0, 1, 1.0) else { assert false; return (false, 0) }
+            if kind == 6 { tell(view, 3, 0, Mac.place(event)) } else if kind == 3 { Probe.down(view, .Some(event)) } else { Probe.up(view, .Some(event)) }
+        }
+        let count = window.poll(0, mut inbox.items.slice_mut(0, 16))
+        assert count > 0
+        for i in 0..count {
+            now = inbox[i].t_ns
+            let _ = ui.engine.dispatch_host_event_with(inbox[i], mut scene, mut s, draw, |mut state, move msg, move cmds| { provide { std.sys.SystemFs, std.sys.Clock.Live, Mac, Darwin, ui.WindowHost } { update(mut state, move msg, mut cmds, on) }; move cmds })
+            let _ = scene.step_host_with(s, mut window, draw)
+        }
+        if part == "over" { assert s.hover == row } else if part == "click" { assert s.menu }
+        for _ in 0..30u64 {
+            now += 16_666_667
+            scene.input_with(mut s, .Tick { now_ns: now }, draw, |mut state, move msg, move cmds| { provide { std.sys.SystemFs, std.sys.Clock.Live, Mac, Darwin, ui.WindowHost } { update(mut state, move msg, mut cmds, on) }; move cmds })
+            let _ = scene.step_host_with(s, mut window, draw)
+        }
+    }
+    (s.menu, s.picks)
 }
 
 // A view reading the viewport (including Vein's browser) forces a normal
@@ -96,6 +150,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         assert inbox[8].kind == 7 && inbox[8].a == KEY_DRAG_END.to_i32()
         assert Probe.mask(instance, .None, 1) == 17 && Probe.mask(instance, .None, 0) == 1
     }
+    provide { Mac, Probe, Darwin, ui.WindowHost, std.sys.Clock.Live } {
+        for (y, row, picks) in [(100.0f64, 0u64, 1u64), (500.0, UNKNOWN, 0)] {
+            let (open, on) = menu_after(path, 500.0, y, row)
+            assert open && on == picks
+        }
+    }
+    std.sys.Stdio.eprintln("a right-click menu stays open")
     std.sys.Stdio.eprintln("registered callbacks, synthetic right-click and drag-mask dispatch passed")
     0
 }

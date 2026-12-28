@@ -2041,6 +2041,31 @@ test "a slower second click on one of several selected files drags them all, or 
     }
 }
 
+test "a held second click opens its file, and one in a branch counts, only if nothing but the same folder was read" {
+    for (what, reply, file, twig) in [
+        ("read again", Reply.Listed { gen: 1, path: "/demo/Work", items: [], ok: true, stamp: 1, locked: false, took: 1 }, true, false)
+        ("other half", .Listed { gen: 1, path: "/demo/Work/Archive", items: [], ok: false, stamp: 1, locked: false, took: 1, other: true }, true, true)
+        ("another folder", .Listed { gen: 1, path: "/demo/Work/Archive", items: [], ok: true, stamp: 1, locked: false, took: 1 }, false, false)
+        ("refused", .Listed { gen: 1, path: "/demo/Work", items: [], ok: false, stamp: 1, locked: true, took: 1 }, false, false)
+        ("files changed", .Acted { out: Outcome {} }, false, false)
+        ("its branch grown", .Grown { gen: 1, twig: Twig { name: "Archive" } }, true, false)
+        ("another branch grown", .Grown { gen: 1, twig: Twig { name: "Arch" } }, true, true)
+        ("looked at", .Checked { path: "/demo/Work", stamp: 1, places: [] }, true, true)
+        ("counted", .Sized { gen: 1, name: "Archive", bytes: 1 }, true, true)
+    ] {
+        for (name, stays) in [("file 1.txt", file), ("/demo/Work/Archive/Old", twig)] {
+            let s = sample(9)
+            s.opens = true
+            s.open_name = name.clone()
+            s.held_name = name.clone()
+            hear(mut s, reply.clone())
+            assert "$what $name ${s.opens}" == "$what $name $stays"
+            // The same goes for the first click of two inside a branch. One on a file is looked for again.
+            if name.starts_with("/") { assert "$what ${s.held_name.is_empty()}" == "$what ${!stays}" }
+        }
+    }
+}
+
 test "a folder deeper in Veins opens at the same pace, and only if both clicks are on it" {
     for (pace, gap, same) in [(500u64, 499u64, true), (500, 501, true), (200, 199, true), (200, 201, true), (2000, 1999, true), (2000, 1999, false)] {
         let s = sample(3)

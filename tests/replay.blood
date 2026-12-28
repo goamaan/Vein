@@ -37,6 +37,11 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, stall_wor
     blank_thumbs(on.enlarge, on.replies)
     while on.index.len() > 0 {
         let .Ok(job) = on.index.try_recv() else { break }
+        if job is .CheckCopies { serial, root, rows, hands } {
+            assert root.starts_with("${s.home}/")
+            let (checked, skipped) = checked_sets(rows, root)
+            assert on.replies.try_send(.CopiesReady { serial, hands, rows: move checked, skipped }).is_ok()
+        }
         if job is .Duplicates { serial, folder, home, hidden } {
             assert folder.starts_with("${s.home}/") && home == s.home
             let result = duplicate_files(folder, home, hidden, on.index, on.replies, serial)
@@ -51,7 +56,8 @@ priv fn pump(on: Lines, s: State, store: str, stall: str, refuse: str, stall_wor
     }
     while on.watch.len() > 0 { let _ = on.watch.try_recv() }
     while on.looks.len() > 0 {
-        if (on.looks.try_recv()) is .Ok(path) { log.push("qlmanage ${leaf(path)}") }
+        let .Ok(.QuickLook(path)) = on.looks.try_recv() else { assert false; break }
+        log.push("qlmanage ${leaf(path)}")
     }
     while on.help.len() > 0 {
         let .Ok(job) = on.help.try_recv() else { break }
@@ -228,6 +234,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             assert target == start || target.starts_with("$start/")
             match p[1] {
                 "path" => assert s.path == target
+                "queued" => assert stall_work && on.work.len() == (std.num.parse_u64(p[2]) ?? UNKNOWN)
                 "unselected" => assert s.picks == 0
                 "no-menu" => assert !s.menu
                 "selected" => assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == p[2]
@@ -330,9 +337,9 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             // Input has no right button, so send what the list makes of one, or what it would for the row given.
             let x = std.num.parse_f32(p[1]) ?? 0.0
             let y = std.num.parse_f32(p[2]) ?? 0.0
-            let msg: Msg = if p.len() > 3 { .Press { x, y, wx: x, wy: y, row: std.num.parse_u64(p[3]) ?? UNKNOWN, toggle: false, range: false, menu: true } } else {
+            let msg: Msg = if p.len() > 3 { .Press { x, y, wx: x, wy: y, row: std.num.parse_u64(p[3]) ?? UNKNOWN, toggle: false, range: false, menu: true, at: std.sys.Clock.Test.reading() } } else {
                 let .Some(r) = scene.rect_of(list_id()) else { assert false; return }
-                let .Send(press) = list_input(s, ui.InputEvent { kind: .Down { button: .Right, clicks: 1 }, x: x - r.x, y: y - r.y, rect: r, mods: ui.Mods {}, time_ns: 0 }) else { assert false; return }
+                let .Send(press) = list_input(s, ui.InputEvent { kind: .Down { button: .Right, clicks: 1 }, x: x - r.x, y: y - r.y, rect: r, mods: ui.Mods {}, time_ns: std.sys.Clock.Test.reading() }) else { assert false; return }
                 move press
             }
             provide { std.sys.Clock.Fixed, Mac, Darwin, ui.WindowHost } {

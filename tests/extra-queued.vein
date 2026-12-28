@@ -1,0 +1,27 @@
+file a.txt long-text
+file b.txt long-text
+file c.txt short
+file d.txt short
+settle
+key k c
+type Find Duplicates
+key Enter
+settle
+key e co
+settle
+expect selection b.txt d.txt
+stall-work
+key Back c
+frames 3
+expect selection b.txt d.txt
+key Back c
+frames 3
+expect file b.txt long-text
+expect file d.txt short
+expect queued 2
+release-work
+settle
+expect file a.txt long-text
+expect file c.txt short
+expect absent b.txt
+expect absent d.txt

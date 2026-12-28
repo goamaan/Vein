@@ -1,0 +1,25 @@
+file a.txt text
+file b.txt text
+settle
+key k c
+type Find Duplicates
+key Enter
+settle
+key e co
+settle
+expect selected b.txt
+stall-work
+key Back c
+frames 3
+key Home
+frames 3
+expect selected a.txt
+key Back c
+frames 3
+expect file a.txt text
+expect file b.txt text
+expect queued 2
+release-work
+settle
+expect file a.txt text
+expect absent b.txt

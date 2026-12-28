@@ -649,7 +649,8 @@ priv fn forget_picture(mut s: State, next: str) -> bool needs { ui.WindowHost } 
 }
 
 /// Takes what the workers have finished. Folder sizes come in crowds, so they are applied in one pass.
-priv fn receive(mut s: State, on: Lines) needs { ui.WindowHost } {
+priv fn receive(mut s: State, on: Lines) needs { ui.WindowHost, std.sys.Clock } {
+    let reviewing = !s.review.checks.is_empty()
     let sizes: Map<str, u64> = Map.new()
     for _ in 0..64 {
         let .Ok(r) = on.replies.try_recv() else { break }
@@ -659,6 +660,7 @@ priv fn receive(mut s: State, on: Lines) needs { ui.WindowHost } {
         if r is .Drawn { key, pic } { keep_picture(mut s, key, pic) } else { hear(mut s, move r) }
     }
     if sizes.len() > 0 { take_sizes(mut s, sizes) }
+    if !reviewing && !s.review.checks.is_empty() { set_zones(mut s.items) }
 }
 
 priv fn take_sizes(mut s: State, sizes: Map<str, u64>) {
@@ -746,13 +748,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
             clock(mut s)
             cmds.after(std.time.millis(1000), .Tick)
         }
-        .Poll => {
-            let reviewing = !s.review.checks.is_empty()
-            s.polling = false
-            receive(mut s, on)
-            if !reviewing && !s.review.checks.is_empty() { set_zones(mut s.items) }
-            read_flow(mut s)
-        }
+        .Poll => { s.polling = false; receive(mut s, on); read_flow(mut s) }
         .Preview => {
             if s.picks > 0 {
                 let path = full(s, s.rows[chosen(s)])

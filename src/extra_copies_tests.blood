@@ -109,7 +109,7 @@ test "extra copies refuse the entire Trash command after Select All, shift or co
         if method == "all" { change(mut s, .SelectAll) }
         else {
             s.anchor = 2
-            change(mut s, .Press { x: 10.0, y: 10.0, wx: 10.0, wy: 10.0, row: 0, clicks: 1, toggle: method == "command", range: method == "shift", menu: false })
+            change(mut s, .Press { x: 10.0, y: 10.0, wx: 10.0, wy: 10.0, row: 0, toggle: method == "command", range: method == "shift", menu: false })
             change(mut s, .Release)
         }
         change(mut s, .Trash)
@@ -265,4 +265,25 @@ test "extra copies offer Scan Again even when no files from an incomplete scan c
     assert words(drawn(s, 480.0, 320.0)).contains("Scan Again")
     change(mut s, .ScanAgain)
     assert s.indexed.waiting && s.indexed.folder == s.path
+}
+
+test "extra copies keep rows paired with checks through preferences and late replies" {
+    let s = sample_review()
+    s.gen = 2
+    s.sort = "Size"
+    s.down = true
+    s.sizing = true
+    change(mut s, .Preferences)
+    change(mut s, .Option { key: "Motion", value: "Reduced" })
+    assert s.options.motion == "reduced"
+    change(mut s, .Escape)
+    hear(mut s, .Listed { gen: s.gen - 1, path: s.path.clone(), items: one_file("other"), ok: true, stamp: 2, locked: false, took: 1 })
+    hear(mut s, .Counted { gen: s.gen })
+    assert !s.sizing && s.rows.len() == 5 && s.picks == 3
+    for i in 0..5u64 {
+        assert s.rows[i] == i && s.items[i].identity == s.review.checks[i].file.id
+        assert full(s, i) == s.review.checks[i].file.path
+    }
+    change(mut s, .Hidden)
+    assert s.loading && !protected_selection(s) && s.picks == 0 && s.want.is_empty()
 }

@@ -1,0 +1,25 @@
+file a.txt text
+file b.txt text
+settle
+key k c
+type Find Duplicates
+key Enter
+settle
+key e co
+settle
+expect selected b.txt
+key F2
+settle
+type changed
+stall .
+key Enter
+frames 15
+expect loading
+expect file changed.txt text
+expect unselected
+key Back c
+frames 5
+release .
+settle
+expect file changed.txt text
+expect file a.txt text

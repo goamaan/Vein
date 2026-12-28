@@ -4,6 +4,8 @@ file second.txt identical
 file next.txt extra
 file extras.txt extra
 settle
+key 2 co
+settle
 key k c
 type Find Duplicates
 key Enter
@@ -15,8 +17,24 @@ settle
 expect selected extras.txt
 expect rows 2
 expect shows Keep
+# Click Results, then repeat the skipped-set case and return via Esc.
+down 253 70
+up 253 70
+settle
+expect view Grid
+expect unselected
+expect shows Scan Again   F5
+replace Archive/first.txt identical
+key F5
+settle
+replace Archive/first.txt different
+key e co
+settle
+expect view List
+expect selected extras.txt
 key Esc
 settle
+expect view Grid
 expect unselected
 expect shows Scan Again   F5
 key F5
@@ -33,4 +51,5 @@ settle
 expect selected extras.txt
 key Esc
 settle
+expect view Grid
 expect unselected

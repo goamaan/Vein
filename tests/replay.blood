@@ -234,6 +234,7 @@ priv fn play(script: str, home: str, out: str) needs { std.sys.Fs, std.sys.Stdio
             assert target == start || target.starts_with("$start/")
             match p[1] {
                 "path" => assert s.path == target
+                "queued" => assert stall_work && on.work.len() == (std.num.parse_u64(p[2]) ?? UNKNOWN)
                 "unselected" => assert s.picks == 0
                 "no-menu" => assert !s.menu
                 "selected" => assert s.picks == 1 && s.items[s.rows[chosen(s)]].name == p[2]

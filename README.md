@@ -1,21 +1,25 @@
 <p align="center"><img src="assets/Vein.svg" width="112" alt=""></p>
 <h1 align="center">Vein</h1>
-<p align="center">A fast, native Finder replacement for macOS, written in <a href="https://blood-lang.org">Blood</a>.</p>
-<p align="center">Find duplicates by content, save searches and work in two folders at once.</p>
+<p align="center">Find duplicate files on a size map, save searches and work in two folders side by side.</p>
+<p align="center">A native Finder replacement for macOS, written in <a href="https://blood-lang.org">Blood</a>.</p>
 
-<p align="center"><strong><a href="https://github.com/goamaan/Vein/releases/download/v0.3.0/Vein-macOS.zip">Download Vein 0.3.0</a></strong> · 1.86 MB ZIP · Apple silicon · macOS 15 or later</p>
+<p align="center"><strong><a href="https://github.com/goamaan/Vein/releases/download/v0.4.0/Vein-macOS.zip">Download Vein 0.4.0</a></strong> · 1.88 MB ZIP · Apple silicon · macOS 15 or later</p>
 
-![Vein groups Teaser.mov and Preview.mov together because their contents match](assets/screenshots/duplicates.png)
+![The size map marks Preview.mov and Teaser.mov as Set 1 and shows one more copy inside Archive](assets/screenshots/duplicate-map.png)
 
 ## Find the same file under different names
 
-Is `Teaser.mov` in Archive the same video as `Preview.mov` in Delivery’s Trailers folder? Press ⌘K and choose **Find Duplicates**. Vein compares file contents in the open folder and its subfolders. In this example the two videos match byte for byte.
+Are `Preview.mov` and `Teaser.mov` the same file? Open the project folder, press ⌘K and choose **Find Duplicates**. Vein compares files byte for byte, including those in subfolders. Here the two videos are identical, and there’s a third copy called `Trailer.mov` in Archive.
 
-Press Return to reveal a copy in its folder. **Show Duplicates** in ⌘K brings back the last results. The scan never deletes anything.
+![Vein lists all three copies with their folders and a Show on Size Map button](assets/screenshots/duplicates.png)
+
+Choose **Show on Size Map** (⌥⌘3) to see how much space the copies take up. Matching files share a set number. A folder marked **1 copy** contains one matching file. Double-click the folder to look inside.
+
+Click **Results** to return to the list. Press Return on a match to reveal it in its folder. To reopen the last results, type **Show Duplicates** in ⌘K. The scan never deletes anything.
 
 ## Save a search you’ll use again
 
-Press ⌘F in a project folder and type `kind:pdf size:>5mb` to find large PDFs. Click the bookmark to save the folder and query together. Next time, type **Saved Search** in ⌘K and choose it to see what matches now.
+In a project folder, press ⌘F and type `kind:pdf size:>5mb` to find large PDFs. Press ⌘F again to replace the query. Click the bookmark to save the folder and query together. Next time, type **Saved Search** in ⌘K and choose it to see what matches now.
 
 - **Search this folder.** ⌘F filters the open folder, then searches subfolders by name and looks inside text and code files up to 2 MB. Combine a phrase with filters like `modified:week` or `ext:csv`.
 - **Search by Finder tag.** Select a file or folder and choose **Tags** in ⌘K to add or remove a tag. Try `tag:"Needs Review"` in ⌘F.
@@ -35,7 +39,7 @@ If there’s already a `Credits.txt` in Delivery, Vein shows the sizes and dates
 
 ## See where your disk space went
 
-In **Veins** (⌥⌘4), the thicker the branch, the more space it takes. Here, Archive takes up 25.9 MB, and 18.9 MB of that is the video we found in two places. Double-click a folder to explore it, or switch to the **size map** (⌥⌘3) to compare files and folders by area.
+In **Veins** (⌥⌘4), the thicker the branch, the more space it takes. In this example, `Teaser.mov` accounts for 18.9 MB of the 25.9 MB in Archive. Double-click a folder to explore it, or switch to the **size map** (⌥⌘3) to compare files and folders by area. In a narrow window, click the current view’s icon in the toolbar to see all four views.
 
 ![Veins shows the Studio folder branching into Archive, Delivery and other folders, with Teaser.mov inside Archive](assets/screenshots/veins.png)
 
@@ -53,7 +57,7 @@ Select a local file or folder you own and choose **File → Get Info** (⌘I). C
 
 ## Fast in large folders
 
-In both runs of our [0.3.0 headless benchmark](https://github.com/goamaan/Vein/blob/v0.3.0/tests/README.md#budgets) on GitHub’s macOS runner, the median time to redraw the list while scrolling through 100,000 items was **under 1 ms**. The app is about **3.51 MB** installed. It has no network code and needs no account.
+In two runs of the [0.4.0 headless benchmark](https://github.com/goamaan/Vein/blob/v0.4.0/tests/README.md#budgets) on GitHub’s macOS runner, the median time to redraw the list while scrolling through 100,000 items was [0.56 ms and 0.53 ms](https://github.com/goamaan/Vein/actions/runs/52111866485/job/161136529526). The app is about **3.55 MB** installed. It has no network code and needs no account.
 
 ## Install
 
@@ -78,8 +82,9 @@ The **File** and **Go** menus show available actions and their shortcuts. These 
 | ⇧⌘H, ⇧⌘D, ⇧⌘O, ⌥⌘L | Home, Desktop, Documents, Downloads |
 | ⌘⌫, Forward Delete | Move to Trash |
 | ⌘Z, ⇧⌘Z | Undo, redo |
-| ⌘F | Search the current folder |
+| ⌘F | Search the current folder or select the current query |
 | ⌘K, ⇧⌘P | Open commands |
+| ⌥⌘3 in duplicate results | Show matches on the size map |
 | ⌘, | Settings |
 | ⌘T, ⌘1 to ⌘9 | New tab, go to tab |
 | ⌘W | Close the current tab or the window if it’s the last tab |

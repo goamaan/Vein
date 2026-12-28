@@ -81,6 +81,13 @@ priv fn index_pick(mut s: State, i: u64) {
     reset_indexed(mut s)
     s.finder = false
     s.refocus = true
+    // Even a result in the current folder may be outside the review list.
+    if protected_selection(s) {
+        if !s.toast_undo { s.toast = "" }
+        close_review(mut s)
+        // Skipped sets leave the original view in the invalidated map.
+        end_duplicate_map(mut s)
+    }
     reveal(mut s, path, .None)
 }
 

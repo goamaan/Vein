@@ -1,0 +1,26 @@
+file a.txt same
+file b.txt same
+file note.txt unrelated
+settle
+key 2 co
+key k c
+type Find Duplicates
+key Enter
+settle
+key e co
+settle
+expect view List
+expect selected b.txt
+# The fake indexed result is in Work, outside the duplicate list.
+key k c
+type Search This Mac
+key Enter
+type note.txt
+key Enter
+settle
+expect log spotlight note.txt
+key Enter
+settle
+expect selected note.txt
+expect view Grid
+expect rows 3

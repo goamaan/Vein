@@ -15,6 +15,7 @@ priv struct Indexed {
     groups: Vec<DuplicateRow> = []
 }
 
+@inline(never)
 priv fn start_indexed(mut s: State, documents: bool) {
     s.indexed = Indexed { active: true, serial: s.indexed.serial + 1, folder: if documents { s.path.clone() } else { "" } }
     s.finder = true
@@ -24,6 +25,7 @@ priv fn start_indexed(mut s: State, documents: bool) {
     s.ask = ""
 }
 
+@inline(never)
 priv fn reset_indexed(mut s: State) {
     let serial = s.indexed.serial + 1
     if s.indexed.waiting { s.outbox.push(.Index { serial, folder: "", query: "", hidden: false }) }

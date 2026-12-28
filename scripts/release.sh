@@ -29,6 +29,7 @@ blood pkg fetch
 make check SIGN=-
 app=dist/Vein.app
 codesign --force --options runtime --timestamp --sign "$identity" "$app"
+bash scripts/check-signed-app.sh "$app" tests/budgets.conf
 bash scripts/smoke.sh "$app"
 ditto -c -k --norsrc --noextattr --keepParent "$app" "$stage/submit.zip"
 xcrun notarytool submit "$stage/submit.zip" --keychain-profile "$profile" --wait \

@@ -33,6 +33,7 @@ verify_app() {
     [[ $(lipo -archs "$bin") == arm64 ]] || fail "Expected an arm64 executable."
     [[ $(xcrun vtool -show-build "$bin" | awk '/minos/ {print $2}') == 15.0 ]] || fail "Expected macOS 15.0 deployment target."
     codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and identifier "com.goamaan.vein"' "$app"
+    bash scripts/check-signed-app.sh "$app" tests/budgets.conf
     details=$(codesign -dvvv "$app" 2>&1)
     [[ "$details" == *'(runtime)'* && "$details" == *'Timestamp='* ]] || fail "Missing hardened runtime or secure timestamp."
     codesign -d --entitlements - "$app" > "$work/entitlements" 2>/dev/null

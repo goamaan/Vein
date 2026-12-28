@@ -35,6 +35,7 @@ priv struct Pane {
 
 priv fn split(s: State) -> bool { !s.other.path.is_empty() }
 
+@inline(never)
 priv fn exchange(mut s: State, mut other: Pane) {
     std.mem.swap(mut s.path, mut other.path)
     std.mem.swap(mut s.directory, mut other.directory)

@@ -253,8 +253,23 @@ priv fn acted(mut s: State) -> bool {
     then is .Ok(n) && n == s.hands
 }
 
+/// Whether something may not be what was clicked any more. A file is looked for again by name and identity, so it can
+/// be opened after the same folder has been read again. An item inside a branch of Veins is only a path, which may lead elsewhere.
+priv fn unsettles(s: State, name: str, reply: Reply) -> bool {
+    match reply {
+        .Listed { path, ok, other, .. } => !other && (!ok || path != s.path || name.starts_with("/"))
+        // The branch it is in has been read again.
+        .Grown { twig, .. } => name.starts_with("${std.path.join(s.path, twig.name)}/")
+        .Acted { .. } | .Tangled { .. } => true
+        _ => false
+    }
+}
+
 priv fn hear(mut s: State, move reply: Reply) {
     s.ask_list = .None
+    // A slower second click that is still held down opens nothing then. A click inside a branch isn't the first of two any more.
+    if s.opens && unsettles(s, s.open_name, reply) { s.opens = false }
+    if s.held_name.starts_with("/") && unsettles(s, s.held_name, reply) { s.held_name = "" }
     match move reply {
         .AccessReady { serial, result } => {
             if s.permissions.waiting && serial == s.permissions.serial {
@@ -695,11 +710,10 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     // The list on screen never shows more than its end, so what is done here starts from there too.
     keep_fitted(mut s)
     // What waits for a name to be saved ends with whatever is done next. Moving the pointer isn't doing anything, and ⌘K's timer runs on by itself.
-    // A third quick click is still the same double-click.
-    let done = !(quiet || msg is .Press { .. } || msg is .Outside || msg is .AskReady(_) || keeps_menu(msg))
-    if done || (msg is .Press { clicks, .. } && clicks < 3) { s.next = .None }
-    // Nor is a click after that the second of two.
-    if done { s.held_at = 0 }
+    // Clicks settle that themselves, and whether they are the second of two. A click after anything else isn't.
+    let clicked = msg is .Press { .. } || msg is .TwigPress { .. } || msg is .OtherPress { .. }
+    if !(quiet || clicked || msg is .Outside || msg is .AskReady(_) || keeps_menu(msg)) { s.next = .None; s.held_at = 0; s.opens = false }
+    if clicked && s.host != 0 { s.pace = pace_of(Mac.double_click(Mac.event_class())) }
     match move msg {
         .Start => {
             clock(mut s)
@@ -822,6 +836,7 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, on: Lines) n
     // selection or starting a drag behind it. A native drag owns its own end.
     if !had_overlay && overlay_open(s) {
         s.held = false
+        s.opens = false
         s.band = false
         s.narrow = false
         if s.lifting && !was_lifting { s.lifting = false; s.lift = []; s.lift_ids = [] }

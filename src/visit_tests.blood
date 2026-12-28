@@ -122,7 +122,7 @@ test "only a right-click that changes the selection cancels the pending child" {
         let before = selected(s)
         change(mut s, .Up)
         let row = if which == "another" { 3u64 } else if which == "empty" { UNKNOWN } else { 1u64 }
-        change(mut s, .Press { row, x: 300.0, y: 150.0, wx: 300.0, wy: 150.0, menu: true, clicks: 1, range: false, toggle: false })
+        change(mut s, .Press { row, x: 300.0, y: 150.0, wx: 300.0, wy: 150.0, menu: true, range: false, toggle: false })
         assert s.menu && s.loading
         let keep = which == "one" || which == "several"
         if keep { assert selected(s) == before && s.want == ["Work"] }
@@ -145,7 +145,7 @@ test "a delayed menu or palette choice still checks the target when a visit fini
                 let _ = run_update(mut s, if tab { Msg.TabNew } else { Msg.Up }, on)
                 assert visiting(s)
                 let action = if menu {
-                    let _ = run_update(mut s, .Press { row: 1, x: 300.0, y: 150.0, wx: 300.0, wy: 150.0, menu: true, clicks: 1, range: false, toggle: false }, on)
+                    let _ = run_update(mut s, .Press { row: 1, x: 300.0, y: 150.0, wx: 300.0, wy: 150.0, menu: true, range: false, toggle: false }, on)
                     let id = for c in s.menu_rows { if c.msg is .Trash { break row_id(s, c) } } else { "" }
                     assert !id.is_empty()
                     Msg.MenuPick { name: move id, aim: s.menu_aim }

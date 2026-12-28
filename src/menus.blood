@@ -162,5 +162,5 @@ priv const GO_ITEMS: u64 = 11
 /// Things that happen many times a second and never change a menu.
 @budget(max_heap_allocs: 0)
 priv fn passes_by(msg: Msg) -> bool {
-    msg is .Wheel(_) || msg is .OtherWheel { .. } || msg is .ScrollTo(_) || msg is .Grab(_) || msg is .Hover(_) || msg is .Twig { .. } || msg is .Over(_) || msg is .Area { .. } || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_)
+    msg is .Wheel(_) || msg is .OtherWheel { .. } || msg is .ScrollTo(_) || msg is .Grab(_) || msg is .Apart(_) || msg is .Hover(_) || msg is .Twig { .. } || msg is .Over(_) || msg is .Area { .. } || msg is .Bloomed || msg is .Faded || msg is .Splashed(_) || msg is .Rested(_)
 }

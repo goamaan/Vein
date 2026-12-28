@@ -305,7 +305,7 @@ test "choosing an item never types or deletes in a field" {
         assert heard(s, ask_id(), .Char(KEY_MENU + trash.to_u32()), ui.Mods { cmd: true }).is_empty()
         // A right-click menu in the way is closed by the choice.
         let s = plain()
-        change(mut s, .Press { x: 10.0, y: 40.0, wx: 300.0, wy: 200.0, row: 1, clicks: 1, toggle: false, range: false, menu: true })
+        change(mut s, .Press { x: 10.0, y: 40.0, wx: 300.0, wy: 200.0, row: 1, toggle: false, range: false, menu: true })
         assert s.menu && heard(s, list_id(), .Char(KEY_MENU + trash.to_u32()), ui.Mods { cmd: true }) == "chosen"
         s.meter = Darwin.blank(8, 8)
         defer Darwin.give_up(s.meter)

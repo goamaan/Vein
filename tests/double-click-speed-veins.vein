@@ -1,0 +1,64 @@
+dir Archive
+dir Archive/Old
+file Archive/Old/deep.txt ddddddddddddddddddddddddddddd
+file Archive/Plan.txt pppppppppppppppppppppppppppppppp
+file Archive/Notes.txt nnnnnnnnnnnnnnnnnnnnnnnnnnn
+file alpha.txt aaaaaaaaaaaaaaaaaa
+file beta.txt bbbbbbbbbbb
+settle
+key 4 co
+settle
+frames 60
+settle
+# A slower second click on a folder deeper down waits until it is let go, and a drag or letting go elsewhere opens nothing.
+double-click-time 500
+down 814 567
+up 814 567
+frames 26
+down 814 567
+frames 3
+expect path .
+move 850 600
+move 900 650
+up 900 650
+settle
+expect path .
+frames 200
+down 814 567
+up 814 567
+frames 26
+down 814 567
+up 900 650
+settle
+expect path .
+frames 200
+# Nor does a pointer that left the list and came back.
+move 814 567
+frames 2
+down 814 567
+up 814 567
+frames 2
+move 80 300
+move 814 567
+down 814 567
+up 814 567
+frames 30
+expect path .
+frames 200
+# A folder deeper down opens by the time set in System Settings, too.
+double-click-time 2000
+down 814 567
+up 814 567
+frames 118
+down 814 567
+up 814 567
+settle
+expect path .
+frames 200
+down 814 567
+up 814 567
+frames 117
+down 814 567
+up 814 567
+settle
+expect path Archive/Old

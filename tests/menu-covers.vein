@@ -1,0 +1,67 @@
+# The right-click menu covers the list, so the pointer is no longer over it. The menu stays all the same, wherever it was opened.
+file a.txt 1
+file b.txt 2
+settle
+move 600 300
+move 600 100
+frames 2
+menu 600 100
+frames 20
+expect shows Open
+key Esc
+settle
+expect no-menu
+# On nothing.
+move 600 400
+frames 2
+menu 600 400
+frames 20
+expect shows New Folder
+key Esc
+settle
+# In the other views.
+key 2 co
+settle
+move 300 160
+frames 2
+menu 300 160
+frames 20
+expect shows Open
+key Esc
+settle
+key 3 co
+settle
+move 600 300
+frames 2
+menu 600 300
+frames 20
+expect shows Open
+key Esc
+settle
+key 1 co
+settle
+# A click beside it only closes it. A double-click on the same file right after opens that.
+menu 600 100
+frames 20
+down 400 500
+up 400 500
+frames 4
+expect no-menu
+expect opened
+down 600 100
+up 600 100
+frames 25
+down 600 100
+up 600 100
+settle
+expect opened a.txt
+# The two halves of Split View.
+key \ c
+settle
+frames 40
+move 300 100
+move 300 128
+frames 2
+menu 300 128
+frames 20
+expect shows Open

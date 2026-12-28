@@ -144,7 +144,7 @@ test "dragging lifts the whole selection, and a plain click on it narrows it" {
     pick(mut s, 1, false, false)
     pick(mut s, 4, false, true)
     let press = 2u64
-    change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: press, clicks: 1, toggle: false, range: false, menu: false })
+    change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: press, toggle: false, range: false, menu: false })
     assert s.picks == 4
     change(mut s, .Drag { x: 103.0, y: 60.0 })
     assert !s.lifting
@@ -159,7 +159,7 @@ test "dragging lifts the whole selection, and a plain click on it narrows it" {
     drop_files(mut s, files, false)
     assert s.outbox.len() == 1 && s.outbox[0] is .Act { op: .Transfer { dir, .. } } && dir == "/demo/Work/Archive"
     change(mut s, .DragEnd)
-    change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: press, clicks: 1, toggle: false, range: false, menu: false })
+    change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: press, toggle: false, range: false, menu: false })
     change(mut s, .Release)
     assert s.picks == 1 && s.cursor == press
 }
@@ -170,7 +170,7 @@ test "a rectangle drawn in the grid selects what it touches" {
     let across = lanes("Grid", s.wide)
     assert across == 6
     assert row_at(s, EDGE + 40.0, 40.0, 911.0, 601.0) == 0 && row_at(s, EDGE + cell_w(911.0) + 40.0, CELL_H + 40.0, 911.0, 601.0) == across + 1
-    change(mut s, .Press { x: 1.0, y: 1.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false })
+    change(mut s, .Press { x: 1.0, y: 1.0, wx: 0.0, wy: 0.0, row: UNKNOWN, toggle: false, range: false, menu: false })
     change(mut s, .Drag { x: EDGE + cell_w(911.0) * 1.5, y: CELL_H * 1.5 })
     assert s.picks == 4 && s.picked[s.rows[0]] && s.picked[s.rows[across + 1]]
     change(mut s, .Release)
@@ -414,7 +414,7 @@ test "finishing a rename by clicking elsewhere keeps the click" {
     pick(mut s, 1, false, false)
     change(mut s, .Rename)
     s.edit.set("mine.txt")
-    change(mut s, .Press { x: 100.0, y: 90.0, wx: 0.0, wy: 0.0, row: 3, clicks: 1, toggle: false, range: false, menu: false })
+    change(mut s, .Press { x: 100.0, y: 90.0, wx: 0.0, wy: 0.0, row: 3, toggle: false, range: false, menu: false })
     hear(mut s, .Acted { out: Outcome { did: true, select: ["/demo/Work/mine.txt"] } })
     let items = s.items.clone()
     items[1].name = "mine.txt"
@@ -519,7 +519,7 @@ test "a refresh in the middle of a click never picks another file" {
     let s = sample(4)
     pick(mut s, 1, false, false)
     pick(mut s, 2, false, true)
-    change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: 1, clicks: 1, toggle: false, range: false, menu: false })
+    change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: 1, toggle: false, range: false, menu: false })
     let items: Vec<Entry> = [Entry { name: "a new one", search: "a new one", identity: "1:90" }]
     for e in s.items { items.push(e.clone()) }
     reload(mut s)
@@ -534,7 +534,7 @@ test "a click in progress is dropped when its file has gone, or another folder o
         let s = sample(4)
         pick(mut s, 1, false, false)
         pick(mut s, 3, false, true)
-        change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: 1, clicks: 1, toggle: false, range: false, menu: false })
+        change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: 1, toggle: false, range: false, menu: false })
         let items: Vec<Entry> = []
         for e in s.items { if !gone || e.name != "file 0.txt" { items.push(e.clone()) } }
         reload(mut s)
@@ -550,7 +550,7 @@ test "a press inside a branch of Veins, or on the other side, leaves nothing of 
         pick(mut s, 1, false, false)
         pick(mut s, 3, false, true)
         // Its release never comes, because something opened over it.
-        change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: 1, clicks: 1, toggle: false, range: false, menu: false })
+        change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: 1, toggle: false, range: false, menu: false })
         assert s.narrow && s.held
         if other { s.loading = true; s.again = false; change(mut s, .OtherPress { row: 2, toggle: false, range: false, menu: false, x: 5.0, y: 50.0 }) }
         else { change(mut s, .TwigPress { path: "/demo/Work/Archive/x", folder: false, keep: true, right: false, x: 5.0, y: 50.0 }) }
@@ -563,7 +563,7 @@ test "a press inside a branch of Veins, or on the other side, leaves nothing of 
     // The same for a selection box that was never let go.
     for other in [false, true] {
         let s = split_sample()
-        change(mut s, .Press { x: 100.0, y: 400.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false })
+        change(mut s, .Press { x: 100.0, y: 400.0, wx: 0.0, wy: 0.0, row: UNKNOWN, toggle: false, range: false, menu: false })
         assert s.band && s.held
         if other { change(mut s, .OtherPress { row: 1, toggle: false, range: false, menu: false, x: 5.0, y: 50.0 }) }
         else { change(mut s, .TwigPress { path: "/demo/Work/Archive/x", folder: false, keep: false, right: false, x: 5.0, y: 50.0 }) }
@@ -580,7 +580,7 @@ test "a press on empty space selects nothing by itself, whatever a refresh bring
             pick(mut s, 1, false, false)
             pick(mut s, 2, true, false)
             let before = selected(s)
-            change(mut s, .Press { x: 60.0, y: 150.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle, range, menu: false })
+            change(mut s, .Press { x: 60.0, y: 150.0, wx: 0.0, wy: 0.0, row: UNKNOWN, toggle, range, menu: false })
             let items: Vec<Entry> = []
             for i in 0..40u64 { items.push(Entry { name: "a new one $i", search: "a new one $i", identity: "3:$i" }) }
             for e in s.items { items.push(e.clone()) }
@@ -606,7 +606,7 @@ test "a drag that a refresh interrupts carries only what was selected and is sti
         let s = sample(5)
         pick(mut s, 1, false, false)
         pick(mut s, 4, false, true)
-        change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: 2, clicks: 1, toggle: false, range: false, menu: false })
+        change(mut s, .Press { x: 100.0, y: 60.0, wx: 0.0, wy: 0.0, row: 2, toggle: false, range: false, menu: false })
         refresh_without(mut s, gone)
         change(mut s, .Drag { x: 100.0, y: 200.0 })
         assert s.lifting == (lifted.len() > 0) && s.lift == in_work(lifted) && s.lift_ids.len() == lifted.len()
@@ -620,7 +620,7 @@ test "a drag that a refresh interrupts carries only what was selected and is sti
 test "letting go of a selection box right after a refresh keeps what it had selected, without what has gone" {
     for gone in ["nothing", "file 3.txt"] {
         let s = sample(5)
-        change(mut s, .Press { x: 100.0, y: 400.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false })
+        change(mut s, .Press { x: 100.0, y: 400.0, wx: 0.0, wy: 0.0, row: UNKNOWN, toggle: false, range: false, menu: false })
         change(mut s, .Drag { x: 120.0, y: ROW * 4.0 + 4.0 })
         assert selected(s) == in_work(["file 3.txt", "file 4.txt"])
         refresh_without(mut s, gone)
@@ -631,7 +631,7 @@ test "letting go of a selection box right after a refresh keeps what it had sele
 
 test "a selection box ends when another folder opens" {
     let s = sample(4)
-    change(mut s, .Press { x: 100.0, y: 400.0, wx: 0.0, wy: 0.0, row: UNKNOWN, clicks: 1, toggle: false, range: false, menu: false })
+    change(mut s, .Press { x: 100.0, y: 400.0, wx: 0.0, wy: 0.0, row: UNKNOWN, toggle: false, range: false, menu: false })
     change(mut s, .Drag { x: 120.0, y: 10.0 })
     assert s.band && s.picks == 5
     let items = s.items.clone()
@@ -665,7 +665,7 @@ test "a click made while the list refreshes is kept" {
     let s = sample(4)
     pick(mut s, 1, false, false)
     reload(mut s)
-    change(mut s, .Press { x: 100.0, y: 90.0, wx: 9.0, wy: 9.0, row: 3, clicks: 1, toggle: false, range: false, menu: true })
+    change(mut s, .Press { x: 100.0, y: 90.0, wx: 9.0, wy: 9.0, row: 3, toggle: false, range: false, menu: true })
     let items: Vec<Entry> = []
     for e in s.items { items.push(e.clone()) }
     hear(mut s, .Listed { gen: s.gen, path: "/demo/Work", items: move items, ok: true, stamp: 4, locked: false, took: 1 })
@@ -1403,8 +1403,8 @@ test "when refresh dismisses Tags the pending rename takes focus in the same upd
 }
 
 /// Presses the button at a point of the file area, and does what that asks for.
-priv fn press_at(mut s: State, x: f32, y: f32, right: bool, clicks: u32) {
-    let e = ui.InputEvent { kind: .Down { button: if right { .Right } else { .Left }, clicks }, x, y, rect: ui.Rect.new(0.0, 0.0, 900.0, 600.0), mods: ui.Mods {}, time_ns: 0 }
+priv fn press_at(mut s: State, x: f32, y: f32, right: bool) {
+    let e = ui.InputEvent { kind: .Down { button: if right { .Right } else { .Left }, clicks: 1 }, x, y, rect: ui.Rect.new(0.0, 0.0, 900.0, 600.0), mods: ui.Mods {}, time_ns: 0 }
     if list_input(s, e) is .Send(msg) { change(mut s, msg) }
 }
 
@@ -1418,7 +1418,7 @@ test "an item inside a branch of Veins never stands for the whole folder" {
         for right in [false, true] {
             // Something else is selected first.
             pick(mut s, 30, false, false)
-            press_at(mut s, n.x, n.y, right, 1)
+            press_at(mut s, n.x, n.y, right)
             let picked = selected(s)
             if hit.level == 1 { assert picked == [hit.path.clone()] }
             else { deep += 1; assert picked.is_empty() }
@@ -1441,7 +1441,7 @@ test "the menu over something inside a branch of Veins is only about that" {
             if n.level > 1 && n.folder == folder { if node_at(s, n.x, n.y, 900.0, 600.0) is .Some(hit) { if hit.path == n.path { break .Some(n.clone()) } } }
         } else { .None }
         let .Some(n) = at else { assert false; return }
-        press_at(mut s, n.x, n.y, true, 1)
+        press_at(mut s, n.x, n.y, true)
         assert s.menu && s.picks == 0 && s.menu_rows.len() == (if folder { 2 } else { 1 })
         let aim = s.menu_aim
         if folder {
@@ -1673,9 +1673,9 @@ test "what was clicked in Details while typing a name opens for the renamed file
             if then == "another file" { let _ = run_update(mut s, .Move { by: 1, extend: false }, on) }
             if then == "⌘K" { let _ = run_update(mut s, .Finder, on) }
             if then == "⌘K and Escape" { let _ = run_update(mut s, .Finder, on); let _ = run_update(mut s, .Escape, on); assert !s.finder }
-            if then == "its other hard link" { let _ = run_update(mut s, .Press { x: 10.0, y: 40.0, wx: 300.0, wy: 200.0, row: 2, clicks: 1, toggle: false, range: false, menu: false }, on) }
+            if then == "its other hard link" { let _ = run_update(mut s, .Press { x: 10.0, y: 40.0, wx: 300.0, wy: 200.0, row: 2, toggle: false, range: false, menu: false }, on) }
             if then == "Peek" { let _ = run_update(mut s, .Peek, on) }
-            if then == "a right-click" { let _ = run_update(mut s, .Press { x: 10.0, y: 40.0, wx: 300.0, wy: 200.0, row: 1, clicks: 1, toggle: false, range: false, menu: true }, on); assert s.menu }
+            if then == "a right-click" { let _ = run_update(mut s, .Press { x: 10.0, y: 40.0, wx: 300.0, wy: 200.0, row: 1, toggle: false, range: false, menu: true }, on); assert s.menu }
             if then == "another name" { let _ = run_update(mut s, .Rename, on); assert s.renaming }
             answer_with(mut s, "/demo/Work", items, .None)
             let _ = run_update(mut s, .Poll, on)
@@ -1723,7 +1723,7 @@ test "what was clicked in Details while typing a search result's name opens for 
     }
 }
 
-priv fn press_first(clicks: u32) -> Msg { .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 0, clicks, toggle: false, range: false, menu: false } }
+priv fn press_first(clicks: u64) -> Msg { .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 0, toggle: false, range: false, menu: false, at: clicks * 100_000_000 } }
 
 test "a double-click on a search result being named opens it once the search finds it again, and never by its old name" {
     provide { std.sys.Clock.Test, Mac, Darwin, ui.WindowHost } {
@@ -1791,7 +1791,7 @@ test "a double-click never takes another name of the same file for the one that 
         pick(mut s, 1, false, false)
         change(mut s, .Rename)
         s.edit.set("new.txt")
-        let press = Msg.Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: if done == "other" { 2u64 } else { 1u64 }, clicks: 1, toggle: false, range: false, menu: false }
+        let press = Msg.Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: if done == "other" { 2u64 } else { 1u64 }, toggle: false, range: false, menu: false, at: 100_000_000 }
         change(mut s, press.clone())
         assert !s.renaming && s.acting == 1 && s.outbox.len() == 1
         s.acting = 0
@@ -1801,7 +1801,7 @@ test "a double-click never takes another name of the same file for the one that 
         s.given_path = ""
         if done == "gone" { for e in mut s.items { if e.name == was { e.name = "third.txt" } } }
         s.outbox = []
-        change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks: 2, toggle: false, range: false, menu: false })
+        change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, toggle: false, range: false, menu: false, at: 200_000_000 })
         if done == "gone" { assert s.outbox.is_empty() && s.picks == 0; continue }
         let .Ok(job) = try s.outbox.pop() else { assert false; return }
         let name = if done == "saved" { "new.txt" } else if done == "other" { move next } else { move was }
@@ -1820,9 +1820,9 @@ test "a double-click never opens another name of the same file for one that was 
     s.edit.set(other)
     change(mut s, .Escape)
     assert !s.renaming && s.acting == 0
-    change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 0, clicks: 1, toggle: false, range: false, menu: false })
+    change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 0, toggle: false, range: false, menu: false, at: 100_000_000 })
     for e in mut s.items { if e.name == mine { e.name = "elsewhere.txt" } }
-    change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: UNKNOWN, clicks: 2, toggle: false, range: false, menu: false })
+    change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: UNKNOWN, toggle: false, range: false, menu: false, at: 200_000_000 })
     assert s.outbox.is_empty() && s.picks == 0
 }
 
@@ -1833,7 +1833,7 @@ test "a double-click on a file being named waits for the name, but never behind 
         pick(mut s, 1, false, false)
         change(mut s, .Rename)
         s.edit.set("new.txt")
-        for clicks in [1u32, 2] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 1, clicks, toggle: false, range: false, menu: false }) }
+        for clicks in [1u64, 2] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 1, toggle: false, range: false, menu: false, at: clicks * 100_000_000 }) }
         let opened = try s.outbox.pop()
         assert (opened is .Ok(.Launch { .. })) == (copying == 1) && s.next.is_some() == (copying == 0)
     }
@@ -1866,46 +1866,143 @@ test "a name saved before others is answered after they are asked for, and no fi
         assert s.items[s.rows[1]].name == "file 0.txt" && s.items[s.rows[1]].identity == "1:2"
         assert s.items[s.rows[2]].name == (if then == "several" { "file 1.txt" } else { "trip 1.txt" }) && s.items[s.rows[2]].identity == "1:3"
         s.outbox = []
-        for clicks in [1u32, 2] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 1, clicks, toggle: false, range: false, menu: false }) }
+        for clicks in [1u64, 2] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 1, toggle: false, range: false, menu: false, at: clicks * 100_000_000 }) }
         assert s.outbox[0] is .Launch { paths, .. } && paths == ["/demo/Work/file 0.txt"]
     }
 }
+
+priv fn click_at(mut s: State, row: u64, x: f32, ms: u64) { change(mut s, .Press { x, y: 5.0, wx: x, wy: 5.0, row, toggle: false, range: false, menu: false, at: ms * 1_000_000 }) }
 
 test "a double-click needs both clicks, and ⌘ and ⇧ only select" {
     let s = sample(9)
     s.window_w = 1120.0
     s.window_h = 720.0
-    // The second click alone, as after a click on the scroll bar or one that only closed a menu, however long ago another was.
-    for at in [0u64, 500_000_000] {
-        if at > 0 { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 6, clicks: 1, toggle: false, range: false, menu: false }) }
-        change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks: 2, toggle: false, range: false, menu: false, at })
-        assert s.outbox.is_empty() && s.picks == 1 && s.picked[s.rows[3]]
-    }
-    // Nor is one that follows a click inside a branch of Veins, one on the scroll bar, one in another place or a scroll. A finger
+    // Not the second click alone, nor one long after another.
+    click_at(mut s, 6, 5.0, 1000)
+    click_at(mut s, 3, 5.0, 1501)
+    assert s.outbox.is_empty() && s.picks == 1 && s.picked[s.rows[3]]
+    // Nor one that follows a click inside a branch of Veins, one on the scroll bar, one in another place or a scroll. A finger
     // resting on the mouse isn't a scroll.
-    for (n, between) in [(1u64, "a branch"), (2, "the bar"), (3, "another place"), (4, "a scroll"), (5, "a finger")] {
-        let at = n * 1_000_000_000
+    let start = 2000u64
+    for between in ["a branch", "the bar", "another place", "a scroll", "a finger"] {
+        start += 1000
         s.window_h = if between == "a scroll" || between == "a finger" { 200.0 } else { 720.0 }
-        change(mut s, .Press { x: 100.0, y: 5.0, wx: 5.0, wy: 5.0, row: 6, clicks: 1, toggle: false, range: false, menu: false, at })
-        if between == "a branch" { change(mut s, .TwigPress { path: "/demo/Work/Archive/x", folder: false, keep: false, right: false, x: 100.0, y: 5.0 }) }
-        if between == "the bar" { change(mut s, .Grab(0.0)) }
+        click_at(mut s, 6, 100.0, start)
+        if between == "a branch" { change(mut s, .TwigPress { path: "/demo/Work/Archive/x", folder: false, keep: false, right: false, x: 100.0, y: 5.0, at: (start + 50) * 1_000_000 }) }
+        if between == "the bar" { change(mut s, .Apart(6)) }
         if between == "a scroll" { for _ in 0..3u64 { change(mut s, .Wheel(2.0)) } }
         if between == "a finger" { for _ in 0..3u64 { change(mut s, .Wheel(-2.0)); change(mut s, .Wheel(2.0)) } }
-        change(mut s, .Press { x: if between == "another place" { 105.0 } else { 100.0 }, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks: 2, toggle: false, range: false, menu: false, at: at + 200_000_000 })
+        click_at(mut s, 3, if between == "another place" { 105.0 } else { 100.0 }, start + 200)
         let opens = between == "a finger"
         assert "$between ${s.outbox.len()} ${s.picks} ${s.picked[s.rows[if opens { 6u64 } else { 3u64 }]]}" == "$between ${if opens { 1u64 } else { 0u64 }} 1 true"
         s.outbox = []
     }
     s.window_h = 720.0
+    // One inside a branch and one beside it, when the picture moved in between.
+    change(mut s, .TwigPress { path: "/demo/Work/Archive/x", folder: false, keep: false, right: false, x: 100.0, y: 5.0, at: 9_000_000_000 })
+    click_at(mut s, 3, 100.0, 9_100)
+    assert s.outbox.is_empty() && s.picks == 1 && s.picked[s.rows[3]]
     for (toggle, range) in [(true, false), (false, true)] {
         pick(mut s, 1, false, false)
-        for clicks in [1u32, 2] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks, toggle, range, menu: false }) }
+        for n in [1u64, 2] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, toggle, range, menu: false, at: (if toggle { 20_000 } else { 30_000 }) * 1_000_000 + n * 100_000_000 }) }
         assert s.outbox.is_empty() && s.picks == (if toggle { 1u64 } else { 3u64 }) && s.picked[s.rows[1]]
     }
-    // Nor is one that only closes the menu of the file under it.
-    for menu in [true, false] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks: if menu { 1u32 } else { 2u32 }, toggle: false, range: false, menu }) }
+    // Nor one that only closes the menu of the file under it.
+    change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, toggle: false, range: false, menu: true, at: 40_000_000_000 })
+    click_at(mut s, 3, 5.0, 40_100)
     assert s.outbox.is_empty() && !s.menu
-    // Both on one file open it.
-    for clicks in [1u32, 2] { change(mut s, .Press { x: 5.0, y: 5.0, wx: 5.0, wy: 5.0, row: 3, clicks, toggle: false, range: false, menu: false }) }
-    assert s.outbox.len() == 1
+    // Both on one file open it, and a third changes nothing.
+    for n in [1u64, 2, 3, 4] { click_at(mut s, 3, 5.0, 50_000 + n * 100); assert s.outbox.len() == (if n == 1 { 0u64 } else { 1u64 }) }
+}
+
+test "a double-click may take as long as System Settings says" {
+    assert pace_of(0.2) == 200_000_000 && pace_of(5.0) == 5_000_000_000
+    for odd in [0.0f64, -1.0, 0.01, 60.0, std.f64.NAN, std.f64.INFINITY] { assert pace_of(odd) == 500_000_000 }
+    for pace in [200u64, 500, 2000] { for gap in [pace - 1, pace + 1] {
+        for way in ["let go", "dragged", "taken away", "a file moved, let go", "a file moved, dragged", "listed again", "listed again, dragged"] {
+            let s = sample(9)
+            s.window_w = 1120.0
+            s.window_h = 720.0
+            s.pace = pace * 1_000_000
+            let first = s.items[s.rows[3]].name.clone()
+            let moved = way.starts_with("a file moved")
+            click_at(mut s, 3, 5.0, 1000)
+            change(mut s, .Release)
+            click_at(mut s, if moved { 5u64 } else { 3u64 }, 5.0, 1000 + gap)
+            let quick = gap < pace && gap <= 400
+            assert "$pace $gap $way ${s.outbox.len()}" == "$pace $gap $way ${if quick { 1u64 } else { 0u64 }}"
+            // Something on disk changed while the button is down.
+            if way.starts_with("listed again") { let items: Vec<Entry> = []; for e in s.items { items.push(e.clone()) }; arrive(mut s, "/demo/Work", move items, 2); if !quick { s.outbox = [] } }
+            if way.ends_with("dragged") {
+                change(mut s, .Drag { x: 25.0, y: 25.0 })
+                // Only ever the file the button went down on.
+                assert s.lifting == (!quick && (way == "dragged" || moved))
+                if s.lifting { assert s.lift.len() == 1 && leaf(s.lift[0]) == s.items[s.rows[if moved { 5u64 } else { 3u64 }]].name }
+            }
+            change(mut s, if way == "taken away" { .Cancel } else { .Release })
+            let opens = gap < pace && (quick || way == "let go" || way == "a file moved, let go" || way == "listed again")
+            let opened = ""
+            for job in s.outbox { if job is .Launch { paths, .. } { opened = leaf(paths[0]) } }
+            assert "$pace $gap $way $opened" == "$pace $gap $way ${if opens { first } else { "" }}"
+        }
+    } }
+}
+
+test "a slower second click on one of several selected files drags them all, or opens that one when let go" {
+    // After a refresh the other one may be under the pointer, or a file that isn't selected.
+    for (way, under, lifted, opened, picks) in [("dragged", 5u64, 2u64, 0u64, 2u64), ("let go", 5, 0, 1, 1), ("taken away", 5, 0, 0, 1), ("dragged", 3, 2, 0, 2), ("let go", 3, 0, 1, 1), ("dragged", 4, 1, 0, 1), ("let go", 4, 0, 1, 1)] {
+        let s = sample(9)
+        s.window_w = 1120.0
+        s.window_h = 720.0
+        for (n, row) in [(0u64, 3u64), (1, 5)] {
+            let place = 5.0 + 28.0 * n.to_f32()
+            change(mut s, .Press { x: 100.0, y: place, wx: 100.0, wy: place, row, toggle: n > 0, range: false, menu: false, at: (1000 + n * 1000) * 1_000_000 })
+            change(mut s, .Release)
+        }
+        change(mut s, .Press { x: 100.0, y: 33.0, wx: 100.0, wy: 33.0, row: under, toggle: false, range: false, menu: false, at: 2_450_000_000 })
+        if way == "dragged" { change(mut s, .Drag { x: 130.0, y: 60.0 }) }
+        let files = s.lift.len()
+        change(mut s, if way == "taken away" { .Cancel } else { .Release })
+        let chosen = if way == "dragged" { under } else { 5 }
+        assert "$way $under $files ${s.outbox.len()} ${s.picks} ${s.picked[s.rows[chosen]]}" == "$way $under $lifted $opened $picks true"
+        // A press that was taken away isn't the first of two.
+        if way == "taken away" { click_at(mut s, 5, 100.0, 10_000); change(mut s, .Cancel); click_at(mut s, 5, 100.0, 10_100); change(mut s, .Release); assert s.outbox.is_empty() }
+    }
+}
+
+test "a held second click opens its file, and one in a branch counts, only if nothing but the same folder was read" {
+    for (what, reply, file, twig) in [
+        ("read again", Reply.Listed { gen: 1, path: "/demo/Work", items: [], ok: true, stamp: 1, locked: false, took: 1 }, true, false)
+        ("other half", .Listed { gen: 1, path: "/demo/Work/Archive", items: [], ok: false, stamp: 1, locked: false, took: 1, other: true }, true, true)
+        ("another folder", .Listed { gen: 1, path: "/demo/Work/Archive", items: [], ok: true, stamp: 1, locked: false, took: 1 }, false, false)
+        ("refused", .Listed { gen: 1, path: "/demo/Work", items: [], ok: false, stamp: 1, locked: true, took: 1 }, false, false)
+        ("files changed", .Acted { out: Outcome {} }, false, false)
+        ("its branch grown", .Grown { gen: 1, twig: Twig { name: "Archive" } }, true, false)
+        ("another branch grown", .Grown { gen: 1, twig: Twig { name: "Arch" } }, true, true)
+        ("looked at", .Checked { path: "/demo/Work", stamp: 1, places: [] }, true, true)
+        ("counted", .Sized { gen: 1, name: "Archive", bytes: 1 }, true, true)
+    ] {
+        for (name, stays) in [("file 1.txt", file), ("/demo/Work/Archive/Old", twig)] {
+            let s = sample(9)
+            s.opens = true
+            s.open_name = name.clone()
+            s.held_name = name.clone()
+            hear(mut s, reply.clone())
+            assert "$what $name ${s.opens}" == "$what $name $stays"
+            // The same goes for the first click of two inside a branch. One on a file is looked for again.
+            if name.starts_with("/") { assert "$what ${s.held_name.is_empty()}" == "$what ${!stays}" }
+        }
+    }
+}
+
+test "a folder deeper in Veins opens at the same pace, and only if both clicks are on it" {
+    for (pace, gap, same) in [(500u64, 499u64, true), (500, 501, true), (200, 199, true), (200, 201, true), (2000, 1999, true), (2000, 1999, false)] {
+        let s = sample(3)
+        s.pace = pace * 1_000_000
+        for n in 0..2u64 {
+            change(mut s, .TwigPress { path: "/demo/Work/Archive/${if same || n == 1 { "in" } else { "out" }}", folder: true, keep: false, right: false, x: 5.0, y: 50.0, at: (1000 + n * gap) * 1_000_000 })
+            change(mut s, .Release)
+        }
+        assert (s.going.path == "/demo/Work/Archive/in") == (same && gap < pace)
+    }
 }

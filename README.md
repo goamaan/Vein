@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/goamaan/vein.svg)](https://bloodpkg.org/pkg/goamaan/vein/)
+
 <p align="center"><img src="assets/Vein.svg" width="112" alt=""></p>
 <h1 align="center">Vein</h1>
 <p align="center">Find duplicate files on a size map, save searches and work in two folders side by side.</p>
